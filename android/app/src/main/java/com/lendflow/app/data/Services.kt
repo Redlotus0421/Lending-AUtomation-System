@@ -371,11 +371,22 @@ object ReportsService {
 // ---------------------------------------------------------------------------
 // simplified lending & payment records
 // ---------------------------------------------------------------------------
+/** Raised by update_simplified_loan when the current agreement already has signatures. */
+const val SIGNATURES_EXIST = "SIGNATURES_EXIST"
+
 object SimplifiedService {
     suspend fun borrowerStatus(borrowerId: String): Row = Supa.rpcObj("simplified_borrower_status", mapOf("p_borrower_id" to borrowerId))
     /** p: transaction_type, borrower_id, principal, term_months?, term_count?, repayment_frequency?, pay_days?, first_due_date?, interest_rate?, purpose? */
     suspend fun preview(p: Map<String, Any?>): Row = Supa.rpcObj("preview_simplified_loan", mapOf("p" to p))
-    suspend fun create(p: Map<String, Any?>): Row = Supa.rpcObj("create_simplified_loan", mapOf("p" to p))
+    /** Saves the application as a draft; the same idempotency_key always returns the same loan. */
+    suspend fun create(p: Map<String, Any?>): Row = Supa.rpcObj("create_simplified_loan", mapOf("p" to p + ("save_as_draft" to true)))
+    /** Changes the terms of a loan that is not fully signed (the server recomputes everything). */
+    suspend fun update(loanId: String, p: Map<String, Any?>): Row = Supa.rpcObj("update_simplified_loan", mapOf("p_loan_id" to loanId, "p" to p))
+    /** Explicit confirmation of the loan details and the agreement shown: signing starts after this. */
+    suspend fun confirm(loanId: String, agreementId: String): Row =
+        Supa.rpcObj("confirm_simplified_loan", mapOf("p_loan_id" to loanId, "p_agreement_id" to agreementId))
+    suspend fun draft(loanId: String): Row = Supa.rpcObj("get_simplified_draft", mapOf("p_loan_id" to loanId))
+    suspend fun discard(loanId: String, reason: String? = null) { Supa.rpc("discard_loan_draft", mapOf("p_loan_id" to loanId, "p_reason" to reason)) }
     suspend fun renewals(loanId: String): List<Row> = Supa.from("loan_renewals")
         .select("*, old_loan:loans!loan_renewals_old_loan_id_fkey(loan_number, status), new_loan:loans!loan_renewals_new_loan_id_fkey(loan_number, status)")
         .or("new_loan_id.eq.$loanId,old_loan_id.eq.$loanId").order("created_at").get()

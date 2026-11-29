@@ -60,6 +60,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lendflow.app.app.AppState
+import com.lendflow.app.app.LocalRouter
 import com.lendflow.app.data.AgreementsService
 import com.lendflow.app.data.BorrowersService
 import com.lendflow.app.data.DataBus
@@ -237,6 +238,9 @@ private fun AgreementDetail(a: Row, loan: Row, isCurrent: Boolean) {
     var signRole by remember { mutableStateOf<String?>(null) }
     var showTrail by remember { mutableStateOf(false) }
     val open = a.str("status") in OPEN
+    // a draft's agreement is a preview: signing starts once the loan details and agreement are confirmed
+    val draft = loan.str("status") == "draft" && a.str("kind") == "original"
+    val router = LocalRouter.current
     val signed = (signatures.data ?: emptyList()).associateBy { it.str("signer_role") }
     val needsRebuild = (signatures.data?.size ?: 0) > a.int("current_signature_count") && a.str("status") != "fully_signed"
     val rebuild = rememberRunner()
@@ -271,6 +275,16 @@ private fun AgreementDetail(a: Row, loan: Row, isCurrent: Boolean) {
     val side: @Composable () -> Unit = {
         Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Panel(title = "Signatures", description = "Signing order: ${signingOrder.replaceFirst('_', ' ')}") {
+                if (draft && open && isCurrent) {
+                    Column(Modifier.padding(bottom = 12.dp).fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(LF.Amber50).padding(12.dp)) {
+                        Text("Draft — not yet confirmed", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = LF.Amber800)
+                        Text("Review and confirm the loan details and this agreement before anyone signs.", fontSize = 12.sp, color = LF.Amber800)
+                        if (loan.str("lending_mode") == "simplified" && auth.can("loans.create")) {
+                            Spacer(Modifier.height(8.dp))
+                            Btn("Continue application", { router.go("/loans/new?resume=${loan.str("id")}") }, Modifier.fillMaxWidth(), small = true, icon = Icons.Default.Draw)
+                        }
+                    }
+                }
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     required.forEach { role ->
                         val s = signed[role]
@@ -291,19 +305,16 @@ private fun AgreementDetail(a: Row, loan: Row, isCurrent: Boolean) {
                                     Text(sub, fontSize = 12.sp, color = LF.MutedForeground)
                                 }
                             }
-                            if (s == null && open && isCurrent) {
+                            if (s == null && open && isCurrent && !draft) {
                                 FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    if (role == "borrower" && auth.can("agreements.generate")) {
+                                    // the borrower and the co-maker sign on this device (witnessed by staff) or through a secure link
+                                    if ((role == "borrower" || role == "co_maker") && auth.can("agreements.generate")) {
+                                        Btn("Sign in person", { signRole = role }, small = true, variant = BtnVariant.Outline, icon = Icons.Default.Draw, enabled = blocked == null)
                                         Btn(if (session != null) "Share again" else "Send signing link", { linkFor = role }, small = true, icon = Icons.Default.Smartphone,
-                                            variant = if (session != null) BtnVariant.Outline else BtnVariant.Primary)
+                                            variant = if (session != null) BtnVariant.Outline else BtnVariant.Ghost, enabled = blocked == null)
                                     }
                                     if (role == "lender" && auth.can("agreements.sign_lender")) {
                                         Btn("Sign as lender", { signRole = "lender" }, small = true, icon = Icons.Default.Draw, enabled = blocked == null)
-                                    }
-                                    if (role == "co_maker" && auth.can("agreements.generate")) {
-                                        Btn("Sign in person", { signRole = role }, small = true, variant = BtnVariant.Outline, icon = Icons.Default.Draw)
-                                        Btn(if (session != null) "Share again" else "Send signing link", { linkFor = role }, small = true, icon = Icons.Default.Smartphone,
-                                            variant = if (session != null) BtnVariant.Outline else BtnVariant.Ghost)
                                     }
                                     if (role.startsWith("witness") && auth.can("agreements.generate")) {
                                         Btn("Sign in person", { signRole = role }, small = true, variant = BtnVariant.Outline, icon = Icons.Default.Draw)
@@ -380,7 +391,7 @@ private fun AgreementDetail(a: Row, loan: Row, isCurrent: Boolean) {
         SigningLinkDialog(a, loan, role, coMaker) { linkFor = null; DataBus.bump(0) }
     }
     signRole?.let { role ->
-        InAppSignDialog(a, role, coMaker?.str("full_name") ?: "") { done -> signRole = null; if (done) DataBus.bump(0) }
+        InAppSignDialog(a, role, coMaker?.str("full_name") ?: "", borrowerName = loan.str("borrower_name")) { done -> signRole = null; if (done) DataBus.bump(0) }
     }
     if (showTrail) AuditTrailDialog(a) { showTrail = false }
 }
@@ -421,7 +432,7 @@ private data class LinkInfo(val url: String, val expires: String, val verificati
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun SigningLinkDialog(agreement: Row, loan: Row, role: String, coMaker: Row?, onClose: () -> Unit) {
+internal fun SigningLinkDialog(agreement: Row, loan: Row, role: String, coMaker: Row?, onClose: () -> Unit) {
     val auth by AppState.state.collectAsState()
     val context = LocalContext.current
     // the borrower's and co-maker's names come from the borrower record on the server
@@ -530,22 +541,32 @@ private fun SigningLinkDialog(agreement: Row, loan: Row, role: String, coMaker: 
 
 // ----------------------------------------------------------------------------- in-app signing
 @Composable
-private fun InAppSignDialog(agreement: Row, role: String, coMakerName: String, onClose: (Boolean) -> Unit) {
+private fun InAppSignDialog(agreement: Row, role: String, coMakerName: String, borrowerName: String = "", onClose: (Boolean) -> Unit) {
     val auth by AppState.state.collectAsState()
     val isCoMaker = role == "co_maker"
+    val isBorrower = role == "borrower"
+    // the borrower and the co-maker sign in person on this device; their names come from the loan record
+    val party = isCoMaker || isBorrower
+    val partyName = if (isBorrower) borrowerName else coMakerName
+    val pdfPath = agreement.strOrNull("current_pdf_path") ?: agreement.strOrNull("unsigned_pdf_path")
     val sig = rememberSignatureState()
     var consent by remember { mutableStateOf(false) }
     var name by remember { mutableStateOf("") }
     var preview by remember { mutableStateOf<String?>(null) }
     val runner = rememberRunner()
     val number = agreement.str("agreement_number")
-    val signerName = when { role == "lender" -> auth.fullName; isCoMaker -> coMakerName; else -> name }
+    val signerName = when { role == "lender" -> auth.fullName; party -> partyName; else -> name }
+    val consentText = when {
+        isBorrower -> "I, ${partyName.ifBlank { "the borrower" }}, have reviewed loan agreement $number, including the loan amount, interest, total repayment and the payment schedule, and I sign it electronically. My electronic signature has the same legal effect as a handwritten signature (R.A. 8792)."
+        isCoMaker -> "I, ${partyName.ifBlank { "the co-maker" }}, have reviewed loan agreement $number and sign it electronically as co-maker. My electronic signature has the same legal effect as a handwritten signature (R.A. 8792)."
+        else -> "I have reviewed agreement $number and agree to sign it electronically. My electronic signature has the same legal effect as a handwritten signature (R.A. 8792)."
+    }
     val p = preview
 
     AppDialog(
-        title = when { role == "lender" -> "Sign as lender"; isCoMaker -> "Co-maker signature (in person)"; else -> "Witness signature (in person)" },
+        title = when { role == "lender" -> "Sign as lender"; isBorrower -> "Borrower signature (in person)"; isCoMaker -> "Co-maker signature (in person)"; else -> "Witness signature (in person)" },
         onDismiss = { if (!runner.busy) onClose(false) },
-        description = "${if (isCoMaker) "Hand the device to ${coMakerName.ifBlank { "the co-maker" }}. " else ""}$number — the signature will be permanently embedded in the PDF with the signer's name and a timestamp.",
+        description = "${if (party) "Hand the device to ${partyName.ifBlank { if (isBorrower) "the borrower" else "the co-maker" }} to review the agreement and sign. " else ""}$number — the signature will be permanently embedded in the PDF with the signer's name and a timestamp.",
         dismissible = !runner.busy,
         maxWidth = 640.dp,
         footer = {
@@ -555,8 +576,8 @@ private fun InAppSignDialog(agreement: Row, role: String, coMakerName: String, o
                     runner.run {
                         val r = AgreementsService.signInApp(
                             agreement.str("id"), role, p,
-                            signerName = if (role == "lender" || isCoMaker) null else name,
-                            inPerson = isCoMaker,
+                            signerName = if (role == "lender" || party) null else name,
+                            inPerson = party,
                         )
                         Toasts.success(if (r.obj("result").bool("finalized")) "Agreement fully signed — final PDF sealed" else "Signature embedded in the agreement")
                         onClose(true)
@@ -568,8 +589,13 @@ private fun InAppSignDialog(agreement: Row, role: String, coMakerName: String, o
             }
         },
     ) {
-        if (isCoMaker) Text(coMakerName, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-        if (role != "lender" && !isCoMaker) Field("Witness full name") { TextInput(name, { name = it }) }
+        if (party) {
+            // the signer reviews the agreement on this device before signing
+            val pdfKey = pdfPath?.let { "$it|${agreement.int("current_signature_count")}" }
+            InlinePdf(pdfKey, "$number.pdf", number, 360.dp, load = { Supa.download(AgreementsService.pdfUrl(pdfPath!!)) })
+            Text(partyName, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        }
+        if (role != "lender" && !party) Field("Witness full name") { TextInput(name, { name = it }) }
         if (p == null) {
             SignaturePad(sig)
         } else {
@@ -582,8 +608,7 @@ private fun InAppSignDialog(agreement: Row, role: String, coMakerName: String, o
                 Text(signerName, Modifier.fillMaxWidth().padding(top = 8.dp), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
             }
         }
-        CheckboxRow(consent, { consent = it },
-            "I have reviewed agreement $number and agree to sign it electronically. My electronic signature has the same legal effect as a handwritten signature (R.A. 8792).")
+        CheckboxRow(consent, { consent = it }, consentText)
     }
 }
 

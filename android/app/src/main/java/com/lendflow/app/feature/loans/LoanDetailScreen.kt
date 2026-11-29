@@ -75,6 +75,7 @@ import com.lendflow.app.app.LocalRouter
 import com.lendflow.app.data.BorrowersService
 import com.lendflow.app.data.DataBus
 import com.lendflow.app.data.LoansService
+import com.lendflow.app.data.SimplifiedService
 import com.lendflow.app.data.PaymentsService
 import com.lendflow.app.data.Row
 import com.lendflow.app.data.bool
@@ -171,12 +172,16 @@ fun LoanDetailScreen(id: String, tab: String?) {
     val editable = loan.str("lending_mode") != "simplified" && s in EDITABLE
     val canApprove = auth.can("loans.approve") && !loan.has("approved_at") && s in APPROVABLE
     val submit = { submitRunner.run(success = "Submitted for review") { LoansService.submit(id) } }
+    // a Simplified draft is finished (or discarded) in the loan wizard, where it is explicitly confirmed
+    val simplifiedDraft = s == "draft" && loan.str("lending_mode") == "simplified"
+    val resume = { router.go("/loans/new?resume=$id") }
     val openPay = { payInstallment = null; dlg = "pay" }
 
     Column {
         LoanHeader(loan, onBack = { if (!router.back()) router.go("/loans") }, onBorrower = { router.go("/borrowers/${loan.str("borrower_id")}") }) {
             // primary action
             when {
+                simplifiedDraft && auth.can("loans.create") -> Btn("Continue application", { resume() }, icon = Icons.Default.Edit)
                 s == "draft" && auth.can("loans.create") ->
                     Btn("Submit for review", { submit() }, icon = Icons.AutoMirrored.Filled.Send, loading = submitRunner.busy)
                 canApprove -> Btn("Approve", { dlg = "approve" }, icon = Icons.Default.Verified)
@@ -190,7 +195,9 @@ fun LoanDetailScreen(id: String, tab: String?) {
                     if (isOpen && auth.can("payments.record")) add(MenuAction("Early settlement", Icons.Default.VolunteerActivism) { dlg = "settle" })
                     add(MenuAction("View agreement", Icons.Default.Draw) { currentTab = "agreement" })
                     if (editable && auth.can("loans.create")) add(MenuAction("Edit loan terms", Icons.Default.Edit) { router.go("/loans/$id/edit") })
-                    if (s == "draft" && auth.can("loans.create")) add(MenuAction("Submit for review", Icons.AutoMirrored.Filled.Send) { submit() })
+                    if (s == "draft" && !simplifiedDraft && auth.can("loans.create")) add(MenuAction("Submit for review", Icons.AutoMirrored.Filled.Send) { submit() })
+                    if (simplifiedDraft && auth.can("loans.create")) add(MenuAction("Continue application", Icons.Default.Edit) { resume() })
+                    if (simplifiedDraft && auth.can("loans.create")) add(MenuAction("Discard draft", Icons.Default.Block, danger = true) { dlg = "discard" })
                     if (canApprove) add(MenuAction("Approve", Icons.Default.Verified) { dlg = "approve" })
                     if (s == "ready_for_release" && auth.can("loans.release")) add(MenuAction("Release funds", Icons.Default.Payments) { dlg = "release" })
                     if (isOpen && auth.can("loans.manage")) add(MenuAction("Reschedule (amendment)", Icons.Default.EditCalendar) { dlg = "reschedule" })
@@ -201,7 +208,7 @@ fun LoanDetailScreen(id: String, tab: String?) {
                     if (s == "defaulted" && auth.can("loans.manage")) add(MenuAction("Reinstate", Icons.Default.Restore) { dlg = "reinstate" })
                     if (isOpen && auth.can("loans.manage")) add(MenuAction("Close loan", Icons.Default.CheckCircle, enabled = loan.num("total_outstanding") <= 0) { dlg = "close" })
                     if (preActive && auth.can("loans.approve") && s != "draft") add(MenuAction("Reject", Icons.Default.HighlightOff, danger = true) { dlg = "reject" })
-                    if (preActive && auth.can("loans.cancel")) add(MenuAction("Cancel loan", Icons.Default.Block, danger = true) { dlg = "cancel" })
+                    if (preActive && !simplifiedDraft && auth.can("loans.cancel")) add(MenuAction("Cancel loan", Icons.Default.Block, danger = true) { dlg = "cancel" })
                 },
             )
         }
@@ -243,6 +250,11 @@ fun LoanDetailScreen(id: String, tab: String?) {
             "Cancel $num?", close, { r -> LoansService.cancel(id, r) },
             confirmText = "Cancel loan", destructive = true,
             reasonLabel = "Reason", reasonPlaceholder = "This will be recorded in the audit trail", successMessage = "Loan cancelled",
+        )
+        "discard" -> ConfirmDialog(
+            "Discard draft $num?", close, { SimplifiedService.discard(id) },
+            message = "The unfinished application is cancelled and kept for the audit trail. Nothing was signed or released.",
+            confirmText = "Discard draft", destructive = true, successMessage = "Draft discarded",
         )
         "default" -> ConfirmDialog(
             "Mark loan as defaulted?", close, { r -> LoansService.markDefault(id, r) },

@@ -3,7 +3,9 @@ package com.lendflow.app
 import android.content.Intent
 import android.os.Bundle
 import android.view.MotionEvent
+import android.os.Build
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
@@ -30,12 +32,14 @@ import com.lendflow.app.app.AppState
 import com.lendflow.app.app.BrandMark
 import com.lendflow.app.app.Router
 import com.lendflow.app.app.ToastHost
+import com.lendflow.app.app.UpdatePrompt
 import com.lendflow.app.app.WorkspaceShell
 import com.lendflow.app.feature.auth.AccountSuspendedScreen
 import com.lendflow.app.feature.auth.ForcePasswordChangeScreen
 import com.lendflow.app.feature.auth.LoginScreen
 import com.lendflow.app.feature.auth.NoAccountScreen
 import com.lendflow.app.feature.signing.PublicSigningScreen
+import com.lendflow.app.ui.components.LightSystemBarIcons
 import com.lendflow.app.ui.components.Spinner
 import com.lendflow.app.ui.theme.LF
 import com.lendflow.app.ui.theme.LendFlowTheme
@@ -48,13 +52,26 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        // The app always draws light screens. enableEdgeToEdge()'s default "auto" style follows the
+        // phone's dark mode: it drew white status-bar icons on the white header (the "blank space"
+        // at the top) and a grey scrim over the 3-button navigation bar (the "blank space" at the
+        // bottom). Dark icons + transparent bars let every screen draw behind the bars itself;
+        // screens pad for them with WindowInsets (status bar, navigation bar, keyboard).
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
+        )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isNavigationBarContrastEnforced = false
+        }
         // links arrive through LinkActivity (in memory), so a relaunch never replays an old link
         PendingLink.take()?.let { handleLink(it) }
         setContent {
             LendFlowTheme {
                 Box(Modifier.fillMaxSize().background(LF.Background)) {
                     Root(signingToken, { signingToken = null }, pendingPath, { pendingPath = null })
+                    // new versions are announced whenever the app is opened (also on the sign-in screen)
+                    if (signingToken == null) UpdatePrompt()
                     Box(Modifier.align(Alignment.BottomCenter)) { ToastHost() }
                 }
             }
@@ -120,6 +137,7 @@ private fun OpenPending(router: Router, path: String?, consumed: () -> Unit, adm
 
 @Composable
 private fun Splash() {
+    LightSystemBarIcons()
     Box(Modifier.fillMaxSize().background(LF.Navy), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             BrandMark(64.dp)

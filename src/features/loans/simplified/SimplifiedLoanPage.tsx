@@ -29,7 +29,9 @@ import { useAuth } from '@/features/auth/AuthProvider'
 import { borrowersService } from '@/services/borrowers'
 import { agreementsService } from '@/services/agreements'
 import { loansService } from '@/services/loans'
-import { simplifiedService, type SimplifiedLoanInput, type SimplifiedLoanResult, type TransactionType } from '@/services/simplified'
+import { SIGNATURES_EXIST, simplifiedService, type LoanTransaction, type SimplifiedLoanInput, type SimplifiedLoanResult, type TransactionType } from '@/services/simplified'
+import { ConfirmDialog } from '@/components/common/ConfirmDialog'
+import { SigningLinkDialog } from '@/features/agreements/AgreementPanel'
 import { PH_ID_TYPES, RELATIONSHIPS } from '@/lib/constants'
 import { fmtDate, FREQUENCY_LABEL, initials, METHOD_LABEL, normalizePhMobile, peso, phMobile, toNumber, trimNumber } from '@/lib/format'
 import { FREQUENCIES } from '@/lib/constants'
@@ -51,7 +53,7 @@ const STEPS: Record<TransactionType, { key: StepKey; label: string }[]> = {
     { key: 'review', label: 'Review' }, { key: 'agreement', label: 'Agreement & signature' },
   ],
   renewal: [
-    { key: 'type', label: 'Transaction' }, { key: 'search', label: 'Find borrower' }, { key: 'balance', label: 'Balance check' },
+    { key: 'type', label: 'Transaction' }, { key: 'search', label: 'Find borrower' }, { key: 'balance', label: 'Loan accounts' },
     { key: 'loan', label: 'Loan details' }, { key: 'review', label: 'Review' }, { key: 'agreement', label: 'Agreement & signature' },
   ],
 }
@@ -86,12 +88,17 @@ function useObjectUrl(file: File | null) {
   return url
 }
 
+/** Existing-borrower flow: renew selected loans, add an independent loan, or a first loan for a borrower with none open. */
+type ExistingMode = 'renewal' | 'additional' | 'new'
+
 type SimplifiedDraft = {
   v: 1
   step: StepKey
   type: TransactionType | null
   borrower: BorrowerDraft
   borrowerId: string | null
+  mode?: ExistingMode | null
+  renewIds?: string[]
   principal: string
   term: string
   rate: string
@@ -102,25 +109,39 @@ type SimplifiedDraft = {
   uploadsDone: boolean
   created: SimplifiedLoanResult | null
   agreementId: string | null
+  /** one key per application: repeated taps and retries return the same loan */
+  requestKey?: string
+  /** the loan inputs / borrower details last saved to the server (to detect edits made after going back) */
+  savedInput?: string | null
+  savedBorrower?: string | null
 }
 const EMPTY_BORROWER: BorrowerDraft = {
   first_name: '', middle_name: '', last_name: '', address: '', mobile: '', employer: '', id_type: '', id_number: '',
   co_name: '', co_relationship: '', co_mobile: '', co_address: '',
 }
 const NO_FILES: Files = { photo: null, id: null, atm: null }
+/** Loan statuses in which the wizard may still change the terms (a new agreement version is then signed). */
+const EDITABLE: string[] = ['draft', 'pending_review', 'approved', 'awaiting_borrower_signature', 'awaiting_lender_signature']
+const newKey = () => (crypto.randomUUID?.() ?? `${Date.now()}-${Math.random()}`.replace('.', ''))
 
 export default function SimplifiedLoanPage() {
   const navigate = useNavigate()
+  const qc = useQueryClient()
   const { settings, can, access } = useAuth()
   const { step, go, back, params } = useWizardSteps<StepKey>('type')
   const type = (params.get('type') as TransactionType | null) ?? null
   const draftKey = `simplified:${access?.user_id ?? 'anon'}`
+  const resumeId = params.get('resume')
 
   // Restore saved entries once. A "Reloan" link for a specific borrower starts fresh unless the
-  // saved draft is for that same borrower.
+  // saved draft is for that same borrower; resuming a saved application replaces the local entries.
   const [initial] = useState<SimplifiedDraft | null>(() => {
     const d = loadDraft<SimplifiedDraft>(draftKey)
     if (!d || d.v !== 1) return null
+    if (resumeId && d.created?.id !== resumeId) {
+      clearDraft(draftKey)
+      return null
+    }
     const linked = params.get('borrower')
     if (linked && d.borrowerId && d.borrowerId !== linked && !params.get('step')) {
       clearDraft(draftKey)
@@ -156,8 +177,10 @@ export default function SimplifiedLoanPage() {
   const [createdBorrowerId, setCreatedBorrowerId] = useState<string | null>(initial?.createdBorrowerId ?? null)
   const [uploadsDone, setUploadsDone] = useState(initial?.uploadsDone ?? false)
 
-  // renewal borrower
+  // existing borrower
   const [borrowerId, setBorrowerId] = useState<string | null>(initial?.borrowerId ?? params.get('borrower'))
+  const [mode, setMode] = useState<ExistingMode | null>(initial?.mode ?? null)
+  const [renewIds, setRenewIds] = useState<string[]>(initial?.renewIds ?? [])
 
   // loan
   const [principal, setPrincipal] = useState(initial?.principal ?? '')
@@ -168,6 +191,13 @@ export default function SimplifiedLoanPage() {
   const [firstDue, setFirstDue] = useState<string | null>(initial?.firstDue ?? null)
   const [created, setCreated] = useState<SimplifiedLoanResult | null>(initial?.created ?? null)
   const [agreementId, setAgreementId] = useState<string | null>(initial?.agreementId ?? null)
+  const [requestKey, setRequestKey] = useState<string>(initial?.requestKey ?? newKey)
+  const [savedInput, setSavedInput] = useState<string | null>(initial?.savedInput ?? null)
+  const [savedBorrower, setSavedBorrower] = useState<string | null>(initial?.savedBorrower ?? null)
+  const [busy, setBusy] = useState(false)
+  const busyRef = useRef(false)
+  // asked before changing terms that were already signed
+  const [voidAsk, setVoidAsk] = useState<((ok: boolean) => void) | null>(null)
 
   const startType = (t: TransactionType, replace = false) => {
     if (t === 'new' && !(can('borrowers.create') && can('borrowers.view_sensitive'))) {
@@ -178,12 +208,39 @@ export default function SimplifiedLoanPage() {
     go(t === 'new' ? 'borrower' : borrowerId ? 'balance' : 'search', { replace, extra: { type: t } })
   }
 
+  // Resume a saved application (Loan Applications → Continue, or the loan's agreement tab)
+  const [resumeError, setResumeError] = useState<unknown>(null)
+  const [resuming, setResuming] = useState(!!resumeId && !initial)
+  const [resumeFix, setResumeFix] = useState(false)
+  useEffect(() => {
+    if (!resumeId || initial) return
+    let cancel = false
+    simplifiedService.draft(resumeId).then((d) => {
+      if (cancel) return
+      setBorrowerId(d.borrower_id)
+      setMode(d.transaction_type)
+      setRenewIds(d.renew_loan_ids ?? [])
+      setPrincipal(String(toNumber(d.principal)))
+      setTerm(String(d.term_months ?? d.term_count))
+      setRate(String(toNumber(d.interest_rate)))
+      setFrequency(d.repayment_frequency)
+      if (d.pay_days) setPayDays(d.pay_days)
+      setFirstDue(d.first_due_date)
+      setCreated(d)
+      setAgreementId(d.agreement_id)
+      setResumeFix(true) // record the saved inputs once they are rebuilt below
+      go(d.agreement_id ? 'agreement' : 'review', { replace: true, extra: { type: 'renewal', resume: null } })
+      setRestored(true)
+    }).catch((e) => !cancel && setResumeError(e)).finally(() => !cancel && setResuming(false))
+    return () => { cancel = true }
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+
   // entry point: resume a saved draft, open a "Reloan" link on the balance step, or start the
   // transaction picked in the New loan popup
   useEffect(() => {
-    if (params.get('step')) return
+    if (params.get('step') || (resumeId && !initial)) return
     if (initial && initial.step !== 'type' && initial.type) {
-      go(initial.step, { replace: true, extra: { type: initial.type } })
+      go(initial.step, { replace: true, extra: { type: initial.type, resume: null } })
     } else if (params.get('borrower')) {
       go('balance', { replace: true, extra: { type: 'renewal' } })
     } else if (type) {
@@ -201,11 +258,11 @@ export default function SimplifiedLoanPage() {
   // autosave everything typed so far (sessionStorage: this tab only, cleared on sign-out)
   const borrowerValues = useWatch({ control: form.control }) as BorrowerDraft
   const draft: SimplifiedDraft = {
-    v: 1, step, type, borrower: { ...EMPTY_BORROWER, ...borrowerValues }, borrowerId, principal, term, rate, frequency, payDays, firstDue,
-    createdBorrowerId, uploadsDone, created, agreementId,
+    v: 1, step, type, borrower: { ...EMPTY_BORROWER, ...borrowerValues }, borrowerId, mode, renewIds, principal, term, rate, frequency, payDays, firstDue,
+    createdBorrowerId, uploadsDone, created, agreementId, requestKey, savedInput, savedBorrower,
   }
   const [finished, setFinished] = useState(false)
-  useAutosave(!finished, draft, () => saveDraft(draftKey, draft))
+  useAutosave(!finished && !resuming, draft, () => saveDraft(draftKey, draft))
 
   const startOver = () => {
     clearDraft(draftKey)
@@ -215,6 +272,8 @@ export default function SimplifiedLoanPage() {
     setCreatedBorrowerId(null)
     setUploadsDone(false)
     setBorrowerId(null)
+    setMode(null)
+    setRenewIds([])
     setPrincipal('')
     setTerm(String(settings?.simplified?.default_term ?? 6))
     setRate(String(settings?.interest.default_rate ?? ''))
@@ -223,13 +282,31 @@ export default function SimplifiedLoanPage() {
     setFirstDue(null)
     setCreated(null)
     setAgreementId(null)
+    setRequestKey(newKey())
+    setSavedInput(null)
+    setSavedBorrower(null)
     setRestored(false)
-    go('type', { replace: true, extra: { type: null, borrower: null } })
+    go('type', { replace: true, extra: { type: null, borrower: null, resume: null } })
   }
+
+  const discard = useMutation({
+    mutationFn: () => simplifiedService.discard(created!.id),
+    onSuccess: () => {
+      toast.success(`Draft ${created?.loan_number} discarded`)
+      void qc.invalidateQueries({ queryKey: ['loans'] })
+      startOver()
+    },
+    onError: (e) => toast.error(errorMessage(e)),
+  })
 
   const steps = type ? STEPS[type] : STEPS.new.slice(0, 1)
   const stepIndex = steps.findIndex((s) => s.key === step)
-  const locked = !!created // once the loan exists, earlier steps are read-only
+
+  // the saved loan's live status decides whether earlier steps can still be changed
+  const loanQ = useQuery({ queryKey: ['loan', created?.id], queryFn: () => loansService.get(created!.id), enabled: !!created })
+  const loanStatus = loanQ.data?.status ?? created?.status
+  const editable = !created || (!!loanStatus && EDITABLE.includes(loanStatus))
+  const locked = !!created && !editable // fully signed / released: only the agreement step remains
 
   const status = useQuery({
     queryKey: ['simplified', 'borrower-status', borrowerId],
@@ -238,16 +315,19 @@ export default function SimplifiedLoanPage() {
   })
 
   const allowOverride = !!settings?.simplified?.allow_rate_override
+  const txn: LoanTransaction | null = type === 'new' ? 'new' : type === 'renewal' ? mode : null
   const input: SimplifiedLoanInput | null = useMemo(() => {
     const p = Number(principal)
     const t = Number(term)
-    if (!type || !(p > 0) || !Number.isInteger(t) || t < 1 || t > 360) return null
+    if (!type || !txn || !(p > 0) || !Number.isInteger(t) || t < 1 || t > 360) return null
     if (type === 'renewal' && !borrowerId) return null
+    if (txn === 'renewal' && !renewIds.length) return null
     const r = Number(rate)
     const semi = frequency === 'semimonthly'
     return {
-      transaction_type: type,
+      transaction_type: txn,
       borrower_id: type === 'renewal' ? borrowerId! : undefined,
+      renew_loan_ids: txn === 'renewal' ? [...renewIds].sort() : undefined,
       principal: Math.round(p * 100) / 100,
       term_months: t,
       repayment_frequency: frequency,
@@ -256,22 +336,33 @@ export default function SimplifiedLoanPage() {
       first_due_date: semi ? (firstDue && nextPayDates(payDays).includes(firstDue) ? firstDue : null) : validFirstDue(firstDue),
       interest_rate: allowOverride && rate !== '' && Number.isFinite(r) ? r : null,
     }
-  }, [type, principal, term, rate, frequency, payDays, firstDue, borrowerId, allowOverride])
+  }, [type, txn, principal, term, rate, frequency, payDays, firstDue, borrowerId, renewIds, allowOverride])
+  const inputJson = input ? JSON.stringify(input) : null
+
+  // a resumed application: its rebuilt inputs are what the server already has
+  useEffect(() => {
+    if (resumeFix && inputJson) { setSavedInput(inputJson); setResumeFix(false) }
+  }, [resumeFix, inputJson])
+
+  const borrowerJson = JSON.stringify({ ...EMPTY_BORROWER, ...borrowerValues })
+  const dirty = !!created && (inputJson !== savedInput || (type === 'new' && !!savedBorrower && borrowerJson !== savedBorrower))
 
   // Browser history can land on any step: send it to the nearest step whose data exists.
   useEffect(() => {
+    if (resuming) return
     const fix = (k: StepKey) => go(k, { replace: true })
-    if (created && step !== 'agreement') return fix('agreement')
+    if (locked && step !== 'agreement') return fix('agreement')
     if (step === 'type') return
     if (!type) return fix('type')
     if (!steps.some((s) => s.key === step)) return fix(type === 'new' ? 'borrower' : 'search')
     if (step === 'balance' && !borrowerId) return fix('search')
     if ((step === 'loan' || step === 'review') && type === 'renewal' && !borrowerId) return fix('search')
+    if ((step === 'loan' || step === 'review') && type === 'renewal' && !mode) return fix('balance')
     if (step === 'review' && !input) return fix('loan')
     if (step === 'agreement' && !created) return fix(input ? 'review' : 'loan')
-  }, [step, type, created, borrowerId, input]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [step, type, created, borrowerId, mode, input, locked, resuming]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const debounced = useDebounced(input ? JSON.stringify(input) : null, 400)
+  const debounced = useDebounced(inputJson, 400)
   const preview = useQuery({
     queryKey: ['simplified', 'preview', debounced],
     queryFn: () => simplifiedService.preview(JSON.parse(debounced!)),
@@ -279,27 +370,132 @@ export default function SimplifiedLoanPage() {
     placeholderData: keepPreviousData,
     retry: false,
   })
-  const previewFresh = !!input && debounced === JSON.stringify(input) && preview.isSuccess && !preview.isFetching
+  const previewFresh = !!input && debounced === inputJson && preview.isSuccess && !preview.isFetching
 
   const borrowerName = type === 'renewal'
-    ? status.data?.borrower.full_name ?? ''
+    ? status.data?.borrower.full_name ?? loanQ.data?.borrower_name ?? ''
     : [borrowerValues.first_name, borrowerValues.middle_name, borrowerValues.last_name].filter((x) => x?.trim()).join(' ')
 
+  /** Save (or update) the draft loan and (re)generate the agreement preview. Runs once at a time. */
+  const finalize = async () => {
+    if (busyRef.current || !type || !input) return
+    busyRef.current = true
+    setBusy(true)
+    try {
+      if (type === 'new' && (!files.photo || !files.id || !files.atm) && !uploadsDone) {
+        back('borrower')
+        throw new Error('Re-attach the borrower photo, ID and ATM card before saving.')
+      }
+      // 1. register the borrower once (retries reuse the record), then the documents
+      let bid = type === 'renewal' ? borrowerId! : createdBorrowerId
+      let borrowerChanged = false
+      if (type === 'new') {
+        const v = form.getValues()
+        const vJson = JSON.stringify({ ...EMPTY_BORROWER, ...v })
+        const core = {
+          first_name: v.first_name.trim(), middle_name: v.middle_name.trim() || null, last_name: v.last_name.trim(),
+          mobile_number: normalizePhMobile(v.mobile), address_line: v.address.trim(), employer_name: v.employer.trim(),
+        }
+        const identity = { id_type: v.id_type, id_number: v.id_number.trim() }
+        const coMaker = { full_name: v.co_name.trim(), relationship: v.co_relationship, mobile_number: normalizePhMobile(v.co_mobile), address: v.co_address.trim() || null }
+        if (!bid) {
+          const b = await borrowersService.create(core, identity, coMaker)
+          bid = b.id
+          setCreatedBorrowerId(b.id)
+          setSavedBorrower(vJson)
+        } else if (savedBorrower && vJson !== savedBorrower) {
+          // details corrected after going back: update the borrower record (no duplicate profile)
+          await borrowersService.update(bid, core)
+          await borrowersService.saveIdentity(bid, identity)
+          const g = (await borrowersService.guarantors(bid)).at(-1)
+          await borrowersService.saveGuarantor(bid, { ...(g ? { id: g.id } : {}), ...coMaker })
+          setSavedBorrower(vJson)
+          borrowerChanged = true
+        } else if (!savedBorrower) {
+          setSavedBorrower(vJson)
+        }
+        if (!uploadsDone) {
+          const org = (await borrowersService.get(bid)).organization_id
+          if (files.photo) {
+            const path = await borrowersService.uploadBorrowerFile(org, bid, 'profile', files.photo)
+            await borrowersService.update(bid, { profile_photo_path: path })
+          }
+          if (files.id) {
+            const path = await borrowersService.uploadBorrowerFile(org, bid, 'identity', files.id)
+            await borrowersService.saveIdentity(bid, { id_front_path: path })
+          }
+          if (files.atm) await borrowersService.addDocument(org, bid, files.atm, 'atm_card', 'ATM card', 'identity')
+          setUploadsDone(true)
+        }
+      }
+      // 2. save the loan as a draft (server computes everything; nothing is signed or settled yet)
+      let loan = created
+      let regenerate = false
+      const json = JSON.stringify(input)
+      if (!loan) {
+        loan = await simplifiedService.create({ ...input, borrower_id: bid!, idempotency_key: requestKey })
+        setCreated(loan)
+        setSavedInput(json)
+        regenerate = !agreementId
+      } else if (json !== savedInput || borrowerChanged) {
+        const body = { ...input, borrower_id: bid! }
+        try {
+          loan = await simplifiedService.update(loan.id, body)
+        } catch (e) {
+          if (!errorMessage(e).includes(SIGNATURES_EXIST)) throw e
+          const ok = await new Promise<boolean>((resolve) => setVoidAsk(() => resolve))
+          if (!ok) return
+          loan = await simplifiedService.update(loan.id, { ...body, confirm_void_signatures: true })
+        }
+        setCreated(loan)
+        setSavedInput(json)
+        setAgreementId(null)
+        regenerate = true
+      }
+      void qc.invalidateQueries({ queryKey: ['loan', loan.id] })
+      // 3. generate the agreement preview from the existing template
+      if (regenerate || !agreementId) {
+        const a = await agreementsService.generate(loan.id)
+        setAgreementId(a.id)
+      }
+      go('agreement')
+    } finally {
+      busyRef.current = false
+      setBusy(false)
+    }
+  }
+
   if (!settings) return <PageLoader />
+  if (resuming) return <PageLoader label="Opening the saved application…" />
+  if (resumeError) return <ErrorState error={resumeError} onRetry={() => window.location.reload()} />
+
+  const title = type === 'new' ? 'New loan'
+    : type === 'renewal' ? (mode === 'additional' ? 'Additional loan' : mode === 'new' ? 'New loan' : 'Reloan / Renew')
+    : 'Create a loan'
+  const prevStep = stepIndex > 0 ? steps[stepIndex - 1].key : null
 
   return (
     <div className="mx-auto max-w-6xl">
       <PageHeader
-        title={type === 'renewal' ? 'Reloan / Renew' : type === 'new' ? 'New loan' : 'Create a loan'}
+        title={title}
         description={<span className="inline-flex flex-wrap items-center gap-2">Simplified lending <Pill tone="teal" dot={false}>Rate {trimNumber(settings.interest.default_rate, 4)}% / {settings.interest.default_rate_period}</Pill> <span className="text-muted-foreground">Rates and fees follow your business settings; every figure is computed on the server.</span></span>}
-        back={<button onClick={() => navigate(-1)} className="mb-2 inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"><ArrowLeft className="size-3.5" /> Back</button>}
-        actions={step !== 'type' && !created && <Button variant="ghost" size="sm" onClick={startOver}><RotateCcw /> Start over</Button>}
+        back={
+          // inside the wizard, Back is the previous step (never an unexpected jump out of the page)
+          <button disabled={busy} onClick={() => (prevStep && !locked ? back(prevStep) : navigate(-1))} className="mb-2 inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground disabled:opacity-50">
+            <ArrowLeft className="size-3.5" /> {prevStep && !locked ? 'Previous step' : 'Back'}
+          </button>
+        }
+        actions={step !== 'type' && (
+          created
+            ? loanStatus === 'draft' && <Button variant="ghost" size="sm" disabled={busy || discard.isPending} onClick={() => { if (window.confirm(`Discard draft ${created.loan_number}? It is kept as cancelled for the audit trail.`)) discard.mutate() }}><RotateCcw /> Discard draft</Button>
+            : <Button variant="ghost" size="sm" disabled={busy} onClick={startOver}><RotateCcw /> Start over</Button>
+        )}
       />
 
       {restored && (
         <div className="mb-4 flex flex-wrap items-center gap-2 rounded-xl border border-blue-200 bg-blue-50 px-4 py-2.5 text-sm text-blue-900">
           <History className="size-4" />
-          <span className="flex-1">{created ? `Resumed loan ${created.loan_number} where you left off.` : 'Your unsaved entries were restored.'}{!created && type === 'new' && !files.photo && !files.id && !files.atm && (initial?.borrower.first_name ?? '') !== '' ? ' Attached files are not kept after a page reload — check the photo, ID and ATM card.' : ''}</span>
+          <span className="flex-1">{created ? `Resumed ${loanStatus === 'draft' ? 'draft' : 'loan'} ${created.loan_number} where you left off.` : 'Your unsaved entries were restored.'}{!created && type === 'new' && !files.photo && !files.id && !files.atm && (initial?.borrower.first_name ?? '') !== '' ? ' Attached files are not kept after a page reload — check the photo, ID and ATM card.' : ''}</span>
           {!created && <Button variant="outline" size="sm" onClick={startOver}>Start over</Button>}
           <Button variant="ghost" size="sm" onClick={() => setRestored(false)}>Dismiss</Button>
         </div>
@@ -307,45 +503,64 @@ export default function SimplifiedLoanPage() {
 
       {type && (
         <ol className={cn('mb-5 grid gap-2', type === 'new' ? 'grid-cols-5' : 'grid-cols-6')}>
-          {steps.map((s, i) => (
-            <li key={s.key}>
-              <button type="button" disabled={i > stepIndex || (locked && s.key !== 'agreement')} onClick={() => i < stepIndex ? back(s.key) : go(s.key)}
-                className="flex w-full flex-col gap-1.5 text-left disabled:cursor-default">
-                <span className={cn('h-1.5 rounded-full', i <= stepIndex ? 'bg-[#2563EB]' : 'bg-slate-200')} />
-                <span className={cn('flex items-center gap-1.5 text-xs font-medium', i === stepIndex ? 'text-[#142B4A]' : 'text-muted-foreground')}>
-                  <span className={cn('grid size-5 shrink-0 place-items-center rounded-full text-[10px]', i < stepIndex ? 'bg-[#2563EB] text-white' : i === stepIndex ? 'bg-[#142B4A] text-white' : 'bg-slate-200 text-slate-600')}>
-                    {i < stepIndex ? <Check className="size-3" /> : i + 1}
+          {steps.map((s, i) => {
+            // completed steps (and the agreement once it exists) can be revisited; nothing while saving
+            const reachable = i < stepIndex || (s.key === 'agreement' && !!created && !!agreementId && i !== stepIndex)
+            const disabled = busy || i === stepIndex || !reachable || (locked && s.key !== 'agreement')
+            return (
+              <li key={s.key}>
+                <button type="button" disabled={disabled} onClick={() => i < stepIndex ? back(s.key) : go(s.key)}
+                  className="flex w-full flex-col gap-1.5 text-left disabled:cursor-default">
+                  <span className={cn('h-1.5 rounded-full', i <= stepIndex ? 'bg-[#2563EB]' : 'bg-slate-200')} />
+                  <span className={cn('flex items-center gap-1.5 text-xs font-medium', i === stepIndex ? 'text-[#142B4A]' : 'text-muted-foreground')}>
+                    <span className={cn('grid size-5 shrink-0 place-items-center rounded-full text-[10px]', i < stepIndex ? 'bg-[#2563EB] text-white' : i === stepIndex ? 'bg-[#142B4A] text-white' : 'bg-slate-200 text-slate-600')}>
+                      {i < stepIndex ? <Check className="size-3" /> : i + 1}
+                    </span>
+                    <span className="hidden truncate md:inline">{s.label}</span>
                   </span>
-                  <span className="hidden truncate md:inline">{s.label}</span>
-                </span>
-              </button>
-            </li>
-          ))}
+                </button>
+              </li>
+            )
+          })}
         </ol>
+      )}
+
+      {created && editable && step !== 'agreement' && step !== 'type' && (
+        <div className="mb-4 flex gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-sm text-amber-900">
+          <Info className="mt-0.5 size-4 shrink-0" />
+          <span>Editing saved application {created.loan_number}. Changes are recalculated on the server and a new agreement version is generated{loanStatus && loanStatus !== 'draft' ? '; any signature already collected must be given again' : ''}.</span>
+        </div>
       )}
 
       {step === 'type' && <TypeStep onPick={(t) => startType(t)} />}
 
       {step === 'borrower' && type === 'new' && (
         <NewBorrowerStep form={form} files={files} setFiles={setFiles} fileErrors={fileErrors} setFileErrors={setFileErrors}
+          registeredId={createdBorrowerId} filesSaved={uploadsDone}
           onBack={() => back('type')}
-          onRenewInstead={(id) => { setBorrowerId(id); go('balance', { extra: { type: 'renewal' } }) }}
+          onRenewInstead={(id) => { setBorrowerId(id); setMode(null); setRenewIds([]); go('balance', { extra: { type: 'renewal' } }) }}
           onNext={() => go('loan')} />
       )}
 
       {step === 'search' && type === 'renewal' && (
-        <SearchStep selected={borrowerId} onBack={() => back('type')}
-          onSelect={(b) => { setBorrowerId(b.id); go('balance') }} />
+        <SearchStep selected={borrowerId} onBack={() => back('type')} locked={!!created}
+          onSelect={(b) => {
+            if (b.id !== borrowerId) { setMode(null); setRenewIds([]) }
+            setBorrowerId(b.id)
+            go('balance')
+          }} />
       )}
 
       {step === 'balance' && type === 'renewal' && (
         status.isLoading ? <PageLoader label="Checking outstanding balance…" /> :
         status.error ? <ErrorState error={status.error} onRetry={() => void status.refetch()} /> :
-        status.data && <BalanceStep data={status.data} onBack={() => back('search')} onNext={() => go('loan')} />
+        status.data && <BalanceStep data={status.data} mode={mode} renewIds={renewIds} editingLoan={created}
+          onChange={(m, ids) => { setMode(m); setRenewIds(ids) }}
+          onBack={() => back('search')} onNext={() => go('loan')} />
       )}
 
-      {step === 'loan' && type && (
-        <LoanStep type={type} principal={principal} setPrincipal={setPrincipal} term={term} setTerm={setTerm} rate={rate} setRate={setRate}
+      {step === 'loan' && txn && (
+        <LoanStep txn={txn} principal={principal} setPrincipal={setPrincipal} term={term} setTerm={setTerm} rate={rate} setRate={setRate}
           frequency={frequency} setFrequency={setFrequency}
           payDays={payDays} setPayDays={setPayDays} firstDue={firstDue} setFirstDue={setFirstDue}
           allowOverride={allowOverride} borrowerName={borrowerName} preview={preview.data} previewError={input ? preview.error : null}
@@ -358,67 +573,28 @@ export default function SimplifiedLoanPage() {
           }} />
       )}
 
-      {step === 'review' && type && input && (
-        <ReviewStep type={type} input={input} preview={preview.data} fresh={previewFresh} fetching={preview.isFetching}
-          refetch={() => void preview.refetch()}
+      {step === 'review' && type && txn && input && (
+        <ReviewStep txn={txn} isNewBorrower={type === 'new'} preview={preview.data} fresh={previewFresh} fetching={preview.isFetching}
+          refetch={() => void preview.refetch()} saved={created} dirty={dirty} busy={busy}
           draft={type === 'new' ? form.getValues() : null} files={files} status={status.data ?? null}
           onBack={() => back('loan')}
-          finalize={async () => {
-            if (type === 'new' && (!files.photo || !files.id || !files.atm) && !uploadsDone) {
-              back('borrower')
-              throw new Error('Re-attach the borrower photo, ID and ATM card before saving.')
-            }
-            // 1. register the borrower once (retries reuse the record), then the documents
-            let bid = type === 'renewal' ? borrowerId! : createdBorrowerId
-            if (type === 'new') {
-              const v = form.getValues()
-              if (!bid) {
-                const b = await borrowersService.create(
-                  {
-                    first_name: v.first_name.trim(), middle_name: v.middle_name.trim() || null, last_name: v.last_name.trim(),
-                    mobile_number: normalizePhMobile(v.mobile), address_line: v.address.trim(), employer_name: v.employer.trim(),
-                  },
-                  { id_type: v.id_type, id_number: v.id_number.trim() },
-                  { full_name: v.co_name.trim(), relationship: v.co_relationship, mobile_number: normalizePhMobile(v.co_mobile), address: v.co_address.trim() || null },
-                )
-                bid = b.id
-                setCreatedBorrowerId(b.id)
-              }
-              if (!uploadsDone) {
-                const org = (await borrowersService.get(bid)).organization_id
-                if (files.photo) {
-                  const path = await borrowersService.uploadBorrowerFile(org, bid, 'profile', files.photo)
-                  await borrowersService.update(bid, { profile_photo_path: path })
-                }
-                if (files.id) {
-                  const path = await borrowersService.uploadBorrowerFile(org, bid, 'identity', files.id)
-                  await borrowersService.saveIdentity(bid, { id_front_path: path })
-                }
-                if (files.atm) await borrowersService.addDocument(org, bid, files.atm, 'atm_card', 'ATM card', 'identity')
-                setUploadsDone(true)
-              }
-            }
-            // 2. create the loan (server computes everything and settles nothing until release)
-            let loan = created
-            if (!loan) {
-              loan = await simplifiedService.create({ ...input, borrower_id: bid! })
-              setCreated(loan)
-            }
-            // 3. generate the agreement from the existing template
-            if (!agreementId) {
-              const a = await agreementsService.generate(loan.id)
-              setAgreementId(a.id)
-            }
-            go('agreement')
-          }} />
+          onNext={() => go('agreement')}
+          finalize={finalize} />
       )}
 
       {step === 'agreement' && created && (
         agreementId
           ? <AgreementStep loan={created} agreementId={agreementId} borrowerName={borrowerName}
+              onPrevious={editable ? () => back('review') : undefined}
+              onConfirmed={(r) => setCreated((c) => (c ? { ...c, status: r.status, approved: r.approved } : c))}
               onFinished={() => { setFinished(true); clearDraft(draftKey) }} />
-          : <RetryAgreement loan={created} onDone={(id) => setAgreementId(id)} />
+          : <RetryAgreement loan={created} onDone={(id) => setAgreementId(id)} onPrevious={editable ? () => back('review') : undefined} />
       )}
+
+      <ConfirmDialog open={!!voidAsk} onOpenChange={(o) => { if (!o) { voidAsk?.(false); setVoidAsk(null) } }}
+        title="Change terms that were already signed?" destructive confirmLabel="Void and create new version"
+        description="The current agreement already has signatures. Changing the loan terms voids it (it stays in the audit trail) and a new agreement version must be signed again by everyone."
+        onConfirm={() => { voidAsk?.(true); setVoidAsk(null) }} />
     </div>
   )
 }
@@ -429,8 +605,12 @@ function TypeStep({ onPick }: { onPick: (t: TransactionType) => void }) {
 }
 
 // ---------------------------------------------------------------------------
-function NewBorrowerStep({ form, files, setFiles, fileErrors, setFileErrors, onBack, onNext, onRenewInstead }: {
+function NewBorrowerStep({ form, files, setFiles, fileErrors, setFileErrors, onBack, onNext, onRenewInstead, registeredId, filesSaved }: {
   form: UseFormReturn<BorrowerDraft>
+  /** the borrower record already created for this application (edits update it) */
+  registeredId?: string | null
+  /** photo, ID and ATM card already uploaded to the borrower record */
+  filesSaved?: boolean
   files: Files
   setFiles: React.Dispatch<React.SetStateAction<Files>>
   fileErrors: Partial<Record<keyof Files, string>>
@@ -456,9 +636,11 @@ function NewBorrowerStep({ form, files, setFiles, fileErrors, setFileErrors, onB
   const next = async () => {
     const ok = await form.trigger()
     const fe: Partial<Record<keyof Files, string>> = {}
-    if (!files.photo) fe.photo = "Add the borrower's photo"
-    if (!files.id) fe.id = 'Upload the ID'
-    if (!files.atm) fe.atm = 'Upload the ATM card'
+    if (!filesSaved) {
+      if (!files.photo) fe.photo = "Add the borrower's photo"
+      if (!files.id) fe.id = 'Upload the ID'
+      if (!files.atm) fe.atm = 'Upload the ATM card'
+    }
     setFileErrors(fe)
     if (!ok || Object.keys(fe).length) return toast.error('Please complete the highlighted fields')
     const v = form.getValues()
@@ -466,6 +648,7 @@ function NewBorrowerStep({ form, files, setFiles, fileErrors, setFileErrors, onB
     try {
       const found = await borrowersService.checkDuplicates({
         first_name: v.first_name, last_name: v.last_name, mobile: normalizePhMobile(v.mobile), id_type: v.id_type, id_number: v.id_number,
+        exclude: registeredId ?? undefined,
       })
       if (found.length) setDups(found)
       else onNext()
@@ -574,7 +757,7 @@ function NewBorrowerStep({ form, files, setFiles, fileErrors, setFileErrors, onB
 }
 
 // ---------------------------------------------------------------------------
-function SearchStep({ selected, onSelect, onBack }: { selected: string | null; onSelect: (b: Borrower) => void; onBack: () => void }) {
+function SearchStep({ selected, onSelect, onBack, locked }: { selected: string | null; onSelect: (b: Borrower) => void; onBack: () => void; locked?: boolean }) {
   const [term, setTerm] = useState('')
   const debounced = useDebounced(term, 250)
   const results = useQuery({ queryKey: ['borrowers', 'search', debounced], queryFn: () => borrowersService.search(debounced, 12) })
@@ -590,7 +773,10 @@ function SearchStep({ selected, onSelect, onBack }: { selected: string | null; o
         <ul className="divide-y rounded-lg border">
           {results.data.map((b) => (
             <li key={b.id}>
-              <button onClick={() => onSelect(b)} className={cn('flex w-full items-center gap-3 px-3 py-3 text-left hover:bg-muted/50', selected === b.id && 'bg-blue-50')}>
+              <button onClick={() => {
+                if (locked && b.id !== selected) return toast.error('The borrower of a saved application cannot be changed. Discard the draft to start one for another borrower.')
+                onSelect(b)
+              }} className={cn('flex w-full items-center gap-3 px-3 py-3 text-left hover:bg-muted/50', selected === b.id && 'bg-blue-50')}>
                 <span className="grid size-10 shrink-0 place-items-center rounded-full bg-slate-100 text-sm font-semibold text-slate-700">{initials(b.full_name)}</span>
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-sm font-medium">{b.full_name}</span>
@@ -615,9 +801,47 @@ function BorrowerPhoto({ path, name, className }: { path: string | null | undefi
     : <span className={cn('grid size-14 place-items-center rounded-full bg-[#142B4A]/10 text-base font-semibold text-[#142B4A]', className)}>{initials(name)}</span>
 }
 
-function BalanceStep({ data, onBack, onNext }: { data: SimplifiedBorrowerStatus; onBack: () => void; onNext: () => void }) {
+function BalanceStep({ data, mode, renewIds, editingLoan, onChange, onBack, onNext }: {
+  data: SimplifiedBorrowerStatus
+  mode: ExistingMode | null
+  renewIds: string[]
+  /** the saved application being edited (its own pending renewal is not a conflict) */
+  editingLoan: SimplifiedLoanResult | null
+  onChange: (mode: ExistingMode | null, renewIds: string[]) => void
+  onBack: () => void
+  onNext: () => void
+}) {
   const b = data.borrower
-  const blocked = data.open_loans.find((l) => l.pending_renewal_loan)
+  const open = data.open_loans
+  const cap = data.capacity
+  const busyElsewhere = (l: SimplifiedBorrowerStatus['open_loans'][number]) => !!l.pending_renewal_loan && l.pending_renewal_loan !== editingLoan?.loan_number
+  const selectable = open.filter((l) => !busyElsewhere(l))
+  // capacity: a saved application already counts itself only once confirmed, so allow it to keep its choice
+  const canAdd = !cap || cap.can_add || editingLoan?.transaction_type === 'additional' || (editingLoan?.transaction_type === 'new' && !open.length)
+  const addReason = !cap || canAdd ? null : !cap.allow_multiple
+    ? 'Your business settings allow one loan per borrower. Renew the existing loan, or turn on multiple active loans in Settings → Simplified lending.'
+    : `This borrower already has ${cap.count} active or pending loan(s); your settings allow at most ${cap.max_active}.`
+  const firstLoanMode: ExistingMode = 'new'
+
+  // sensible defaults: one open loan → renew it; no open loans → a new loan for this borrower
+  useEffect(() => {
+    if (mode) return
+    if (!open.length) onChange(firstLoanMode, [])
+    else if (selectable.length === 1) onChange('renewal', [selectable[0].loan_id])
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const toggle = (id: string, on: boolean) => {
+    const ids = on ? Array.from(new Set([...renewIds, id])) : renewIds.filter((x) => x !== id)
+    onChange('renewal', ids)
+  }
+  const selected = open.filter((l) => renewIds.includes(l.loan_id))
+  const selectedPayoff = selected.reduce((t, l) => t + toNumber(l.payoff), 0)
+  const ready = b.status === 'active' && (
+    mode === 'renewal' ? selected.length > 0 && selected.every((l) => !busyElsewhere(l))
+      : mode === 'additional' ? canAdd
+      : mode === 'new' ? !open.length && canAdd
+      : false)
+
   return (
     <div className="grid gap-5 *:min-w-0 lg:grid-cols-[1fr_360px]">
       <div className="space-y-5">
@@ -634,44 +858,49 @@ function BalanceStep({ data, onBack, onNext }: { data: SimplifiedBorrowerStatus;
           </div>
         </Panel>
 
-        <Panel title="Current active loan" description={`Balances read from the ledger as of ${fmtDate(data.as_of)}.`}>
-          {!data.open_loans.length ? (
+        <Panel title={open.length > 1 ? `Active loan accounts (${open.length})` : 'Current active loan'} description={`Balances read from the ledger as of ${fmtDate(data.as_of)}.${open.length ? ' Tick the loan(s) to renew; the others are not affected.' : ''}`}>
+          {!open.length ? (
             <div className="flex gap-3 rounded-lg bg-green-50 p-4 text-sm text-green-900">
               <CheckCircle2 className="mt-0.5 size-5 shrink-0" />
-              <div><p className="font-semibold">No outstanding balance</p><p>This borrower has no active loan. Continue with a regular renewal — nothing will be deducted.</p></div>
+              <div><p className="font-semibold">No outstanding balance</p><p>This borrower has no active loan. Continue with a new loan — nothing will be deducted.</p></div>
             </div>
           ) : (
             <div className="space-y-3">
-              {data.open_loans.map((l) => (
-                <div key={l.loan_id} className="rounded-xl border p-4">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Link to={`/loans/${l.loan_id}`} target="_blank" className="font-semibold text-[#2563EB] hover:underline">{l.loan_number}</Link>
-                    <LoanStatusBadge status={l.status} />
-                    {l.pending_renewal_loan && <Pill tone="amber">Already being renewed by {l.pending_renewal_loan}</Pill>}
+              {open.map((l) => {
+                const on = mode === 'renewal' && renewIds.includes(l.loan_id)
+                const disabled = busyElsewhere(l)
+                return (
+                  <div key={l.loan_id} className={cn('rounded-xl border p-4', on && 'border-[#2563EB] ring-1 ring-[#2563EB]')}>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Checkbox checked={on} disabled={disabled} aria-label={`Renew ${l.loan_number}`} onCheckedChange={(c) => toggle(l.loan_id, !!c)} />
+                      <Link to={`/loans/${l.loan_id}`} target="_blank" className="font-semibold text-[#2563EB] hover:underline">{l.loan_number}</Link>
+                      <LoanStatusBadge status={l.status} />
+                      {l.pending_renewal_loan && <Pill tone="amber">{disabled ? `Already being renewed by ${l.pending_renewal_loan}` : 'Renewed by this application'}</Pill>}
+                    </div>
+                    <KeyValue columns={3} className="mt-3" items={[
+                      { label: 'Original loan amount', value: peso(l.principal) },
+                      { label: 'Released', value: fmtDate(l.release_date) },
+                      { label: 'Maturity', value: fmtDate(l.maturity_date) },
+                      { label: 'Installment', value: peso(l.installment_amount) },
+                      { label: 'Remaining on contract', value: peso(l.contract_balance) },
+                      { label: 'Unearned interest rebated', value: peso(l.interest_rebate) },
+                    ]} />
+                    <div className="mt-3 flex items-center justify-between rounded-lg bg-amber-50 px-3 py-2.5 text-amber-950">
+                      <span className="text-sm font-medium">Remaining outstanding balance (payoff today)</span>
+                      <span className="tabular text-lg font-semibold">{peso(l.payoff)}</span>
+                    </div>
+                    <p className="mt-1.5 text-[11px] text-muted-foreground">
+                      Principal {peso(l.payoff_principal)} · interest earned {peso(l.payoff_interest)}{toNumber(l.payoff_charges) > 0 ? ` · charges ${peso(l.payoff_charges)}` : ''}{toNumber(l.payoff_penalties) > 0 ? ` · penalties ${peso(l.payoff_penalties)}` : ''}
+                    </p>
                   </div>
-                  <KeyValue columns={3} className="mt-3" items={[
-                    { label: 'Original loan amount', value: peso(l.principal) },
-                    { label: 'Released', value: fmtDate(l.release_date) },
-                    { label: 'Maturity', value: fmtDate(l.maturity_date) },
-                    { label: 'Installment', value: peso(l.installment_amount) },
-                    { label: 'Remaining on contract', value: peso(l.contract_balance) },
-                    { label: 'Unearned interest rebated', value: peso(l.interest_rebate) },
-                  ]} />
-                  <div className="mt-3 flex items-center justify-between rounded-lg bg-amber-50 px-3 py-2.5 text-amber-950">
-                    <span className="text-sm font-medium">Remaining outstanding balance (payoff today)</span>
-                    <span className="tabular text-lg font-semibold">{peso(l.payoff)}</span>
-                  </div>
-                  <p className="mt-1.5 text-[11px] text-muted-foreground">
-                    Principal {peso(l.payoff_principal)} · interest earned {peso(l.payoff_interest)}{toNumber(l.payoff_charges) > 0 ? ` · charges ${peso(l.payoff_charges)}` : ''}{toNumber(l.payoff_penalties) > 0 ? ` · penalties ${peso(l.payoff_penalties)}` : ''}
-                  </p>
-                </div>
-              ))}
+                )
+              })}
             </div>
           )}
-          {!!data.pipeline_loans.length && (
+          {!!data.pipeline_loans.filter((l) => l.id !== editingLoan?.id).length && (
             <div className="mt-3 flex gap-2 rounded-lg bg-blue-50 p-3 text-xs text-blue-900">
               <Info className="mt-0.5 size-4 shrink-0" />
-              <span>Not yet released: {data.pipeline_loans.map((l) => `${l.loan_number} (${l.status.replace(/_/g, ' ')})`).join(', ')}. Make sure you are not creating a duplicate loan.</span>
+              <span>Not yet released: {data.pipeline_loans.filter((l) => l.id !== editingLoan?.id).map((l) => `${l.loan_number} (${l.status.replace(/_/g, ' ')})`).join(', ')}. Make sure you are not creating a duplicate loan.</span>
             </div>
           )}
         </Panel>
@@ -694,24 +923,47 @@ function BalanceStep({ data, onBack, onNext }: { data: SimplifiedBorrowerStatus;
       </div>
 
       <aside className="space-y-3 lg:sticky lg:top-20 lg:self-start">
-        <Panel title="Balance check">
+        <Panel title={open.length ? 'What would you like to do?' : 'New loan'}>
           <div className="space-y-3">
-            <div className={cn('rounded-xl p-4', data.has_outstanding ? 'bg-amber-500 text-white' : 'bg-green-600 text-white')}>
-              <p className="text-xs uppercase tracking-wide text-white/80">Existing outstanding balance</p>
-              <p className="tabular text-2xl font-semibold">{peso(data.total_payoff)}</p>
-              <p className="text-xs text-white/80">{data.has_outstanding ? 'Will be deducted from the new loan' : 'Nothing to deduct'}</p>
-            </div>
-            {data.has_outstanding && (
+            {open.length > 0 && (
+              <div role="radiogroup" aria-label="Transaction" className="space-y-2">
+                <button type="button" role="radio" aria-checked={mode === 'renewal'}
+                  onClick={() => onChange('renewal', renewIds.length ? renewIds : selectable.length === 1 ? [selectable[0].loan_id] : [])}
+                  className={cn('w-full rounded-xl border-2 p-3 text-left', mode === 'renewal' ? 'border-[#2563EB] bg-blue-50' : 'border-slate-200 hover:border-slate-300')}>
+                  <span className="flex items-center gap-2 font-semibold"><RefreshCw className="size-4" /> Renew existing loan</span>
+                  <span className="mt-0.5 block text-xs text-muted-foreground">Only the ticked loan(s) are settled from the new loan's proceeds when it is released.</span>
+                </button>
+                <button type="button" role="radio" aria-checked={mode === 'additional'} disabled={!canAdd}
+                  onClick={() => onChange('additional', [])}
+                  className={cn('w-full rounded-xl border-2 p-3 text-left disabled:cursor-not-allowed disabled:opacity-60', mode === 'additional' ? 'border-[#2563EB] bg-blue-50' : 'border-slate-200 hover:border-slate-300')}>
+                  <span className="flex items-center gap-2 font-semibold"><Banknote className="size-4" /> Create additional loan</span>
+                  <span className="mt-0.5 block text-xs text-muted-foreground">A separate loan account with its own number, schedule, agreement and balance. Existing loans are not touched.</span>
+                  {addReason && <span className="mt-1.5 flex items-start gap-1.5 text-xs text-amber-700"><Lock className="mt-0.5 size-3.5 shrink-0" />{addReason}</span>}
+                </button>
+              </div>
+            )}
+            {!open.length && addReason && <p className="rounded-lg bg-amber-50 p-3 text-xs text-amber-800">{addReason}</p>}
+            {mode === 'renewal' ? (
+              <div className={cn('rounded-xl p-4 text-white', selected.length ? 'bg-amber-500' : 'bg-slate-400')}>
+                <p className="text-xs uppercase tracking-wide text-white/80">Balance to deduct ({selected.length} loan{selected.length === 1 ? '' : 's'})</p>
+                <p className="tabular text-2xl font-semibold">{peso(selectedPayoff)}</p>
+                <p className="text-xs text-white/80">{selected.length ? `Settles ${selected.map((l) => l.loan_number).join(', ')}` : 'Tick at least one loan to renew'}</p>
+              </div>
+            ) : (
+              <div className="rounded-xl bg-green-600 p-4 text-white">
+                <p className="text-xs uppercase tracking-wide text-white/80">Deducted from the new loan</p>
+                <p className="tabular text-2xl font-semibold">{peso(0)}</p>
+                <p className="text-xs text-white/80">{open.length ? `${open.length} existing loan${open.length === 1 ? ' stays' : 's stay'} as they are` : 'Nothing to deduct'}</p>
+              </div>
+            )}
+            {mode === 'renewal' && selected.length > 0 && (
               <p className="text-xs text-muted-foreground">
-                The payoff follows your early-settlement rule ({data.settlement_rule.replace('_', ' ')}). It is recomputed on the release date, when the previous loan is settled in full.
+                The payoff follows your early-settlement rule ({data.settlement_rule.replace('_', ' ')}). It is recomputed on the release date, when the renewed loan is settled in full.
               </p>
             )}
-            {blocked && (
-              <p className="rounded-lg bg-red-50 p-3 text-xs text-red-700">{blocked.loan_number} is already being renewed by {blocked.pending_renewal_loan}. Release or cancel that loan first.</p>
-            )}
             {b.status !== 'active' && <p className="rounded-lg bg-red-50 p-3 text-xs text-red-700">This borrower is {b.status}; loans can only be created for active borrowers.</p>}
-            <Button className="h-12 w-full text-base" disabled={!!blocked || b.status !== 'active'} onClick={onNext}>
-              {data.has_outstanding ? 'Create renewal loan' : 'Continue with renewal'} <ArrowRight />
+            <Button className="h-12 w-full text-base" disabled={!ready} onClick={onNext}>
+              {mode === 'renewal' ? 'Continue with renewal' : mode === 'additional' ? 'Continue with additional loan' : 'Continue'} <ArrowRight />
             </Button>
             <Button variant="outline" className="h-11 w-full" onClick={onBack}><ArrowLeft /> Choose another borrower</Button>
           </div>
@@ -722,8 +974,8 @@ function BalanceStep({ data, onBack, onNext }: { data: SimplifiedBorrowerStatus;
 }
 
 // ---------------------------------------------------------------------------
-function LoanStep({ type, principal, setPrincipal, term, setTerm, rate, setRate, frequency, setFrequency, payDays, setPayDays, firstDue, setFirstDue, allowOverride, borrowerName, preview, previewError, fetching, fresh, onBack, onNext }: {
-  type: TransactionType
+function LoanStep({ txn, principal, setPrincipal, term, setTerm, rate, setRate, frequency, setFrequency, payDays, setPayDays, firstDue, setFirstDue, allowOverride, borrowerName, preview, previewError, fetching, fresh, onBack, onNext }: {
+  txn: LoanTransaction
   principal: string; setPrincipal: (v: string) => void
   term: string; setTerm: (v: string) => void
   rate: string; setRate: (v: string) => void
@@ -747,9 +999,9 @@ function LoanStep({ type, principal, setPrincipal, term, setTerm, rate, setRate,
   return (
     <div className="grid gap-5 *:min-w-0 lg:grid-cols-[1fr_400px]">
       <form className="space-y-5" onSubmit={(e) => { e.preventDefault(); onNext() }}>
-        <Panel title={type === 'renewal' ? 'New loan details' : 'Loan details'} description={borrowerName ? `For ${borrowerName}` : undefined}>
+        <Panel title={txn === 'renewal' ? 'New loan details' : txn === 'additional' ? 'Additional loan details' : 'Loan details'} description={borrowerName ? `For ${borrowerName}` : undefined}>
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field label={type === 'renewal' ? 'New loan amount (₱)' : 'Loan amount (₱)'} required>
+            <Field label={txn === 'renewal' ? 'New loan amount (₱)' : 'Loan amount (₱)'} required>
               <MoneyInput placeholder="20,000.00" className="h-12 text-lg" value={principal} onValueChange={setPrincipal} />
             </Field>
             {enabled.length > 1 && (
@@ -811,7 +1063,7 @@ function LoanStep({ type, principal, setPrincipal, term, setTerm, rate, setRate,
           ) : preview ? (
             <div className={cn('space-y-4 transition', !fresh && 'opacity-60')}>
               <ComputationFigures p={preview} />
-              {type === 'renewal' && <RenewalTable p={preview} />}
+              {txn === 'renewal' && <RenewalTable p={preview} />}
               <Collapsible>
                 <CollapsibleTrigger className="flex w-full items-center justify-between rounded-lg border px-3 py-2 text-sm font-medium hover:bg-muted/50">
                   Payment schedule ({preview.schedule.length} payments) <ChevronDown className="size-4 text-muted-foreground" />
@@ -889,9 +1141,15 @@ function RenewalTable({ p }: { p: SimplifiedPreview }) {
 }
 
 // ---------------------------------------------------------------------------
-function ReviewStep({ type, preview, fresh, fetching, refetch, draft, files, status, onBack, finalize }: {
-  type: TransactionType
-  input: SimplifiedLoanInput
+function ReviewStep({ txn, isNewBorrower, preview, fresh, fetching, refetch, draft, files, status, saved, dirty, busy, onBack, onNext, finalize }: {
+  txn: LoanTransaction
+  isNewBorrower: boolean
+  /** the draft already saved for this application, if any */
+  saved: SimplifiedLoanResult | null
+  /** entries changed since the draft was saved */
+  dirty: boolean
+  busy: boolean
+  onNext: () => void
   preview: SimplifiedPreview | undefined
   fresh: boolean
   fetching: boolean
@@ -902,10 +1160,11 @@ function ReviewStep({ type, preview, fresh, fetching, refetch, draft, files, sta
   onBack: () => void
   finalize: () => Promise<void>
 }) {
-  const { settings, can } = useAuth()
+  const { can } = useAuth()
   const photoUrl = useObjectUrl(files.photo)
-  const [agree, setAgree] = useState(false)
   const run = useMutation({ mutationFn: finalize, onError: (e) => toast.error(errorMessage(e)) })
+  const working = run.isPending || busy
+  const type = txn
   if (!preview) return fetching ? <PageLoader label="Computing on the server…" /> : <ErrorState error="Computation unavailable" onRetry={refetch} />
   const s = preview.summary
   const name = draft ? [draft.first_name, draft.middle_name, draft.last_name].filter((x) => x?.trim()).join(' ') : status?.borrower.full_name ?? ''
@@ -919,7 +1178,7 @@ function ReviewStep({ type, preview, fresh, fetching, refetch, draft, files, sta
               : <BorrowerPhoto path={status?.borrower.profile_photo_path} name={name} className="size-16" />}
             <div className="min-w-0 flex-1">
               <p className="text-lg font-semibold">{name}</p>
-              <p className="text-sm text-muted-foreground">{type === 'renewal' ? `${status?.borrower.borrower_code} · Reloan / Renew` : 'New borrower'}</p>
+              <p className="text-sm text-muted-foreground">{isNewBorrower ? 'New borrower' : `${status?.borrower.borrower_code} · ${txn === 'renewal' ? 'Reloan / Renew' : txn === 'additional' ? 'Additional loan' : 'New loan'}`}</p>
             </div>
           </div>
           <KeyValue columns={2} className="mt-4" items={draft ? [
@@ -937,7 +1196,7 @@ function ReviewStep({ type, preview, fresh, fetching, refetch, draft, files, sta
           ]} />
         </Panel>
 
-        <Panel title="Loan details & repayment computation" description="Server-calculated; nothing has been saved yet."
+        <Panel title="Loan details & repayment computation" description={saved ? (dirty ? `Server-calculated; changes to draft ${saved.loan_number} are not saved yet.` : `Saved as draft ${saved.loan_number}.`) : 'Server-calculated; nothing has been saved yet.'}
           actions={<Button variant="outline" size="sm" onClick={refetch} disabled={fetching}>{fetching ? <Spinner /> : <RefreshCw />} Recalculate</Button>}>
           <div className={cn('grid gap-5 md:grid-cols-2', !fresh && 'opacity-60')}>
             <ComputationFigures p={preview} />
@@ -977,20 +1236,20 @@ function ReviewStep({ type, preview, fresh, fetching, refetch, draft, files, sta
               <p className="tabular text-3xl font-semibold">{peso(preview.net_release)}</p>
               <p className="text-xs text-white/60">{paymentLabel(s.repayment_frequency)} {peso(s.installment_amount)} × {s.installment_count}</p>
             </div>
-            <label className="flex items-start gap-2 rounded-lg border p-3 text-sm">
-              <Checkbox checked={agree} onCheckedChange={(c) => setAgree(!!c)} className="mt-0.5" />
-              <span>The borrower reviewed the loan amount, interest, total repayment{type === 'renewal' && toNumber(preview.renewal_deduction) > 0 ? ', the deduction of the previous balance' : ''} and the payment schedule, and agrees to the terms.</span>
-            </label>
             <ol className="space-y-1.5 text-xs text-muted-foreground">
-              <li>1. The {draft ? 'borrower is registered and the ' : ''}loan is saved{settings?.simplified?.approve_on_create && can('loans.approve') ? ' and approved' : ' and sent for approval'}.</li>
-              <li>2. The agreement is generated from your template.</li>
-              <li>3. The borrower signs on this device.</li>
+              <li>1. The {isNewBorrower && !saved ? 'borrower is registered and the ' : ''}loan is saved as a <b>draft</b> — nobody can sign it yet.</li>
+              <li>2. The agreement is generated from your template for review.</li>
+              <li>3. You confirm the loan and the agreement; then the borrower and co-maker sign (in person or by link).</li>
             </ol>
-            <Button className="h-12 w-full text-base" disabled={!agree || !fresh || run.isPending || !can('agreements.generate')} onClick={() => run.mutate()}>
-              {run.isPending ? <Spinner /> : <FileSignature />} Confirm & generate agreement
-            </Button>
+            {saved && !dirty ? (
+              <Button className="h-12 w-full text-base" disabled={working} onClick={onNext}>Continue to agreement <ArrowRight /></Button>
+            ) : (
+              <Button className="h-12 w-full text-base" disabled={!fresh || working || !can('agreements.generate')} onClick={() => run.mutate()}>
+                {working ? <Spinner /> : <FileSignature />} {saved ? 'Save changes & regenerate agreement' : 'Save draft & preview agreement'}
+              </Button>
+            )}
             {!can('agreements.generate') && <p className="text-xs text-red-600">Your role cannot generate agreements.</p>}
-            <Button variant="link" className="w-full" onClick={onBack} disabled={run.isPending}><ArrowLeft /> Edit loan details</Button>
+            <Button variant="outline" className="h-11 w-full" onClick={onBack} disabled={working}><ArrowLeft /> Previous: loan details</Button>
           </div>
         </Panel>
       </aside>
@@ -999,15 +1258,25 @@ function ReviewStep({ type, preview, fresh, fetching, refetch, draft, files, sta
 }
 
 // ---------------------------------------------------------------------------
-function RetryAgreement({ loan, onDone }: { loan: SimplifiedLoanResult; onDone: (id: string) => void }) {
+function RetryAgreement({ loan, onDone, onPrevious }: { loan: SimplifiedLoanResult; onDone: (id: string) => void; onPrevious?: () => void }) {
   const gen = useMutation({ mutationFn: () => agreementsService.generate(loan.id), onSuccess: (a) => onDone(a.id), onError: (e) => toast.error(errorMessage(e)) })
   return (
-    <EmptyState icon={<FileSignature />} title={`Loan ${loan.loan_number} saved`} description="The agreement has not been generated yet."
-      action={<Button onClick={() => gen.mutate()} disabled={gen.isPending}>{gen.isPending ? <Spinner /> : <FileSignature />} Generate agreement</Button>} />
+    <EmptyState icon={<FileSignature />} title={`Loan ${loan.loan_number} saved as a draft`} description="The agreement has not been generated yet."
+      action={
+        <div className="flex flex-wrap justify-center gap-2">
+          {onPrevious && <Button variant="outline" onClick={onPrevious} disabled={gen.isPending}><ArrowLeft /> Previous</Button>}
+          <Button onClick={() => gen.mutate()} disabled={gen.isPending}>{gen.isPending ? <Spinner /> : <FileSignature />} Generate agreement</Button>
+        </div>
+      } />
   )
 }
 
-function AgreementStep({ loan, agreementId, borrowerName, onFinished }: { loan: SimplifiedLoanResult; agreementId: string; borrowerName: string; onFinished: () => void }) {
+function AgreementStep({ loan, agreementId, borrowerName, onFinished, onPrevious, onConfirmed }: {
+  loan: SimplifiedLoanResult; agreementId: string; borrowerName: string; onFinished: () => void
+  /** go back to review (and edit) — only while the terms can still change */
+  onPrevious?: () => void
+  onConfirmed: (r: SimplifiedLoanResult) => void
+}) {
   const qc = useQueryClient()
   const navigate = useNavigate()
   const { can, access } = useAuth()
@@ -1021,6 +1290,28 @@ function AgreementStep({ loan, agreementId, borrowerName, onFinished }: { loan: 
   const guarantors = useQuery({ queryKey: ['borrower', borrowerId, 'guarantors'], queryFn: () => borrowersService.guarantors(borrowerId!), enabled: !!borrowerId })
   const coMakerName = guarantors.data?.at(-1)?.full_name ?? ''
   const [releaseOpen, setReleaseOpen] = useState(false)
+  const refresh = () => {
+    void qc.invalidateQueries({ queryKey: ['agreement', agreementId] })
+    void qc.invalidateQueries({ queryKey: ['loan', loan.id] })
+    void qc.invalidateQueries({ queryKey: ['loans'] })
+  }
+  const [linkFor, setLinkFor] = useState<string | null>(null)
+  const [agree, setAgree] = useState(false)
+  const confirming = useRef(false)
+  const confirm = useMutation({
+    mutationFn: async () => {
+      if (confirming.current) return null
+      confirming.current = true
+      try { return await simplifiedService.confirm(loan.id, agreementId) } finally { confirming.current = false }
+    },
+    onSuccess: (r) => {
+      if (!r) return
+      toast.success(`Loan ${loan.loan_number} confirmed — ready for signatures`)
+      onConfirmed(r)
+      refresh()
+    },
+    onError: (e) => toast.error(errorMessage(e)),
+  })
   const fullySigned = agreement.data?.status === 'fully_signed'
   useEffect(() => { if (fullySigned) onFinished() }, [fullySigned]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -1033,27 +1324,24 @@ function AgreementStep({ loan, agreementId, borrowerName, onFinished }: { loan: 
   const pending = order.filter((r) => a.required_signers.includes(r) && !signed.has(r))
   const next = pending[0]
   const othersPending = a.required_signers.filter((r) => !signed.has(r) && !order.includes(r))
-  const refresh = () => {
-    void qc.invalidateQueries({ queryKey: ['agreement', agreementId] })
-    void qc.invalidateQueries({ queryKey: ['loan', loan.id] })
-    void qc.invalidateQueries({ queryKey: ['loans'] })
-  }
   const lv = loanView.data
   const done = a.status === 'fully_signed'
+  const isDraft = (lv?.status ?? loan.status) === 'draft'
+  const openLink = (role: string) => setLinkFor(role)
 
   return (
     <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_400px]">
       <div className="min-w-0 space-y-3">
         <div className="flex flex-wrap items-center gap-2">
           <h3 className="text-base font-semibold">{a.agreement_number}</h3>
-          <Pill tone={done ? 'green' : 'amber'}>{done ? 'Fully signed' : 'Awaiting signatures'}</Pill>
+          <Pill tone={done ? 'green' : isDraft ? 'slate' : 'amber'}>{done ? 'Fully signed' : isDraft ? 'Draft — review before confirming' : 'Awaiting signatures'}</Pill>
           <span className="text-xs text-muted-foreground">Loan {loan.loan_number} · {a.page_count ?? '—'} pages</span>
         </div>
         <PdfViewer url={pdf.data} fileName={`${a.agreement_number}.pdf`} height="74vh" />
       </div>
 
       <div className="space-y-4">
-        <Panel title="Loan saved">
+        <Panel title={isDraft ? 'Draft saved' : 'Loan saved'}>
           <KeyValue columns={2} items={[
             { label: 'Loan number', value: loan.loan_number },
             { label: 'Status', value: lv ? <LoanStatusBadge status={lv.status} /> : <LoanStatusBadge status={loan.status} /> },
@@ -1062,25 +1350,42 @@ function AgreementStep({ loan, agreementId, borrowerName, onFinished }: { loan: 
           ]} />
         </Panel>
 
-        {!done && next === 'borrower' && (
+        {isDraft && (
+          <Panel title="Confirm loan & agreement" description="Nothing is signed until you confirm. You can still go back and change anything.">
+            <div className="space-y-3">
+              <label className="flex items-start gap-2 rounded-lg border p-3 text-sm">
+                <Checkbox checked={agree} onCheckedChange={(c) => setAgree(!!c)} className="mt-0.5" />
+                <span>The borrower reviewed the loan details and agreement {a.agreement_number} — amount, interest, total repayment{toNumber(loan.renewal_deduction) > 0 ? ', the deduction of the renewed loan balance' : ''} and the payment schedule — and agrees to the terms.</span>
+              </label>
+              <Button className="h-12 w-full text-base" disabled={!agree || confirm.isPending || a.status !== 'pending_signatures'} onClick={() => confirm.mutate()}>
+                {confirm.isPending ? <Spinner /> : <ClipboardCheck />} Confirm & start signing
+              </Button>
+              <p className="text-xs text-muted-foreground">The loan then becomes <b>Awaiting signature</b>{can('loans.approve') ? ' (approved now if your settings allow it)' : ' and goes for approval'}. No money moves and no schedule starts until it is fully signed, approved and released.</p>
+            </div>
+          </Panel>
+        )}
+
+        {!done && !isDraft && next === 'borrower' && (
           can('agreements.generate')
             ? <SignBox key="borrower" title="Borrower signature" signerName={borrowerName} agreementNumber={a.agreement_number}
                 consent={`I, ${borrowerName}, have reviewed loan agreement ${a.agreement_number}, including the loan amount, interest, total repayment${toNumber(loan.renewal_deduction) > 0 ? ', the deduction of my previous loan balance' : ''} and the payment schedule, and I sign it electronically. My electronic signature has the same legal effect as a handwritten signature (R.A. 8792).`}
                 sign={(png) => agreementsService.signInApp({ agreement_id: a.id, role: 'borrower', signature: png, in_person: true })}
-                onSigned={refresh} hint="Hand the device to the borrower. They sign with a finger or stylus." />
+                onSigned={refresh} hint="Sign in person: hand the device to the borrower to review the agreement and sign with a finger or stylus."
+                onLink={() => openLink('borrower')} />
             : <Panel title="Borrower signature"><p className="text-sm text-muted-foreground">Your role cannot collect signatures.</p></Panel>
         )}
 
-        {!done && next === 'co_maker' && (
+        {!done && !isDraft && next === 'co_maker' && (
           can('agreements.generate')
             ? <SignBox key="co_maker" title="Co-maker signature" signerName={coMakerName} agreementNumber={a.agreement_number}
                 consent={`I, ${coMakerName || 'the co-maker'}, have reviewed loan agreement ${a.agreement_number} of ${borrowerName}, including the loan amount, interest, total repayment and the payment schedule, and I sign it electronically as co-maker. My electronic signature has the same legal effect as a handwritten signature (R.A. 8792).`}
                 sign={(png) => agreementsService.signInApp({ agreement_id: a.id, role: 'co_maker', signature: png, in_person: true })}
-                onSigned={refresh} hint="Now hand the device to the co-maker. They sign with a finger or stylus." />
+                onSigned={refresh} hint="Sign in person: hand the device to the co-maker to review the agreement and sign with a finger or stylus."
+                onLink={() => openLink('co_maker')} />
             : <Panel title="Co-maker signature"><p className="text-sm text-muted-foreground">Your role cannot collect signatures.</p></Panel>
         )}
 
-        {!done && next === 'lender' && (
+        {!done && !isDraft && next === 'lender' && (
           can('agreements.sign_lender')
             ? <SignBox key="lender" title="Lender signature" signerName={access?.full_name ?? ''} agreementNumber={a.agreement_number}
                 consent={`I have reviewed agreement ${a.agreement_number} and agree to sign it electronically on behalf of the lender (R.A. 8792).`}
@@ -1093,7 +1398,7 @@ function AgreementStep({ loan, agreementId, borrowerName, onFinished }: { loan: 
             )
         )}
 
-        {!done && !next && othersPending.length > 0 && (
+        {!done && !isDraft && !next && othersPending.length > 0 && (
           <Panel title="Witness signatures">
             <p className="text-sm text-muted-foreground">Witness signatures are collected from the loan's Agreement tab.</p>
           </Panel>
@@ -1114,19 +1419,23 @@ function AgreementStep({ loan, agreementId, borrowerName, onFinished }: { loan: 
         )}
 
         <div className="grid gap-2">
+          {onPrevious && <Button variant="outline" className="h-11" onClick={onPrevious}><ArrowLeft /> Previous: review & edit</Button>}
           <Button variant="outline" className="h-11" onClick={() => navigate(`/loans/${loan.id}`)}>Open loan {loan.loan_number} <ArrowRight /></Button>
-          {!done && (next === 'borrower' || next === 'co_maker') && (
-            <Button variant="ghost" className="h-11" onClick={() => navigate(`/loans/${loan.id}?tab=agreement`)}><Smartphone /> Send a signing link instead</Button>
-          )}
         </div>
       </div>
+      {linkFor && lv && (
+        <SigningLinkDialog agreement={a} loan={lv} role={linkFor} coMaker={guarantors.data?.at(-1) ?? null}
+          onClose={() => { setLinkFor(null); refresh() }} />
+      )}
       {lv && <ReleaseDialog loan={lv} open={releaseOpen} onOpenChange={setReleaseOpen} onDone={() => { refresh(); navigate(`/loans/${loan.id}`) }} />}
     </div>
   )
 }
 
-function SignBox({ title, signerName, agreementNumber, consent, sign, onSigned, hint }: {
+function SignBox({ title, signerName, agreementNumber, consent, sign, onSigned, hint, onLink }: {
   title: string
+  /** offer the remote alternative: a secure signing link for the same party */
+  onLink?: () => void
   signerName: string
   agreementNumber: string
   consent: string
@@ -1137,11 +1446,16 @@ function SignBox({ title, signerName, agreementNumber, consent, sign, onSigned, 
   const pad = useRef<SignaturePadHandle>(null)
   const [empty, setEmpty] = useState(true)
   const [ok, setOk] = useState(false)
+  const inFlight = useRef(false)
   const m = useMutation({
     mutationFn: async () => {
-      const png = pad.current?.toPng()
-      if (!png) throw new Error('Draw the signature first')
-      return sign(png)
+      if (inFlight.current) return
+      inFlight.current = true
+      try {
+        const png = pad.current?.toPng()
+        if (!png) throw new Error('Draw the signature first')
+        return await sign(png)
+      } finally { inFlight.current = false }
     },
     onSuccess: () => { toast.success(`${title} embedded in ${agreementNumber}`); onSigned() },
     onError: (e) => toast.error(errorMessage(e)),
@@ -1159,6 +1473,9 @@ function SignBox({ title, signerName, agreementNumber, consent, sign, onSigned, 
           {m.isPending ? <Spinner /> : <IdCard />} Sign agreement
         </Button>
         <p className="flex items-center gap-1 text-[11px] text-muted-foreground"><CreditCard className="size-3" /> The signature, time and witnessing staff member are recorded in the audit trail.</p>
+        {onLink && (
+          <Button variant="outline" className="h-11 w-full" disabled={m.isPending} onClick={onLink}><Smartphone /> Send signing link instead</Button>
+        )}
       </div>
     </Panel>
   )

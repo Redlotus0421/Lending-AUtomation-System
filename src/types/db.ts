@@ -628,6 +628,10 @@ export interface Settings {
     allow_rate_override: boolean; default_term: number
     processing_fee_type: 'none' | 'fixed' | 'percent'; processing_fee_value: number
     approve_on_create: boolean
+    /** several independent loans per borrower at once (off = one loan per borrower) */
+    allow_multiple_loans?: boolean
+    /** most loans a borrower may hold at once when allow_multiple_loans is on (1–20) */
+    max_active_loans?: number
   }
 }
 
@@ -763,6 +767,11 @@ export interface SimplifiedBorrowerStatus {
   as_of: string
   settlement_rule: string
   has_outstanding: boolean
+  /** how many loans the borrower holds at once and what the business settings allow */
+  capacity?: {
+    allow_multiple: boolean; max_active: number; count: number; can_add: boolean
+    loans: { id: string; loan_number: string; status: LoanStatus; principal: Money }[]
+  }
   pipeline_loans: { id: string; loan_number: string; status: LoanStatus; principal: Money; created_at: string }[]
   history: {
     id: string; loan_number: string; status: LoanStatus; principal: Money; total_repayment: Money; total_paid: Money
@@ -772,7 +781,7 @@ export interface SimplifiedBorrowerStatus {
 
 export type SimplifiedPreview = LoanCalculation & {
   params: Record<string, unknown>
-  transaction_type: 'new' | 'renewal'
+  transaction_type: 'new' | 'additional' | 'renewal'
   renewal: RenewalQuote | null
   renewal_deduction: Money
   net_release: Money

@@ -12,7 +12,8 @@
     "test:watch": "vitest",
     "db:bundle": "node scripts/bundle-migrations.mjs",
     "test:db": "vitest run tests/db",
-    "seed:admin": "node scripts/seed-super-admin.mjs"
+    "seed:admin": "node scripts/seed-super-admin.mjs",
+    "android:publish": "node scripts/publish-android.mjs"
   },
   "dependencies": {
     "@hookform/resolvers": "^7.0.6",

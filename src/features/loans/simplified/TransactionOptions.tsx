@@ -9,7 +9,7 @@ const OPTIONS: { t: TransactionType; icon: React.ReactNode; title: string; desc:
   },
   {
     t: 'renewal', icon: <RefreshCw className="size-6" />, title: 'Reloan / Renew', desc: 'Another loan for a registered borrower.',
-    points: ['Search the borrower — no re-registration', 'Outstanding balance is fetched automatically', 'Balance is deducted from the new loan'],
+    points: ['Search the borrower — no re-registration', 'Renew a selected loan (its balance is deducted) or add a separate loan', 'Outstanding balances are fetched automatically'],
   },
 ]
 

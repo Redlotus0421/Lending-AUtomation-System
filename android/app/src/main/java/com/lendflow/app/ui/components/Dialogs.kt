@@ -17,7 +17,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -71,11 +74,15 @@ fun AppDialog(
     footer: (@Composable RowScope.() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    val bars = rememberSystemBarPadding()
     Dialog(
         onDismissRequest = { if (dismissible) onDismiss() },
         properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = dismissible, dismissOnBackPress = dismissible, decorFitsSystemWindows = false),
     ) {
-        Box(Modifier.fillMaxSize().imePadding().padding(12.dp), contentAlignment = Alignment.Center) {
+        // Dialog windows are edge-to-edge (enforced from Android 15) but do not receive the system-bar
+        // insets, so the footer buttons ended up under the navigation bar. Pad by the bar sizes read
+        // from the activity (captured outside the dialog), plus the keyboard where it is reported.
+        Box(Modifier.fillMaxSize().padding(top = bars.top, bottom = bars.bottom).imePadding().padding(12.dp), contentAlignment = Alignment.Center) {
             Column(
                 Modifier.widthIn(max = maxWidth).fillMaxWidth().heightIn(max = 900.dp)
                     .clip(RoundedCornerShape(14.dp)).background(Color.White),
@@ -276,3 +283,15 @@ fun Pagination(page: Int, pageSize: Int, count: Int, onPage: (Int) -> Unit, modi
 }
 
 @Suppress("unused") private val keepH = Modifier.height(0.dp)
+
+
+/** Status / navigation bar sizes of the activity window (for edge-to-edge dialog windows). */
+class BarPadding(val top: Dp, val bottom: Dp)
+
+@Composable
+fun rememberSystemBarPadding(): BarPadding {
+    val d = androidx.compose.ui.platform.LocalDensity.current
+    val top = with(d) { WindowInsets.statusBars.getTop(d).toDp() }
+    val bottom = with(d) { WindowInsets.navigationBars.getBottom(d).toDp() }
+    return BarPadding(top, bottom)
+}

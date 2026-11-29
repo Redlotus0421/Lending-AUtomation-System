@@ -119,7 +119,7 @@ export default function SettingsPage() {
           <TabsContent value="penalty"><PenaltySection value={s.penalty} /></TabsContent>
           <TabsContent value="agreement"><AgreementSection value={s.agreement} /></TabsContent>
           {can('templates.manage') && <TabsContent value="terms"><TermsTemplateSection /></TabsContent>}
-          <TabsContent value="simplified"><SimplifiedSection value={s.simplified ?? { allow_rate_override: false, default_term: 6, processing_fee_type: 'none', processing_fee_value: 0, approve_on_create: true }} settings={s} /></TabsContent>
+          <TabsContent value="simplified"><SimplifiedSection value={s.simplified ?? { allow_rate_override: false, default_term: 6, processing_fee_type: 'none', processing_fee_value: 0, approve_on_create: true, allow_multiple_loans: false, max_active_loans: 3 }} settings={s} /></TabsContent>
           <TabsContent value="receipt"><ReceiptSection value={s.receipt} /></TabsContent>
           <TabsContent value="security"><SecuritySection value={s.security} /></TabsContent>
           {access?.role === 'owner' && <TabsContent value="data"><SampleDataSection /></TabsContent>}
@@ -637,8 +637,13 @@ function SimplifiedSection({ value, settings }: { value: Settings['simplified'];
     if (v.processing_fee_type !== 'none' && !numberOk(v.processing_fee_value, 0, v.processing_fee_type === 'percent' ? 50 : 1_000_000)) {
       return toast.error(v.processing_fee_type === 'percent' ? 'Fee percentage must be between 0 and 50' : 'Enter the fee amount')
     }
+    if (v.allow_multiple_loans && !numberOk(v.max_active_loans ?? 3, 1, 20, true)) {
+      return toast.error('Maximum active loans per borrower must be a whole number from 1 to 20')
+    }
     void save('simplified', {
       ...v,
+      allow_multiple_loans: !!v.allow_multiple_loans,
+      max_active_loans: Number(v.max_active_loans ?? 3),
       default_term: Number(v.default_term),
       processing_fee_value: v.processing_fee_type === 'none' ? 0 : Number(v.processing_fee_value),
     })
@@ -669,6 +674,14 @@ function SimplifiedSection({ value, settings }: { value: Settings['simplified'];
           <Toggle label="Approve at creation when the user has approval rights"
             description="Owners and admins skip the separate review step. Segregation-of-duties rules in Repayment still apply."
             checked={v.approve_on_create} onChange={(x) => setV({ ...v, approve_on_create: x })} />
+          <Toggle label="Allow multiple active loans per borrower"
+            description="On: staff can open an additional, independent loan for a borrower who already has one, and renew one loan without touching the others. Off: one loan per borrower; a second loan must be a renewal."
+            checked={!!v.allow_multiple_loans} onChange={(x) => setV({ ...v, allow_multiple_loans: x })} />
+          {v.allow_multiple_loans && (
+            <Field label="Maximum active loans per borrower" hint="Counts active and defaulted loans plus confirmed applications not yet released (drafts are not counted)" className="sm:max-w-xs">
+              <Input className="h-10" inputMode="numeric" value={v.max_active_loans ?? 3} onChange={(e) => setV({ ...v, max_active_loans: e.target.value as unknown as number })} />
+            </Field>
+          )}
           <div className="grid gap-4 sm:grid-cols-3">
             <Field label="Default repayment period (months)" hint="Suggested on new loans; installments follow the payment frequency">
               <Input className="h-10" inputMode="numeric" value={v.default_term} onChange={(e) => setV({ ...v, default_term: e.target.value as unknown as number })} />

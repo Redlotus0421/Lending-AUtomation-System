@@ -5,11 +5,16 @@ import { supabase } from '@/lib/supabase'
 import type { LoanRenewal, LoanStatus, Money, SimplifiedBorrowerStatus, SimplifiedPreview } from '@/types/db'
 import { must, rpc } from './api'
 
+/** The two wizard flows: register a new borrower, or start from an existing borrower. */
 export type TransactionType = 'new' | 'renewal'
+/** What the server creates: a first loan, an independent additional loan, or a renewal of selected loans. */
+export type LoanTransaction = 'new' | 'additional' | 'renewal'
 
 export type SimplifiedLoanInput = {
-  transaction_type: TransactionType
+  transaction_type: LoanTransaction
   borrower_id?: string
+  /** renewal only: the open loans this loan settles (the borrower's other loans are not touched) */
+  renew_loan_ids?: string[]
   principal: number
   /** repayment period in months; the server derives the installments from the frequency */
   term_months?: number
@@ -30,11 +35,31 @@ export type SimplifiedLoanResult = {
   loan_number: string
   status: LoanStatus
   approved: boolean
-  transaction_type: TransactionType
+  transaction_type: LoanTransaction
   renewal_deduction: Money
   net_release: Money
   net_proceeds: Money
+  borrower_id?: string
+  renew_loan_ids?: string[]
+  /** true when the request had already been processed (repeated tap / retry) */
+  duplicate?: boolean
 }
+
+/** A saved draft (or unsigned application) to resume in the wizard. */
+export type SimplifiedDraftState = SimplifiedLoanResult & {
+  borrower_id: string
+  principal: Money
+  term_months: number | null
+  term_count: number
+  interest_rate: Money
+  repayment_frequency: string
+  pay_days: [number, number] | null
+  first_due_date: string | null
+  agreement_id: string | null
+}
+
+/** Raised by update_simplified_loan when the current agreement already has signatures. */
+export const SIGNATURES_EXIST = 'SIGNATURES_EXIST'
 
 export type RenewalWithLoans = LoanRenewal & {
   old_loan: { loan_number: string; status: LoanStatus } | null
@@ -45,7 +70,17 @@ export const simplifiedService = {
   borrowerStatus: (borrowerId: string) =>
     rpc<SimplifiedBorrowerStatus>('simplified_borrower_status', { p_borrower_id: borrowerId }),
   preview: (p: SimplifiedLoanInput) => rpc<SimplifiedPreview>('preview_simplified_loan', { p }),
-  create: (p: SimplifiedLoanInput) => rpc<SimplifiedLoanResult>('create_simplified_loan', { p }),
+  /** Saves the application as a draft; the same idempotency key always returns the same loan. */
+  create: (p: SimplifiedLoanInput & { idempotency_key: string }) =>
+    rpc<SimplifiedLoanResult>('create_simplified_loan', { p: { ...p, save_as_draft: true } }),
+  /** Changes the terms of a loan that is not fully signed; the server recomputes everything. */
+  update: (loanId: string, p: SimplifiedLoanInput & { confirm_void_signatures?: boolean }) =>
+    rpc<SimplifiedLoanResult>('update_simplified_loan', { p_loan_id: loanId, p }),
+  /** The explicit confirmation of the loan details and the agreement shown: signing starts after this. */
+  confirm: (loanId: string, agreementId: string) =>
+    rpc<SimplifiedLoanResult>('confirm_simplified_loan', { p_loan_id: loanId, p_agreement_id: agreementId }),
+  draft: (loanId: string) => rpc<SimplifiedDraftState>('get_simplified_draft', { p_loan_id: loanId }),
+  discard: (loanId: string, reason?: string) => rpc<void>('discard_loan_draft', { p_loan_id: loanId, p_reason: reason ?? null }),
 
   /** Renewal settlements in which this loan is the new loan or one of the settled previous loans. */
   async renewals(loanId: string): Promise<RenewalWithLoans[]> {

@@ -47,7 +47,7 @@ private val OPTIONS = listOf(
     ),
     TxOption(
         "renewal", Icons.Default.Refresh, "Reloan / Renew", "Another loan for a registered borrower.",
-        listOf("Search the borrower — no re-registration", "Outstanding balance is fetched automatically", "Balance is deducted from the new loan"),
+        listOf("Search the borrower — no re-registration", "Renew a selected loan (its balance is deducted) or add a separate loan", "Outstanding balances are fetched automatically"),
     ),
 )
 

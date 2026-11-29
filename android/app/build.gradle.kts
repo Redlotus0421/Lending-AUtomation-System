@@ -34,11 +34,14 @@ android {
         applicationId = "com.lendflow.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1"
         buildConfigField("String", "SUPABASE_URL", "\"${supaValue("SUPABASE_URL")}\"")
         buildConfigField("String", "SUPABASE_ANON_KEY", "\"${supaValue("SUPABASE_ANON_KEY")}\"")
         buildConfigField("String", "WEB_URL", "\"${supaValue("WEB_URL").ifEmpty { "https://lending-a-utomation-system.vercel.app" }}\"")
+        // in-app updates: the latest published release (written by scripts/publish-android.mjs)
+        val webUrl = supaValue("WEB_URL").ifEmpty { "https://lending-a-utomation-system.vercel.app" }.trimEnd('/')
+        buildConfigField("String", "UPDATE_URL", "\"${supaValue("UPDATE_URL").ifEmpty { "$webUrl/downloads/latest.json" }}\"")
         vectorDrawables { useSupportLibrary = true }
     }
 
@@ -65,6 +68,7 @@ android {
             versionNameSuffix = "-debug"
             supaLocal.getProperty("SUPABASE_URL")?.let { buildConfigField("String", "SUPABASE_URL", "\"${it.trim()}\"") }
             supaLocal.getProperty("SUPABASE_ANON_KEY")?.let { buildConfigField("String", "SUPABASE_ANON_KEY", "\"${it.trim()}\"") }
+            supaLocal.getProperty("UPDATE_URL")?.let { buildConfigField("String", "UPDATE_URL", "\"${it.trim()}\"") }
         }
     }
 

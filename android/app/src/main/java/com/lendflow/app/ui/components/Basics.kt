@@ -438,3 +438,20 @@ fun Bordered(modifier: Modifier = Modifier, bg: Color = Color.White, content: @C
         Column(Modifier.padding(12.dp), content = content)
     }
 }
+
+
+/**
+ * Light (white) status-bar icons while a screen with a dark (navy) header is shown; the default for
+ * the rest of the app is dark icons on its light headers (set in MainActivity). Restored on exit.
+ */
+@Composable
+fun LightSystemBarIcons() {
+    val view = androidx.compose.ui.platform.LocalView.current
+    if (view.isInEditMode) return
+    androidx.compose.runtime.DisposableEffect(view) {
+        val window = (view.context as? android.app.Activity)?.window
+        val controller = window?.let { androidx.core.view.WindowCompat.getInsetsController(it, view) }
+        controller?.isAppearanceLightStatusBars = false
+        onDispose { controller?.isAppearanceLightStatusBars = true }
+    }
+}

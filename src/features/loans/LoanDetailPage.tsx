@@ -33,8 +33,9 @@ import type { LoanCalculation, LoanView } from '@/types/db'
 import { AdjustmentDialog, ApproveDialog, AssignStaffDialog, ReleaseDialog, RescheduleDialog, SettlementQuoteCard } from './LoanActions'
 import { Disclosures, rateLabel, ScheduleTable, SummaryGrid } from './LoanPreview'
 import { RenewalPanel } from './simplified/RenewalPanel'
+import { simplifiedService } from '@/services/simplified'
 
-type Dlg = null | 'approve' | 'reject' | 'cancel' | 'release' | 'pay' | 'settle' | 'reschedule' | 'adjust' | 'assign' | 'default' | 'reinstate' | 'close' | 'submit'
+type Dlg = null | 'approve' | 'reject' | 'cancel' | 'release' | 'pay' | 'settle' | 'reschedule' | 'adjust' | 'assign' | 'default' | 'reinstate' | 'close' | 'submit' | 'discard'
 
 export default function LoanDetailPage() {
   const { id } = useParams()
@@ -75,7 +76,10 @@ export default function LoanDetailPage() {
   const editable = loan.lending_mode !== 'simplified' && ['draft', 'pending_review', 'approved', 'awaiting_borrower_signature', 'awaiting_lender_signature'].includes(s)
   const canApprove = can('loans.approve') && !loan.approved_at && ['pending_review', 'awaiting_borrower_signature', 'awaiting_lender_signature', 'fully_signed'].includes(s)
 
+  // a Simplified draft is finished (or discarded) in the loan wizard, where it is explicitly confirmed
+  const simplifiedDraft = s === 'draft' && loan.lending_mode === 'simplified'
   const primary = (() => {
+    if (simplifiedDraft && can('loans.create')) return <Button onClick={() => navigate(`/loans/new?resume=${loan.id}`)}><Pencil /> Continue application</Button>
     if (s === 'draft' && can('loans.create')) return <Button onClick={() => submit.mutate()} disabled={submit.isPending}>{submit.isPending ? <Spinner /> : <Send />} Submit for review</Button>
     if (canApprove) return <Button onClick={() => setDlg('approve')}><BadgeCheck /> Approve</Button>
     if (s === 'ready_for_release' && can('loans.release')) return <Button onClick={() => setDlg('release')}><Banknote /> Release funds</Button>
@@ -100,7 +104,9 @@ export default function LoanDetailPage() {
                 {isOpen && can('payments.record') && <DropdownMenuItem onClick={() => setDlg('settle')}><HandCoins /> Early settlement</DropdownMenuItem>}
                 <DropdownMenuItem onClick={() => setParams({ tab: 'agreement' })}><FileSignature /> View agreement</DropdownMenuItem>
                 {editable && can('loans.create') && <DropdownMenuItem onClick={() => navigate(`/loans/${loan.id}/edit`)}><Pencil /> Edit loan terms</DropdownMenuItem>}
-                {s === 'draft' && can('loans.create') && <DropdownMenuItem onClick={() => submit.mutate()}><Send /> Submit for review</DropdownMenuItem>}
+                {s === 'draft' && !simplifiedDraft && can('loans.create') && <DropdownMenuItem onClick={() => submit.mutate()}><Send /> Submit for review</DropdownMenuItem>}
+                {simplifiedDraft && can('loans.create') && <DropdownMenuItem onClick={() => navigate(`/loans/new?resume=${loan.id}`)}><Pencil /> Continue application</DropdownMenuItem>}
+                {simplifiedDraft && can('loans.create') && <DropdownMenuItem onClick={() => setDlg('discard')} className="text-red-600"><Ban /> Discard draft</DropdownMenuItem>}
                 {canApprove && <DropdownMenuItem onClick={() => setDlg('approve')}><BadgeCheck /> Approve</DropdownMenuItem>}
                 {s === 'ready_for_release' && can('loans.release') && <DropdownMenuItem onClick={() => setDlg('release')}><Banknote /> Release funds</DropdownMenuItem>}
                 {isOpen && can('loans.manage') && <DropdownMenuItem onClick={() => setDlg('reschedule')}><CalendarClock /> Reschedule (amendment)</DropdownMenuItem>}
@@ -111,7 +117,7 @@ export default function LoanDetailPage() {
                 {s === 'defaulted' && can('loans.manage') && <DropdownMenuItem onClick={() => setDlg('reinstate')}><RotateCcw /> Reinstate</DropdownMenuItem>}
                 {isOpen && can('loans.manage') && <DropdownMenuItem onClick={() => setDlg('close')} disabled={toNumber(loan.total_outstanding) > 0}><CheckCircle2 /> Close loan</DropdownMenuItem>}
                 {preActive && can('loans.approve') && s !== 'draft' && <DropdownMenuItem onClick={() => setDlg('reject')} className="text-red-600"><XCircle /> Reject</DropdownMenuItem>}
-                {preActive && can('loans.cancel') && <DropdownMenuItem onClick={() => setDlg('cancel')} className="text-red-600"><Ban /> Cancel loan</DropdownMenuItem>}
+                {preActive && !simplifiedDraft && can('loans.cancel') && <DropdownMenuItem onClick={() => setDlg('cancel')} className="text-red-600"><Ban /> Cancel loan</DropdownMenuItem>}
               </DropdownMenuContent>
             </DropdownMenu>
           </>
@@ -154,6 +160,9 @@ export default function LoanDetailPage() {
         description="Any open agreement is voided and preserved in the audit trail." onConfirm={async (r) => { await loansService.reject(loan.id, r); toast.success('Loan rejected'); refresh() }} />
       <ConfirmDialog open={dlg === 'cancel'} onOpenChange={(o) => setDlg(o ? 'cancel' : null)} title={`Cancel ${loan.loan_number}?`} destructive requireReason confirmLabel="Cancel loan"
         onConfirm={async (r) => { await loansService.cancel(loan.id, r); toast.success('Loan cancelled'); refresh() }} />
+      <ConfirmDialog open={dlg === 'discard'} onOpenChange={(o) => setDlg(o ? 'discard' : null)} title={`Discard draft ${loan.loan_number}?`} destructive confirmLabel="Discard draft"
+        description="The unfinished application is cancelled and kept for the audit trail. Nothing was signed or released."
+        onConfirm={async () => { await simplifiedService.discard(loan.id); toast.success('Draft discarded'); refresh() }} />
       <ConfirmDialog open={dlg === 'default'} onOpenChange={(o) => setDlg(o ? 'default' : null)} title="Mark loan as defaulted?" destructive requireReason confirmLabel="Mark defaulted"
         description="Payments can still be recorded on defaulted loans." onConfirm={async (r) => { await loansService.markDefault(loan.id, r); toast.success('Loan marked as defaulted'); refresh() }} />
       <ConfirmDialog open={dlg === 'reinstate'} onOpenChange={(o) => setDlg(o ? 'reinstate' : null)} title="Reinstate loan to active?" requireReason confirmLabel="Reinstate"

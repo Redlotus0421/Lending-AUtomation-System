@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.AddCircle
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Description
@@ -87,6 +88,7 @@ import com.lendflow.app.feature.loans.MainAside
 import com.lendflow.app.ui.components.AppDialog
 import com.lendflow.app.ui.components.Avatar
 import com.lendflow.app.ui.components.Btn
+import com.lendflow.app.ui.components.CheckboxRow
 import com.lendflow.app.ui.components.BtnVariant
 import com.lendflow.app.ui.components.EmptyState
 import com.lendflow.app.ui.components.Field
@@ -196,9 +198,11 @@ internal fun NewBorrowerStep(
     fun next() {
         s.submitted = true
         val fe = linkedMapOf<String, String>()
-        if (s.files.photo == null) fe["photo"] = "Add the borrower's photo"
-        if (s.files.id == null) fe["id"] = "Upload the ID"
-        if (s.files.atm == null) fe["atm"] = "Upload the ATM card"
+        if (!s.uploadsDone) {
+            if (s.files.photo == null) fe["photo"] = "Add the borrower's photo"
+            if (s.files.id == null) fe["id"] = "Upload the ID"
+            if (s.files.atm == null) fe["atm"] = "Upload the ATM card"
+        }
         s.fileErrors = fe
         if (errors.isNotEmpty() || fe.isNotEmpty()) { Toasts.error("Please complete the highlighted fields"); return }
         checking = true
@@ -206,7 +210,7 @@ internal fun NewBorrowerStep(
             try {
                 val found = BorrowersService.checkDuplicates(
                     firstName = v.first_name, lastName = v.last_name, dateOfBirth = null, mobile = normalizePhMobile(v.mobile),
-                    idType = v.id_type, idNumber = v.id_number, exclude = null,
+                    idType = v.id_type, idNumber = v.id_number, exclude = s.createdBorrowerId,
                 )
                 if (found.isNotEmpty()) dups = found else onNext()
             } catch (e: Exception) {
@@ -404,7 +408,7 @@ private fun FileDrop(file: PickedFile?, label: String, hint: String, error: Stri
 
 // ---------------------------------------------------------------------------
 @Composable
-internal fun SearchStep(selected: String?, onBack: () -> Unit, onSelect: (Row) -> Unit) {
+internal fun SearchStep(selected: String?, onBack: () -> Unit, locked: Boolean = false, onSelect: (Row) -> Unit) {
     var term by remember { mutableStateOf("") }
     val debounced = rememberDebounced(term, 250)
     val results = rememberLoad(debounced) { BorrowersService.search(debounced, 12) }
@@ -425,7 +429,10 @@ internal fun SearchStep(selected: String?, onBack: () -> Unit, onSelect: (Row) -
                     list.forEachIndexed { i, b ->
                         if (i > 0) HorizontalDivider(color = LF.Border)
                         Row(
-                            Modifier.fillMaxWidth().background(if (selected == b.str("id")) LF.Blue50 else Color.White).clickable { onSelect(b) }
+                            Modifier.fillMaxWidth().background(if (selected == b.str("id")) LF.Blue50 else Color.White).clickable {
+                                if (locked && b.str("id") != selected) Toasts.error("The borrower of a saved application cannot be changed. Discard the draft to start one for another borrower.")
+                                else onSelect(b)
+                            }
                                 .padding(horizontal = 12.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -448,15 +455,55 @@ internal fun SearchStep(selected: String?, onBack: () -> Unit, onSelect: (Row) -
 }
 
 // ---------------------------------------------------------------------------
+/**
+ * Loan accounts of an existing borrower: renew the ticked loan(s) only, or open an additional,
+ * independent loan (when the business allows several active loans per borrower).
+ * mode: "renewal" | "additional" | "new" (a first loan for a borrower with no open loan).
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun BalanceStep(data: Row, onBack: () -> Unit, onNext: () -> Unit) {
+internal fun BalanceStep(
+    data: Row,
+    mode: String?,
+    renewIds: List<String>,
+    editingLoan: Row?,
+    onChange: (String?, List<String>) -> Unit,
+    onBack: () -> Unit,
+    onNext: () -> Unit,
+) {
     val router = LocalRouter.current
     val b = data.obj("borrower")
     val openLoans = data.objs("open_loans")
-    val blocked = openLoans.firstOrNull { !it.strOrNull("pending_renewal_loan").isNullOrBlank() }
     val coMaker = data.obj("co_maker")
-    val hasOutstanding = data.bool("has_outstanding")
+    val cap = data.obj("capacity")
+    val editingNumber = editingLoan?.strOrNull("loan_number")
+    fun busyElsewhere(l: Row) = l.strOrNull("pending_renewal_loan").let { !it.isNullOrBlank() && it != editingNumber }
+    val selectable = openLoans.filter { !busyElsewhere(it) }
+    val editingType = editingLoan?.strOrNull("transaction_type")
+    val canAdd = cap == null || cap.bool("can_add") || editingType == "additional" || (editingType == "new" && openLoans.isEmpty())
+    val addReason = when {
+        cap == null || canAdd -> null
+        !cap.bool("allow_multiple") -> "Your business settings allow one loan per borrower. Renew the existing loan, or turn on multiple active loans in Settings → Simplified lending."
+        else -> "This borrower already has ${cap.str("count")} active or pending loan(s); your settings allow at most ${cap.str("max_active")}."
+    }
+    // sensible defaults: one open loan → renew it; no open loans → a new loan for this borrower
+    LaunchedEffect(Unit) {
+        if (mode == null) {
+            if (openLoans.isEmpty()) onChange("new", emptyList())
+            else if (selectable.size == 1) onChange("renewal", listOf(selectable[0].str("loan_id")))
+        }
+    }
+    val selected = openLoans.filter { it.str("loan_id") in renewIds }
+    val selectedPayoff = selected.sumOf { it.num("payoff") }
+    val active = b.str("status") == "active"
+    val ready = active && when (mode) {
+        "renewal" -> selected.isNotEmpty() && selected.none { busyElsewhere(it) }
+        "additional" -> canAdd
+        "new" -> openLoans.isEmpty() && canAdd
+        else -> false
+    }
+    fun toggle(id: String, on: Boolean) = onChange("renewal", if (on) (renewIds + id).distinct() else renewIds - id)
+
     MainAside(
         asideWidth = 360.dp,
         main = {
@@ -478,24 +525,33 @@ internal fun BalanceStep(data: Row, onBack: () -> Unit, onNext: () -> Unit) {
                 }
             }
 
-            Panel(title = "Current active loan", description = "Balances read from the ledger as of ${fmtDate(data.strOrNull("as_of"))}.") {
+            Panel(
+                title = if (openLoans.size > 1) "Active loan accounts (${openLoans.size})" else "Current active loan",
+                description = "Balances read from the ledger as of ${fmtDate(data.strOrNull("as_of"))}." + if (openLoans.isNotEmpty()) " Tick the loan(s) to renew; the others are not affected." else "",
+            ) {
                 if (openLoans.isEmpty()) {
                     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(LF.Green50).padding(16.dp)) {
                         Icon(Icons.Default.CheckCircle, null, Modifier.padding(top = 2.dp).size(20.dp), tint = Color(0xFF14532D))
                         Column(Modifier.padding(start = 12.dp)) {
                             Text("No outstanding balance", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF14532D))
-                            Text("This borrower has no active loan. Continue with a regular renewal — nothing will be deducted.", fontSize = 14.sp, color = Color(0xFF14532D))
+                            Text("This borrower has no active loan. Continue with a new loan — nothing will be deducted.", fontSize = 14.sp, color = Color(0xFF14532D))
                         }
                     }
                 } else {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         openLoans.forEach { l ->
+                            val id = l.str("loan_id")
+                            val on = mode == "renewal" && id in renewIds
+                            val disabled = busyElsewhere(l)
                             val shape = RoundedCornerShape(12.dp)
-                            Column(Modifier.fillMaxWidth().clip(shape).border(1.dp, LF.Border, shape).padding(16.dp)) {
+                            Column(Modifier.fillMaxWidth().clip(shape).border(if (on) 2.dp else 1.dp, if (on) LF.Blue else LF.Border, shape).padding(16.dp)) {
+                                CheckboxRow(on, { if (!disabled) toggle(id, it) }, "Renew ${l.str("loan_number")}", enabled = !disabled)
                                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    LinkText(l.str("loan_number"), { router.go("/loans/${l.str("loan_id")}") }, fontSize = 14.sp)
+                                    LinkText(l.str("loan_number"), { router.go("/loans/$id") }, fontSize = 14.sp)
                                     LoanStatusBadge(l.str("status"), Modifier.align(Alignment.CenterVertically))
-                                    l.strOrNull("pending_renewal_loan")?.let { Pill("Already being renewed by $it", Tone.amber, modifier = Modifier.align(Alignment.CenterVertically)) }
+                                    l.strOrNull("pending_renewal_loan")?.takeIf { it.isNotBlank() }?.let {
+                                        Pill(if (disabled) "Already being renewed by $it" else "Renewed by this application", Tone.amber, modifier = Modifier.align(Alignment.CenterVertically))
+                                    }
                                 }
                                 KeyValue(
                                     listOf(
@@ -525,7 +581,7 @@ internal fun BalanceStep(data: Row, onBack: () -> Unit, onNext: () -> Unit) {
                         }
                     }
                 }
-                val pipeline = data.objs("pipeline_loans")
+                val pipeline = data.objs("pipeline_loans").filter { it.str("id") != editingLoan?.strOrNull("id") }
                 if (pipeline.isNotEmpty()) {
                     Row(Modifier.padding(top = 12.dp).fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(LF.Blue50).padding(12.dp)) {
                         Icon(Icons.Default.Info, null, Modifier.padding(top = 2.dp).size(16.dp), tint = Color(0xFF1E3A8A))
@@ -565,33 +621,72 @@ internal fun BalanceStep(data: Row, onBack: () -> Unit, onNext: () -> Unit) {
             }
         },
         aside = {
-            Panel(title = "Balance check") {
+            Panel(title = if (openLoans.isNotEmpty()) "What would you like to do?" else "New loan") {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(if (hasOutstanding) Color(0xFFF59E0B) else LF.Green600).padding(16.dp)) {
-                        Text("EXISTING OUTSTANDING BALANCE", fontSize = 12.sp, color = Color.White.copy(alpha = 0.8f), letterSpacing = 0.5.sp)
-                        Text(peso(data.num("total_payoff")), fontSize = 24.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
-                        Text(if (hasOutstanding) "Will be deducted from the new loan" else "Nothing to deduct", fontSize = 12.sp, color = Color.White.copy(alpha = 0.8f))
+                    if (openLoans.isNotEmpty()) {
+                        ChoiceCard(
+                            "Renew existing loan", "Only the ticked loan(s) are settled from the new loan's proceeds when it is released.",
+                            Icons.Default.Refresh, selected = mode == "renewal", enabled = true, note = null,
+                        ) { onChange("renewal", renewIds.ifEmpty { if (selectable.size == 1) listOf(selectable[0].str("loan_id")) else emptyList() }) }
+                        ChoiceCard(
+                            "Create additional loan", "A separate loan account with its own number, schedule, agreement and balance. Existing loans are not touched.",
+                            Icons.Default.AddCircle, selected = mode == "additional", enabled = canAdd, note = addReason,
+                        ) { onChange("additional", emptyList()) }
+                    } else if (addReason != null) {
+                        RedNote(addReason)
                     }
-                    if (hasOutstanding) {
-                        Text(
-                            "The payoff follows your early-settlement rule (${data.str("settlement_rule").replaceFirst("_", " ")}). It is recomputed on the release date, when the previous loan is settled in full.",
-                            fontSize = 12.sp, color = LF.MutedForeground,
-                        )
+                    if (mode == "renewal") {
+                        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(if (selected.isNotEmpty()) Color(0xFFF59E0B) else LF.Slate400).padding(16.dp)) {
+                            Text("BALANCE TO DEDUCT (${selected.size} LOAN${if (selected.size == 1) "" else "S"})", fontSize = 12.sp, color = Color.White.copy(alpha = 0.8f), letterSpacing = 0.5.sp)
+                            Text(peso(selectedPayoff), fontSize = 24.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                            Text(
+                                if (selected.isNotEmpty()) "Settles ${selected.joinToString(", ") { it.str("loan_number") }}" else "Tick at least one loan to renew",
+                                fontSize = 12.sp, color = Color.White.copy(alpha = 0.8f),
+                            )
+                        }
+                        if (selected.isNotEmpty()) {
+                            Text(
+                                "The payoff follows your early-settlement rule (${data.str("settlement_rule").replaceFirst("_", " ")}). It is recomputed on the release date, when the renewed loan is settled in full.",
+                                fontSize = 12.sp, color = LF.MutedForeground,
+                            )
+                        }
+                    } else {
+                        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(LF.Green600).padding(16.dp)) {
+                            Text("DEDUCTED FROM THE NEW LOAN", fontSize = 12.sp, color = Color.White.copy(alpha = 0.8f), letterSpacing = 0.5.sp)
+                            Text(peso(0.0), fontSize = 24.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                            Text(
+                                if (openLoans.isNotEmpty()) "${openLoans.size} existing loan${if (openLoans.size == 1) " stays" else "s stay"} as they are" else "Nothing to deduct",
+                                fontSize = 12.sp, color = Color.White.copy(alpha = 0.8f),
+                            )
+                        }
                     }
-                    if (blocked != null) {
-                        RedNote("${blocked.str("loan_number")} is already being renewed by ${blocked.str("pending_renewal_loan")}. Release or cancel that loan first.")
-                    }
-                    val active = b.str("status") == "active"
                     if (!active) RedNote("This borrower is ${b.str("status")}; loans can only be created for active borrowers.")
                     Btn(
-                        if (hasOutstanding) "Create renewal loan" else "Continue with renewal", onNext, Modifier.fillMaxWidth().height(48.dp),
-                        enabled = blocked == null && active, icon = Icons.AutoMirrored.Filled.ArrowForward,
+                        when (mode) { "renewal" -> "Continue with renewal"; "additional" -> "Continue with additional loan"; else -> "Continue" },
+                        onNext, Modifier.fillMaxWidth().height(48.dp), enabled = ready, icon = Icons.AutoMirrored.Filled.ArrowForward,
                     )
                     Btn("Choose another borrower", onBack, Modifier.fillMaxWidth(), variant = BtnVariant.Outline, icon = Icons.AutoMirrored.Filled.ArrowBack)
                 }
             }
         },
     )
+}
+
+@Composable
+private fun ChoiceCard(title: String, desc: String, icon: androidx.compose.ui.graphics.vector.ImageVector, selected: Boolean, enabled: Boolean, note: String?, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(12.dp)
+    Column(
+        Modifier.fillMaxWidth().clip(shape).background(if (selected) LF.Blue50 else Color.White)
+            .border(2.dp, if (selected) LF.Blue else LF.Slate200, shape)
+            .clickable(enabled = enabled, onClick = onClick).padding(12.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, null, Modifier.size(18.dp), tint = if (enabled) LF.Navy else LF.Slate400)
+            Text(title, Modifier.padding(start = 8.dp), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = if (enabled) LF.Foreground else LF.MutedForeground)
+        }
+        Text(desc, Modifier.padding(top = 2.dp), fontSize = 12.sp, color = LF.MutedForeground)
+        if (note != null) Text(note, Modifier.padding(top = 6.dp), fontSize = 12.sp, color = LF.Amber800)
+    }
 }
 
 @Composable

@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -298,9 +299,10 @@ fun PdfViewerDialog(title: String, fileName: String, onDismiss: () -> Unit, load
     LaunchedEffect(Unit) {
         try { bytes = load() } catch (e: Exception) { error = e.readable() }
     }
+    val bars = rememberSystemBarPadding()
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         Column(Modifier.fillMaxSize().background(LF.Slate100)) {
-            Row(Modifier.fillMaxWidth().background(LF.Navy).statusBarsPadding().padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().background(LF.Navy).padding(top = bars.top).padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onDismiss) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Close", tint = Color.White) }
                 Text(title, Modifier.weight(1f), color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 val b = bytes
@@ -309,7 +311,7 @@ fun PdfViewerDialog(title: String, fileName: String, onDismiss: () -> Unit, load
                     IconButton(onClick = { saveToDownloads(context, fileName, b, "application/pdf") }) { Icon(Icons.Default.Download, "Download", tint = Color.White) }
                 }
             }
-            Box(Modifier.fillMaxSize().padding(10.dp)) {
+            Box(Modifier.fillMaxSize().padding(bottom = bars.bottom).padding(10.dp)) {
                 when {
                     error != null -> ErrorState(error!!)
                     bytes == null -> PageLoader("Loading document…")

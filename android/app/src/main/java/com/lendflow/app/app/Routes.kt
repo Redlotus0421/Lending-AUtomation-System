@@ -49,7 +49,7 @@ fun WorkspaceRoute(path: String, auth: AuthState, router: Router) {
 
     r.match("/applications")?.let { return guard("loans.view") { LoanApplicationsScreen(r.param("tab")) } }
     r.match("/loans")?.let { return guard("loans.view") { LoansScreen(r.param("status")) } }
-    r.match("/loans/new")?.let { return guard("loans.create") { NewLoanScreen(type = r.param("type"), borrowerId = r.param("borrower"), nonce = r.param("n")) } }
+    r.match("/loans/new")?.let { return guard("loans.create") { NewLoanScreen(type = r.param("type"), borrowerId = r.param("borrower"), nonce = r.param("n"), resume = r.param("resume")) } }
     r.match("/loans/:id/edit")?.let { return guard("loans.create") { LoanWizardScreen(editId = it.getValue("id"), borrowerId = null) } }
     r.match("/loans/:id")?.let { return guard("loans.view") { LoanDetailScreen(it.getValue("id"), r.param("tab")) } }
 

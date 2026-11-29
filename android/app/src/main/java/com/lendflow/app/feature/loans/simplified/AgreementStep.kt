@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.CheckCircle
@@ -50,11 +51,13 @@ import com.lendflow.app.data.AgreementsService
 import com.lendflow.app.data.BorrowersService
 import com.lendflow.app.data.LoansService
 import com.lendflow.app.data.Row
+import com.lendflow.app.data.SimplifiedService
 import com.lendflow.app.data.Supa
 import com.lendflow.app.data.num
 import com.lendflow.app.data.str
 import com.lendflow.app.data.strOrNull
 import com.lendflow.app.data.strings
+import com.lendflow.app.feature.agreements.SigningLinkDialog
 import com.lendflow.app.feature.loans.ReleaseDialog
 import com.lendflow.app.ui.components.Btn
 import com.lendflow.app.ui.components.BtnVariant
@@ -78,21 +81,32 @@ import com.lendflow.app.util.Tone
 import com.lendflow.app.util.peso
 
 @Composable
-internal fun RetryAgreement(loan: Row, onDone: (String) -> Unit) {
+internal fun RetryAgreement(loan: Row, onPrevious: (() -> Unit)? = null, onDone: (String) -> Unit) {
     val runner = rememberRunner()
     EmptyState(
-        "Loan ${loan.str("loan_number")} saved",
+        "Loan ${loan.str("loan_number")} saved as a draft",
         description = "The agreement has not been generated yet.",
         icon = Icons.Default.Draw,
         action = {
-            Btn("Generate agreement", { runner.run { val a = AgreementsService.generate(loan.str("id")); onDone(a.str("id")) } }, loading = runner.busy, icon = Icons.Default.Draw)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (onPrevious != null) Btn("Previous", onPrevious, variant = BtnVariant.Outline, enabled = !runner.busy, icon = Icons.AutoMirrored.Filled.ArrowBack)
+                Btn("Generate agreement", { runner.run { val a = AgreementsService.generate(loan.str("id")); onDone(a.str("id")) } }, loading = runner.busy, icon = Icons.Default.Draw)
+            }
         },
     )
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun AgreementStep(loan: Row, agreementId: String, borrowerName: String, onFinished: () -> Unit) {
+internal fun AgreementStep(
+    loan: Row,
+    agreementId: String,
+    borrowerName: String,
+    /** go back to review (and edit) — only while the terms can still change */
+    onPrevious: (() -> Unit)? = null,
+    onConfirmed: () -> Unit = {},
+    onFinished: () -> Unit,
+) {
     val auth by AppState.state.collectAsState()
     val router = LocalRouter.current
     val loanId = loan.str("id")
@@ -108,6 +122,9 @@ internal fun AgreementStep(loan: Row, agreementId: String, borrowerName: String,
     val guarantors = rememberLoad(borrowerId, enabled = borrowerId != null) { BorrowersService.guarantors(borrowerId!!) }
     val coMakerName = guarantors.data?.lastOrNull().str("full_name")
     var releaseOpen by remember { mutableStateOf(false) }
+    var linkFor by remember { mutableStateOf<String?>(null) }
+    var agree by remember { mutableStateOf(false) }
+    val confirmRunner = rememberRunner()
     val fullySigned = a.str("status") == "fully_signed"
     LaunchedEffect(fullySigned) { if (fullySigned) onFinished() }
 
@@ -123,13 +140,17 @@ internal fun AgreementStep(loan: Row, agreementId: String, borrowerName: String,
     val othersPending = required.filter { it !in signed && it !in order }
     val lv = loanView.data
     val done = a.str("status") == "fully_signed"
+    val isDraft = (lv?.str("status") ?: loan.str("status")) == "draft"
     val number = a.str("agreement_number")
     val renewalDeduction = loan.num("renewal_deduction")
 
     val document: @Composable ColumnScope.() -> Unit = {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(number, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.align(Alignment.CenterVertically))
-            Pill(if (done) "Fully signed" else "Awaiting signatures", if (done) Tone.green else Tone.amber, modifier = Modifier.align(Alignment.CenterVertically))
+            Pill(
+                when { done -> "Fully signed"; isDraft -> "Draft — review before confirming"; else -> "Awaiting signatures" },
+                when { done -> Tone.green; isDraft -> Tone.slate; else -> Tone.amber }, modifier = Modifier.align(Alignment.CenterVertically),
+            )
             Text("Loan ${loan.str("loan_number")} · ${a.strOrNull("page_count") ?: "—"} pages", fontSize = 12.sp, color = LF.MutedForeground, modifier = Modifier.align(Alignment.CenterVertically))
             if (pdfPath != null) {
                 Btn("Full screen", { viewer.openUrl(number, "$number.pdf") { AgreementsService.pdfUrl(pdfPath) } }, variant = BtnVariant.Ghost, small = true, icon = Icons.Default.Fullscreen)
@@ -148,7 +169,7 @@ internal fun AgreementStep(loan: Row, agreementId: String, borrowerName: String,
     }
 
     val side: @Composable ColumnScope.() -> Unit = {
-        Panel(title = "Loan saved") {
+        Panel(title = if (isDraft) "Draft saved" else "Loan saved") {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                     Cell("Loan number", Modifier.weight(1f)) { Text(loan.str("loan_number"), fontSize = 14.sp, fontWeight = FontWeight.Medium) }
@@ -161,29 +182,55 @@ internal fun AgreementStep(loan: Row, agreementId: String, borrowerName: String,
             }
         }
 
-        if (!done && next == "borrower") {
+        if (isDraft) {
+            Panel(title = "Confirm loan & agreement", description = "Nothing is signed until you confirm. You can still go back and change anything.") {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    CheckboxRow(
+                        agree, { agree = it },
+                        "The borrower reviewed the loan details and agreement $number — amount, interest, total repayment" +
+                            (if (renewalDeduction > 0) ", the deduction of the renewed loan balance" else "") +
+                            " and the payment schedule — and agrees to the terms.",
+                    )
+                    Btn(
+                        "Confirm & start signing",
+                        { confirmRunner.run(success = "Loan ${loan.str("loan_number")} confirmed — ready for signatures") { SimplifiedService.confirm(loanId, a.str("id")); loanView.reload(); onConfirmed() } },
+                        Modifier.fillMaxWidth().height(48.dp),
+                        enabled = agree && a.str("status") == "pending_signatures", loading = confirmRunner.busy, icon = Icons.Default.Badge,
+                    )
+                    Text(
+                        "The loan then becomes Awaiting signature" + (if (auth.can("loans.approve")) " (approved now if your settings allow it)" else " and goes for approval") +
+                            ". No money moves and no schedule starts until it is fully signed, approved and released.",
+                        fontSize = 12.sp, color = LF.MutedForeground,
+                    )
+                }
+            }
+        }
+
+        if (!done && !isDraft && next == "borrower") {
             if (auth.can("agreements.generate")) key("borrower") {
                 SignBox(
                     title = "Borrower signature", signerName = borrowerName, agreementNumber = number,
                     consent = "I, $borrowerName, have reviewed loan agreement $number, including the loan amount, interest, total repayment" +
                         (if (renewalDeduction > 0) ", the deduction of my previous loan balance" else "") +
                         " and the payment schedule, and I sign it electronically. My electronic signature has the same legal effect as a handwritten signature (R.A. 8792).",
-                    hint = "Hand the device to the borrower. They sign with a finger or stylus.",
+                    hint = "Sign in person: hand the device to the borrower to review the agreement and sign with a finger or stylus.",
+                    onLink = { linkFor = "borrower" },
                 ) { png -> AgreementsService.signInApp(a.str("id"), "borrower", png, inPerson = true) }
             } else NoteSign("Borrower signature", "Your role cannot collect signatures.")
         }
 
-        if (!done && next == "co_maker") {
+        if (!done && !isDraft && next == "co_maker") {
             if (auth.can("agreements.generate")) key("co_maker") {
                 SignBox(
                     title = "Co-maker signature", signerName = coMakerName, agreementNumber = number,
                     consent = "I, ${coMakerName.ifBlank { "the co-maker" }}, have reviewed loan agreement $number of $borrowerName, including the loan amount, interest, total repayment and the payment schedule, and I sign it electronically as co-maker. My electronic signature has the same legal effect as a handwritten signature (R.A. 8792).",
-                    hint = "Now hand the device to the co-maker. They sign with a finger or stylus.",
+                    hint = "Sign in person: hand the device to the co-maker to review the agreement and sign with a finger or stylus.",
+                    onLink = { linkFor = "co_maker" },
                 ) { png -> AgreementsService.signInApp(a.str("id"), "co_maker", png, inPerson = true) }
             } else NoteSign("Co-maker signature", "Your role cannot collect signatures.")
         }
 
-        if (!done && next == "lender") {
+        if (!done && !isDraft && next == "lender") {
             if (auth.can("agreements.sign_lender")) key("lender") {
                 SignBox(
                     title = "Lender signature", signerName = auth.access.strOrNull("full_name") ?: "", agreementNumber = number,
@@ -193,7 +240,7 @@ internal fun AgreementStep(loan: Row, agreementId: String, borrowerName: String,
             } else NoteSign("Lender signature", "The borrower has signed. A user with lender-signing rights completes the agreement from the loan page.")
         }
 
-        if (!done && next == null && othersPending.isNotEmpty()) {
+        if (!done && !isDraft && next == null && othersPending.isNotEmpty()) {
             NoteSign("Witness signatures", "Witness signatures are collected from the loan's Agreement tab.")
         }
 
@@ -218,10 +265,8 @@ internal fun AgreementStep(loan: Row, agreementId: String, borrowerName: String,
         }
 
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (onPrevious != null) Btn("Previous: review & edit", onPrevious, Modifier.fillMaxWidth(), variant = BtnVariant.Outline, icon = Icons.AutoMirrored.Filled.ArrowBack)
             Btn("Open loan ${loan.str("loan_number")}", { router.go("/loans/$loanId") }, Modifier.fillMaxWidth(), variant = BtnVariant.Outline, icon = Icons.AutoMirrored.Filled.ArrowForward)
-            if (!done && (next == "borrower" || next == "co_maker")) {
-                Btn("Send a signing link instead", { router.go("/loans/$loanId?tab=agreement") }, Modifier.fillMaxWidth(), variant = BtnVariant.Ghost, icon = Icons.Default.Smartphone)
-            }
         }
     }
 
@@ -237,6 +282,10 @@ internal fun AgreementStep(loan: Row, agreementId: String, borrowerName: String,
         }
     }
 
+    val role = linkFor
+    if (role != null && lv != null) {
+        SigningLinkDialog(a, lv, role, guarantors.data?.lastOrNull()) { linkFor = null; signatures.reload(); agreement.reload() }
+    }
     if (releaseOpen && lv != null) {
         ReleaseDialog(lv, onDismiss = { releaseOpen = false }, onDone = { releaseOpen = false; router.go("/loans/$loanId") })
     }
@@ -257,7 +306,7 @@ private fun NoteSign(title: String, text: String) {
 
 /** Signature pad, consent and Sign button for one signer (signs in person on this device). */
 @Composable
-private fun SignBox(title: String, signerName: String, agreementNumber: String, consent: String, hint: String?, sign: suspend (String) -> Unit) {
+private fun SignBox(title: String, signerName: String, agreementNumber: String, consent: String, hint: String?, onLink: (() -> Unit)? = null, sign: suspend (String) -> Unit) {
     val sig = rememberSignatureState()
     var ok by remember { mutableStateOf(false) }
     val runner = rememberRunner()
@@ -280,6 +329,9 @@ private fun SignBox(title: String, signerName: String, agreementNumber: String, 
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Default.CreditCard, null, Modifier.size(12.dp), tint = LF.MutedForeground)
                 Text("The signature, time and witnessing staff member are recorded in the audit trail.", Modifier.padding(start = 4.dp), fontSize = 11.sp, color = LF.MutedForeground)
+            }
+            if (onLink != null) {
+                Btn("Send signing link instead", onLink, Modifier.fillMaxWidth(), variant = BtnVariant.Outline, enabled = !runner.busy, icon = Icons.Default.Smartphone)
             }
         }
     }
