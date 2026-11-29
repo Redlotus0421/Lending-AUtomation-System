@@ -166,8 +166,22 @@ Release signing reads `android/keystore.properties` (`storeFile`, `storePassword
 keystore and its passwords are not in git: **back them up** — every future update must be signed with the same key.
 Debug builds can point at a local Supabase stack with `android/supabase.local.properties`.
 
-The released APK is served from `public/downloads/` and linked on the sign-in page (`ANDROID_APP` in
-`src/features/auth/AuthPages.tsx`); bump `versionCode`/`versionName` in `android/app/build.gradle.kts` for each release.
+### Publishing an update (in-app updates)
+
+Installed apps (1.1 and later) check `https://<site>/downloads/latest.json` every time they are opened. When a newer
+`versionCode` is published they show **Update available**, download the APK inside the app, verify its SHA-256, package
+name and version, and open the Android installer (users allow "Install unknown apps" for LendFlow once). Android only
+accepts an update signed with the same release key.
+
+1. Bump `versionCode` (+1) and `versionName` in `android/app/build.gradle.kts`.
+2. Add a `## <versionName>` section to `android/RELEASE_NOTES.md` (shown in the update prompt).
+3. `cd android && ./gradlew assembleRelease && cd ..` (JDK 17; release signing from `keystore.properties`).
+4. `npm run android:publish` — copies the APK to `public/downloads/`, writes `latest.json`, updates the sign-in page
+   link (`ANDROID_APP` in `src/features/auth/AuthPages.tsx`) and removes older APKs (`--keep-old` keeps them).
+   `--min <versionCode>` makes the update mandatory for older versions (no "Later").
+5. Commit and deploy the web app; the update is offered as soon as the site is live.
+
+Version 1.0 has no update check: tell its users once to download 1.1 from the sign-in page.
 
 ## 6. Compliance notice
 

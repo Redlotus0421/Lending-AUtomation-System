@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import {
@@ -126,6 +127,8 @@ function AgreementDetail({ agreement: a, loan, isCurrent, onChanged }: { agreeme
   const coMaker = guarantors.data?.at(-1) ?? null
   const [showTrail, setShowTrail] = useState(false)
   const open = OPEN.includes(a.status)
+  // a draft's agreement is a preview: signing starts once the loan details and agreement are confirmed
+  const draft = loan.status === 'draft' && a.kind === 'original'
   const signed = new Map((signatures.data ?? []).map((s) => [s.signer_role, s]))
   const needsRebuild = (signatures.data?.length ?? 0) > a.current_signature_count && a.status !== 'fully_signed'
 
@@ -163,6 +166,15 @@ function AgreementDetail({ agreement: a, loan, isCurrent, onChanged }: { agreeme
 
       <div className="space-y-4">
         <Panel title="Signatures" description={`Signing order: ${a.signing_order.replace('_', ' ')}`}>
+          {draft && open && isCurrent && (
+            <div className="mb-3 rounded-lg bg-amber-50 p-3 text-xs text-amber-900">
+              <p className="font-semibold">Draft — not yet confirmed</p>
+              <p>Review and confirm the loan details and this agreement before anyone signs.</p>
+              {loan.lending_mode === 'simplified' && can('loans.create') && (
+                <Button size="sm" className="mt-2 w-full" asChild><Link to={`/loans/new?resume=${loan.id}`}><PenLine /> Continue application</Link></Button>
+              )}
+            </div>
+          )}
           <ul className="space-y-3">
             {a.required_signers.map((role) => {
               const s = signed.get(role)
@@ -183,21 +195,19 @@ function AgreementDetail({ agreement: a, loan, isCurrent, onChanged }: { agreeme
                       )}
                     </div>
                   </div>
-                  {!s && open && isCurrent && (
+                  {!s && open && isCurrent && !draft && (
                     <div className="mt-2 flex flex-wrap gap-2">
-                      {role === 'borrower' && can('agreements.generate') && (
-                        <Button size="sm" variant={session ? 'outline' : 'default'} onClick={() => setLinkFor(role)}>
-                          <Smartphone /> {session ? 'Share again' : 'Send signing link'}
-                        </Button>
+                      {(role === 'borrower' || role === 'co_maker') && can('agreements.generate') && (
+                        <>
+                          {/* both parties can sign on this device (witnessed by staff) or through a secure link */}
+                          <Button size="sm" variant="outline" disabled={!!blocked} onClick={() => setSignRole(role)}><PenLine /> Sign in person</Button>
+                          <Button size="sm" variant={session ? 'outline' : 'ghost'} disabled={!!blocked} onClick={() => setLinkFor(role)}>
+                            <Smartphone /> {session ? 'Share again' : 'Send signing link'}
+                          </Button>
+                        </>
                       )}
                       {role === 'lender' && can('agreements.sign_lender') && (
                         <Button size="sm" disabled={!!blocked} onClick={() => setSignRole('lender')}><PenLine /> Sign as lender</Button>
-                      )}
-                      {role === 'co_maker' && can('agreements.generate') && (
-                        <>
-                          <Button size="sm" variant="outline" onClick={() => setSignRole(role)}><PenLine /> Sign in person</Button>
-                          <Button size="sm" variant={session ? 'outline' : 'ghost'} onClick={() => setLinkFor(role)}><Smartphone /> {session ? 'Share again' : 'Send signing link'}</Button>
-                        </>
                       )}
                       {role.startsWith('witness') && can('agreements.generate') && (
                         <>
@@ -239,7 +249,7 @@ function AgreementDetail({ agreement: a, loan, isCurrent, onChanged }: { agreeme
       </div>
 
       {linkFor && <SigningLinkDialog agreement={a} loan={loan} role={linkFor} coMaker={coMaker} onClose={() => { setLinkFor(null); refresh() }} />}
-      {signRole && <InAppSignDialog agreement={a} role={signRole} coMakerName={coMaker?.full_name ?? ''} onClose={(done) => { setSignRole(null); if (done) refresh() }} />}
+      {signRole && <InAppSignDialog agreement={a} role={signRole} borrowerName={loan.borrower_name} coMakerName={coMaker?.full_name ?? ''} onClose={(done) => { setSignRole(null); if (done) refresh() }} />}
       {showTrail && <AuditTrailDialog agreement={a} onClose={() => setShowTrail(false)} />}
     </div>
   )
@@ -270,8 +280,8 @@ function DownloadButton({ path, name, label, icon, primary }: { path: string; na
   )
 }
 
-function SigningLinkDialog({ agreement, loan, role, coMaker, onClose }: {
-  agreement: Agreement; loan: LoanView; role: string; coMaker?: { full_name: string; mobile_number: string | null } | null; onClose: () => void
+export function SigningLinkDialog({ agreement, loan, role, coMaker, onClose }: {
+  agreement: Agreement; loan: Pick<LoanView, 'borrower_name' | 'borrower_mobile'>; role: string; coMaker?: { full_name: string; mobile_number: string | null } | null; onClose: () => void
 }) {
   // the borrower's and co-maker's names come from the borrower record on the server
   const fixedName = role === 'borrower' || role === 'co_maker'
@@ -368,8 +378,14 @@ function SigningLinkDialog({ agreement, loan, role, coMaker, onClose }: {
   )
 }
 
-function InAppSignDialog({ agreement, role, coMakerName = '', onClose }: { agreement: Agreement; role: string; coMakerName?: string; onClose: (done: boolean) => void }) {
+function InAppSignDialog({ agreement, role, borrowerName = '', coMakerName = '', onClose }: {
+  agreement: Agreement; role: string; borrowerName?: string; coMakerName?: string; onClose: (done: boolean) => void
+}) {
   const isCoMaker = role === 'co_maker'
+  const isBorrower = role === 'borrower'
+  // the borrower and the co-maker sign in person on this device; their names come from the loan record
+  const party = isCoMaker || isBorrower
+  const partyName = isBorrower ? borrowerName : coMakerName
   const { access } = useAuth()
   const pad = useRef<SignaturePadHandle>(null)
   const [empty, setEmpty] = useState(true)
@@ -377,7 +393,7 @@ function InAppSignDialog({ agreement, role, coMakerName = '', onClose }: { agree
   const [name, setName] = useState('')
   const [preview, setPreview] = useState<string | null>(null)
   const sign = useMutation({
-    mutationFn: (png: string) => agreementsService.signInApp(isCoMaker
+    mutationFn: (png: string) => agreementsService.signInApp(party
       ? { agreement_id: agreement.id, role, signature: png, in_person: true }
       : { agreement_id: agreement.id, role, signature: png, signer_name: role === 'lender' ? undefined : name }),
     onSuccess: (r) => {
@@ -387,16 +403,28 @@ function InAppSignDialog({ agreement, role, coMakerName = '', onClose }: { agree
     },
     onError: (e) => toast.error(errorMessage(e)),
   })
-  const signerName = role === 'lender' ? access?.full_name ?? '' : isCoMaker ? coMakerName : name
+  const signerName = role === 'lender' ? access?.full_name ?? '' : party ? partyName : name
+  const pdfPath = agreement.current_pdf_path ?? agreement.unsigned_pdf_path
+  const pdf = useQuery({ queryKey: ['agreement', agreement.id, 'pdf', pdfPath], queryFn: () => agreementsService.pdfUrl(pdfPath!), enabled: party && !!pdfPath, staleTime: 10 * 60_000 })
+  const consentText = isBorrower
+    ? `I, ${partyName || 'the borrower'}, have reviewed loan agreement ${agreement.agreement_number}, including the loan amount, interest, total repayment and the payment schedule, and I sign it electronically. My electronic signature has the same legal effect as a handwritten signature (R.A. 8792).`
+    : isCoMaker
+      ? `I, ${partyName || 'the co-maker'}, have reviewed loan agreement ${agreement.agreement_number} and sign it electronically as co-maker. My electronic signature has the same legal effect as a handwritten signature (R.A. 8792).`
+      : `I have reviewed agreement ${agreement.agreement_number} and agree to sign it electronically. My electronic signature has the same legal effect as a handwritten signature (R.A. 8792).`
   return (
     <Dialog open onOpenChange={(o) => !o && !sign.isPending && onClose(false)}>
       <DialogContent className="max-h-[94dvh] overflow-y-auto sm:max-w-xl">
         <DialogHeader>
-          <DialogTitle>{role === 'lender' ? 'Sign as lender' : isCoMaker ? 'Co-maker signature (in person)' : 'Witness signature (in person)'}</DialogTitle>
-          <DialogDescription>{isCoMaker ? `Hand the device to ${coMakerName || 'the co-maker'}. ` : ''}{agreement.agreement_number} — the signature will be permanently embedded in the PDF with the signer's name and a timestamp.</DialogDescription>
+          <DialogTitle>{role === 'lender' ? 'Sign as lender' : isBorrower ? 'Borrower signature (in person)' : isCoMaker ? 'Co-maker signature (in person)' : 'Witness signature (in person)'}</DialogTitle>
+          <DialogDescription>{party ? `Hand the device to ${partyName || (isBorrower ? 'the borrower' : 'the co-maker')} to review the agreement and sign. ` : ''}{agreement.agreement_number} — the signature will be permanently embedded in the PDF with the signer's name and a timestamp.</DialogDescription>
         </DialogHeader>
-        {isCoMaker && <p className="text-sm font-semibold">{coMakerName}</p>}
-        {role !== 'lender' && !isCoMaker && (
+        {party && (
+          <div className="space-y-2">
+            <PdfViewer url={pdf.data} fileName={`${agreement.agreement_number}.pdf`} height="40vh" />
+            <p className="text-sm font-semibold">{partyName}</p>
+          </div>
+        )}
+        {role !== 'lender' && !party && (
           <div className="space-y-1.5"><label className="text-sm font-medium">Witness full name</label><Input value={name} onChange={(e) => setName(e.target.value)} className="h-11" /></div>
         )}
         {!preview ? (
@@ -410,7 +438,7 @@ function InAppSignDialog({ agreement, role, coMakerName = '', onClose }: { agree
         )}
         <label className="flex items-start gap-2 text-sm">
           <Checkbox checked={consent} onCheckedChange={(c) => setConsent(!!c)} className="mt-0.5" />
-          <span>I have reviewed agreement {agreement.agreement_number} and agree to sign it electronically. My electronic signature has the same legal effect as a handwritten signature (R.A. 8792).</span>
+          <span>{consentText}</span>
         </label>
         <DialogFooter className="gap-2">
           {preview ? (

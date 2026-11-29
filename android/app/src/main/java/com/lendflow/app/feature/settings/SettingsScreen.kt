@@ -148,7 +148,7 @@ fun SettingsScreen() {
                 "simplified" -> SimplifiedSection(
                     s.obj("simplified") ?: jsonOf(
                         "allow_rate_override" to false, "default_term" to 6, "processing_fee_type" to "none",
-                        "processing_fee_value" to 0, "approve_on_create" to true,
+                        "processing_fee_value" to 0, "approve_on_create" to true, "allow_multiple_loans" to false, "max_active_loans" to 3,
                     ),
                     s,
                 )
@@ -668,6 +668,8 @@ private fun SimplifiedSection(value: Row, settings: Row) {
     var term by remember(value) { mutableStateOf(value.str("default_term")) }
     var feeType by remember(value) { mutableStateOf(value.str("processing_fee_type").ifBlank { "none" }) }
     var feeValue by remember(value) { mutableStateOf(value.str("processing_fee_value")) }
+    var allowMultiple by remember(value) { mutableStateOf(value.bool("allow_multiple_loans")) }
+    var maxActive by remember(value) { mutableStateOf(value.str("max_active_loans").ifBlank { "3" }) }
     val active = auth.organization.str("lending_mode") == "simplified"
     val interest = settings.obj("interest")
     val repayment = settings.obj("repayment")
@@ -677,7 +679,9 @@ private fun SimplifiedSection(value: Row, settings: Row) {
         if (feeType != "none" && !numberOk(feeValue, 0.0, if (feeType == "percent") 50.0 else 1_000_000.0)) {
             return Toasts.error(if (feeType == "percent") "Fee percentage must be between 0 and 50" else "Enter the fee amount")
         }
+        if (allowMultiple && !numberOk(maxActive, 1.0, 20.0, int = true)) return Toasts.error("Maximum active loans per borrower must be a whole number from 1 to 20")
         runner.saveSection("simplified", value.merged(
+            "allow_multiple_loans" to allowMultiple, "max_active_loans" to jsNumber(maxActive),
             "allow_rate_override" to allowOverride, "approve_on_create" to approveOnCreate, "default_term" to jsNumber(term),
             "processing_fee_type" to feeType, "processing_fee_value" to if (feeType == "none") 0 else jsNumber(feeValue),
         ))
@@ -724,6 +728,16 @@ private fun SimplifiedSection(value: Row, settings: Row) {
                     "Owners and admins skip the separate review step. Segregation-of-duties rules in Repayment still apply.",
                     approveOnCreate, { approveOnCreate = it },
                 )
+                ToggleCard(
+                    "Allow multiple active loans per borrower",
+                    "On: staff can open an additional, independent loan for a borrower who already has one, and renew one loan without touching the others. Off: one loan per borrower; a second loan must be a renewal.",
+                    allowMultiple, { allowMultiple = it },
+                )
+                if (allowMultiple) {
+                    Field("Maximum active loans per borrower", hint = "Counts active and defaulted loans plus confirmed applications not yet released (drafts are not counted)") {
+                        NumberInput(maxActive, { maxActive = it }, decimal = false)
+                    }
+                }
                 Grid(
                     3,
                     cell { Field("Default repayment period (months)", hint = "Suggested on new loans; installments follow the payment frequency") { NumberInput(term, { term = it }, decimal = false) } },

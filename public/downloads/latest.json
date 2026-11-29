@@ -1,0 +1,10 @@
+{
+  "versionCode": 2,
+  "versionName": "1.1",
+  "url": "/downloads/LendFlow-v1.1.apk",
+  "sha256": "d60affa3de291d5c9550f9f41eb0fd57d7e917364b262bed92e99392d7d23d74",
+  "size": 2651369,
+  "minVersionCode": 1,
+  "notes": "• Full-screen layout: status bar, navigation buttons and the New loan button display correctly.\n• Several active loans per borrower: create an additional loan or renew only the loan you choose (turn it on in Settings).\n• Go back to any step of a new loan to fix details; figures and the agreement are recalculated.\n• Unfinished loans are saved as drafts you can continue or discard; double taps no longer create duplicates.\n• Borrowers can sign in person or by link — on the new loan screen and from Loan Applications.\n• Updates now download and install inside the app.",
+  "publishedAt": "2026-11-29T22:35:35.465Z"
+}

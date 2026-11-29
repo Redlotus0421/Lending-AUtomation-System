@@ -50,6 +50,15 @@ import com.lendflow.app.data.BorrowersService
 import com.lendflow.app.data.PickedFile
 import com.lendflow.app.data.Row
 import com.lendflow.app.data.SimplifiedService
+import com.lendflow.app.data.LoansService
+import com.lendflow.app.data.SIGNATURES_EXIST
+import com.lendflow.app.data.intOrNull
+import com.lendflow.app.data.num
+import com.lendflow.app.data.readable
+import com.lendflow.app.data.strings
+import com.lendflow.app.ui.components.rememberRunner
+import kotlinx.coroutines.CompletableDeferred
+import java.util.UUID
 import com.lendflow.app.data.bool
 import com.lendflow.app.data.boolOrNull
 import com.lendflow.app.data.int
@@ -96,7 +105,7 @@ internal val SIMPLIFIED_STEPS: Map<String, List<StepDef>> = mapOf(
         StepDef("review", "Review"), StepDef("agreement", "Agreement & signature"),
     ),
     "renewal" to listOf(
-        StepDef("type", "Transaction"), StepDef("search", "Find borrower"), StepDef("balance", "Balance check"),
+        StepDef("type", "Transaction"), StepDef("search", "Find borrower"), StepDef("balance", "Loan accounts"),
         StepDef("loan", "Loan details"), StepDef("review", "Review"), StepDef("agreement", "Agreement & signature"),
     ),
 )
@@ -147,6 +156,9 @@ internal fun validateBorrower(v: BorrowerDraft): Map<String, String> {
 
 internal data class BorrowerFiles(val photo: PickedFile? = null, val id: PickedFile? = null, val atm: PickedFile? = null)
 
+/** Loan statuses in which the wizard may still change the terms (a new agreement version is then signed). */
+internal val EDITABLE_STATUSES = listOf("draft", "pending_review", "approved", "awaiting_borrower_signature", "awaiting_lender_signature")
+
 /** Everything the page holds (the web keeps the same values in useState / react-hook-form). */
 @Stable
 internal class SimplifiedState(initial: JsonObject?, typeParam: String?, borrowerParam: String?, files: BorrowerFiles, defaultTerm: String, defaultRate: String, defaultFrequency: String) {
@@ -160,6 +172,9 @@ internal class SimplifiedState(initial: JsonObject?, typeParam: String?, borrowe
     var createdBorrowerId by mutableStateOf(initial.strOrNull("createdBorrowerId"))
     var uploadsDone by mutableStateOf(initial.bool("uploadsDone"))
     var borrowerId by mutableStateOf(initial.strOrNull("borrowerId") ?: borrowerParam)
+    /** existing borrower: "renewal" (ticked loans only), "additional" (independent loan) or "new" (first loan) */
+    var mode by mutableStateOf(initial.strOrNull("mode"))
+    var renewIds by mutableStateOf(initial.strings("renewIds"))
     var principal by mutableStateOf(initial.strOrNull("principal") ?: "")
     var term by mutableStateOf(initial.strOrNull("term") ?: defaultTerm)
     var rate by mutableStateOf(initial.strOrNull("rate") ?: defaultRate)
@@ -168,18 +183,25 @@ internal class SimplifiedState(initial: JsonObject?, typeParam: String?, borrowe
     var firstDue by mutableStateOf(initial.strOrNull("firstDue"))
     var created by mutableStateOf(initial.obj("created"))
     var agreementId by mutableStateOf(initial.strOrNull("agreementId"))
+    /** one key per application: repeated taps and retries return the same loan */
+    var requestKey by mutableStateOf(initial.strOrNull("requestKey") ?: UUID.randomUUID().toString())
+    /** the loan inputs / borrower details last saved to the server (to detect edits made after going back) */
+    var savedInput by mutableStateOf(initial.strOrNull("savedInput"))
+    var savedBorrower by mutableStateOf(initial.strOrNull("savedBorrower"))
     var finished by mutableStateOf(false)
+    var busy by mutableStateOf(false)
 
     fun toJson(): JsonObject = jsonOf(
-        "v" to 1, "step" to step, "type" to type, "borrower" to borrower.toJson(), "borrowerId" to borrowerId, "principal" to principal,
-        "term" to term, "rate" to rate, "frequency" to frequency, "payDays" to payDays, "firstDue" to firstDue,
+        "v" to 1, "step" to step, "type" to type, "borrower" to borrower.toJson(), "borrowerId" to borrowerId, "mode" to mode, "renewIds" to renewIds,
+        "principal" to principal, "term" to term, "rate" to rate, "frequency" to frequency, "payDays" to payDays, "firstDue" to firstDue,
         "createdBorrowerId" to createdBorrowerId, "uploadsDone" to uploadsDone, "created" to created, "agreementId" to agreementId,
+        "requestKey" to requestKey, "savedInput" to savedInput, "savedBorrower" to savedBorrower,
     )
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun SimplifiedLoanScreen(type: String?, borrowerId: String?) {
+fun SimplifiedLoanScreen(type: String?, borrowerId: String?, resume: String? = null) {
     val auth by AppState.state.collectAsState()
     val router = LocalRouter.current
     val ctx = LocalContext.current
@@ -193,11 +215,12 @@ fun SimplifiedLoanScreen(type: String?, borrowerId: String?) {
     val defaultFrequency = repayment.strOrNull("default_frequency") ?: "monthly"
 
     // Restore saved entries once. A "Reloan" link for a specific borrower starts fresh unless the
-    // saved draft is for that same borrower.
+    // saved draft is for that same borrower; resuming a saved application replaces the local entries.
     val initial: JsonObject? = remember {
         val d = Drafts.load(ctx, draftKey)
         when {
             d == null || d.int("v") != 1 -> null
+            resume != null && d.obj("created").strOrNull("id") != resume -> { Drafts.clear(ctx, draftKey); null }
             borrowerId != null && d.strOrNull("borrowerId") != null && d.strOrNull("borrowerId") != borrowerId -> { Drafts.clear(ctx, draftKey); null }
             // Picked a transaction in the New loan popup: a draft of the other kind is discarded, unless
             // its loan was already created (that one must be finished first).
@@ -238,19 +261,48 @@ fun SimplifiedLoanScreen(type: String?, borrowerId: String?) {
         s.step = if (t == "new") "borrower" else if (s.borrowerId != null) "balance" else "search"
     }
 
-    // entry point: resume a saved draft, open a "Reloan" link on the balance step, or start the
-    // transaction picked in the New loan popup
+    // Resume a saved application (Loan Applications → Continue, or the loan's agreement tab)
+    var resuming by remember { mutableStateOf(resume != null && initial == null) }
+    var resumeError by remember { mutableStateOf<String?>(null) }
+    var resumeFix by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
-        val iStep = initial.strOrNull("step")
-        val iType = initial.strOrNull("type")
-        if (initial != null && iStep != null && iStep != "type" && iType != null) {
-            s.type = iType
-            s.step = iStep
-        } else if (borrowerId != null) {
-            s.type = "renewal"
-            s.step = "balance"
-        } else if (type != null) {
-            startType(type, true)
+        if (resume != null && initial == null) {
+            try {
+                val d = SimplifiedService.draft(resume)
+                s.type = "renewal"
+                s.borrowerId = d.str("borrower_id")
+                s.mode = d.str("transaction_type")
+                s.renewIds = d.strings("renew_loan_ids")
+                s.principal = numText(d.num("principal"))
+                s.term = (d.intOrNull("term_months") ?: d.int("term_count")).toString()
+                s.rate = numText(d.num("interest_rate"))
+                s.frequency = d.str("repayment_frequency")
+                d.numbers("pay_days").map { it.toInt() }.takeIf { it.size == 2 }?.let { s.payDays = it }
+                s.firstDue = d.strOrNull("first_due_date")
+                s.created = d
+                s.agreementId = d.strOrNull("agreement_id")
+                resumeFix = true // record the saved inputs once they are rebuilt below
+                s.step = if (s.agreementId != null) "agreement" else "review"
+                restored = true
+            } catch (e: Exception) {
+                resumeError = e.readable()
+            } finally {
+                resuming = false
+            }
+        } else {
+            // entry point: resume a local draft, open a "Reloan" link on the balance step, or start the
+            // transaction picked in the New loan popup
+            val iStep = initial.strOrNull("step")
+            val iType = initial.strOrNull("type")
+            if (initial != null && iStep != null && iStep != "type" && iType != null) {
+                s.type = iType
+                s.step = iStep
+            } else if (borrowerId != null) {
+                s.type = "renewal"
+                s.step = "balance"
+            } else if (type != null) {
+                startType(type, true)
+            }
         }
     }
 
@@ -263,7 +315,7 @@ fun SimplifiedLoanScreen(type: String?, borrowerId: String?) {
 
     // autosave everything typed so far (cleared on sign-out)
     val saver = rememberDraftSaver(draftKey, enabled = true, value = s.toJson())
-    if (s.finished) saver.enabled = false
+    saver.enabled = !s.finished && !resuming
 
     fun startOver() {
         Drafts.clear(ctx, draftKey)
@@ -275,6 +327,8 @@ fun SimplifiedLoanScreen(type: String?, borrowerId: String?) {
         s.createdBorrowerId = null
         s.uploadsDone = false
         s.borrowerId = null
+        s.mode = null
+        s.renewIds = emptyList()
         s.principal = ""
         s.term = defaultTerm
         s.rate = defaultRate
@@ -283,6 +337,9 @@ fun SimplifiedLoanScreen(type: String?, borrowerId: String?) {
         s.firstDue = null
         s.created = null
         s.agreementId = null
+        s.requestKey = UUID.randomUUID().toString()
+        s.savedInput = null
+        s.savedBorrower = null
         restored = false
         s.type = null
         s.step = "type"
@@ -291,22 +348,32 @@ fun SimplifiedLoanScreen(type: String?, borrowerId: String?) {
     val curType = s.type
     val steps = if (curType != null) SIMPLIFIED_STEPS.getValue(curType) else SIMPLIFIED_STEPS.getValue("new").take(1)
     val stepIndex = steps.indexOfFirst { it.key == s.step }
-    val locked = s.created != null // once the loan exists, earlier steps are read-only
+
+    // the saved loan's live status decides whether earlier steps can still be changed
+    val createdId = s.created.strOrNull("id")
+    val loanQ = rememberLoad(createdId, enabled = createdId != null) { LoansService.get(createdId!!) }
+    val loanStatus = loanQ.data.strOrNull("status") ?: s.created.strOrNull("status")
+    val editable = createdId == null || (loanStatus != null && loanStatus in EDITABLE_STATUSES)
+    val locked = createdId != null && !editable // fully signed / released: only the agreement step remains
 
     val statusId = s.borrowerId
     val status = rememberLoad(statusId, curType, enabled = curType == "renewal" && statusId != null) { SimplifiedService.borrowerStatus(statusId!!) }
 
     val allowOverride = simplified.bool("allow_rate_override")
+    val txn: String? = when (curType) { "new" -> "new"; "renewal" -> s.mode; else -> null }
     val input: Map<String, Any?>? = run {
         val t = curType ?: return@run null
+        val tx = txn ?: return@run null
         val p = s.principal.trim().toDoubleOrNull() ?: 0.0
         val tm = s.term.trim().toDoubleOrNull()
         if (!(p > 0) || tm == null || tm % 1.0 != 0.0 || tm < 1 || tm > 360) return@run null
         if (t == "renewal" && s.borrowerId == null) return@run null
+        if (tx == "renewal" && s.renewIds.isEmpty()) return@run null
         val r = s.rate.trim().toDoubleOrNull()
         val semi = s.frequency == "semimonthly"
-        val m = linkedMapOf<String, Any?>("transaction_type" to t)
+        val m = linkedMapOf<String, Any?>("transaction_type" to tx)
         if (t == "renewal") m["borrower_id"] = s.borrowerId
+        if (tx == "renewal") m["renew_loan_ids"] = s.renewIds.sorted()
         m["principal"] = (p * 100).roundToLong() / 100.0
         m["term_months"] = tm.toInt()
         m["repayment_frequency"] = s.frequency
@@ -318,17 +385,25 @@ fun SimplifiedLoanScreen(type: String?, borrowerId: String?) {
         m
     }
     val inputJson = input?.toJson()?.toString()
+    // a resumed application: its rebuilt inputs are what the server already has
+    LaunchedEffect(resumeFix, inputJson) {
+        if (resumeFix && inputJson != null) { s.savedInput = inputJson; resumeFix = false }
+    }
+    val borrowerJson = s.borrower.toJson().toString()
+    val dirty = createdId != null && (inputJson != s.savedInput || (curType == "new" && s.savedBorrower != null && borrowerJson != s.savedBorrower))
 
     // Any step can be reached from a restored draft: send it to the nearest step whose data exists.
-    LaunchedEffect(s.step, curType, s.created, s.borrowerId, input != null) {
+    LaunchedEffect(s.step, curType, s.created, s.borrowerId, s.mode, input != null, locked, resuming) {
+        if (resuming) return@LaunchedEffect
         val step = s.step
         when {
-            s.created != null && step != "agreement" -> go("agreement")
+            locked && step != "agreement" -> go("agreement")
             step == "type" -> Unit
             curType == null -> go("type")
             steps.none { it.key == step } -> go(if (curType == "new") "borrower" else "search")
             step == "balance" && s.borrowerId == null -> go("search")
             (step == "loan" || step == "review") && curType == "renewal" && s.borrowerId == null -> go("search")
+            (step == "loan" || step == "review") && curType == "renewal" && s.mode == null -> go("balance")
             step == "review" && input == null -> go("loan")
             step == "agreement" && s.created == null -> go(if (input != null) "review" else "loan")
         }
@@ -338,82 +413,147 @@ fun SimplifiedLoanScreen(type: String?, borrowerId: String?) {
     val preview = rememberPreview(debounced, enabled = s.step == "loan" || s.step == "review") { SimplifiedService.preview(it) }
     val previewFresh = inputJson != null && debounced == inputJson && preview.freshFor(debounced)
 
-    val borrowerName = if (curType == "renewal") status.data.obj("borrower").str("full_name") else s.borrower.fullName
+    val borrowerName = if (curType == "renewal") status.data.obj("borrower").strOrNull("full_name") ?: loanQ.data.str("borrower_name") else s.borrower.fullName
 
-    BackHandler(enabled = !locked && stepIndex > 0) { go(steps[stepIndex - 1].key) }
+    // The phone's back gesture moves to the previous step and never leaves the wizard by surprise;
+    // while a save is running it is ignored (the request finishes and the entries are kept).
+    BackHandler(enabled = s.busy) { Toasts.error("Please wait — saving the application…") }
+    BackHandler(enabled = !s.busy && !locked && stepIndex > 0) { go(steps[stepIndex - 1].key) }
+
+    // asked before changing terms that were already signed
+    var voidAsk by remember { mutableStateOf<CompletableDeferred<Boolean>?>(null) }
+    val discardRunner = rememberRunner()
+    var discardOpen by remember { mutableStateOf(false) }
 
     if (settings == null) return PageLoader()
+    if (resuming) return PageLoader("Opening the saved application…")
+    resumeError?.let { return ErrorState(it, onRetry = { router.replace("/applications?tab=draft") }) }
 
+    /** Save (or update) the draft loan and (re)generate the agreement preview. */
     suspend fun finalize() {
         val t = curType ?: return
         val inp = input ?: throw IllegalStateException("Enter the loan amount and a repayment period of 1 to 360 whole months")
-        val f = s.files
-        if (t == "new" && (f.photo == null || f.id == null || f.atm == null) && !s.uploadsDone) {
-            go("borrower")
-            throw IllegalStateException("Re-attach the borrower photo, ID and ATM card before saving.")
-        }
-        // 1. register the borrower once (retries reuse the record), then the documents
-        var bid = if (t == "renewal") s.borrowerId else s.createdBorrowerId
-        if (t == "new") {
-            val v = s.borrower
-            if (bid == null) {
-                val b = BorrowersService.create(
-                    mapOf(
-                        "first_name" to v.first_name.trim(), "middle_name" to v.middle_name.trim().ifEmpty { null }, "last_name" to v.last_name.trim(),
-                        "mobile_number" to normalizePhMobile(v.mobile), "address_line" to v.address.trim(), "employer_name" to v.employer.trim(),
-                    ),
-                    mapOf("id_type" to v.id_type, "id_number" to v.id_number.trim()),
-                    mapOf(
-                        "full_name" to v.co_name.trim(), "relationship" to v.co_relationship,
-                        "mobile_number" to normalizePhMobile(v.co_mobile), "address" to v.co_address.trim().ifEmpty { null },
-                    ),
+        if (s.busy) return
+        s.busy = true
+        try {
+            val f = s.files
+            if (t == "new" && (f.photo == null || f.id == null || f.atm == null) && !s.uploadsDone) {
+                go("borrower")
+                throw IllegalStateException("Re-attach the borrower photo, ID and ATM card before saving.")
+            }
+            // 1. register the borrower once (retries reuse the record), then the documents
+            var bid = if (t == "renewal") s.borrowerId else s.createdBorrowerId
+            var borrowerChanged = false
+            if (t == "new") {
+                val v = s.borrower
+                val vJson = v.toJson().toString()
+                val core = mapOf(
+                    "first_name" to v.first_name.trim(), "middle_name" to v.middle_name.trim().ifEmpty { null }, "last_name" to v.last_name.trim(),
+                    "mobile_number" to normalizePhMobile(v.mobile), "address_line" to v.address.trim(), "employer_name" to v.employer.trim(),
                 )
-                bid = b.str("id")
-                s.createdBorrowerId = bid
-            }
-            val id = bid!!
-            if (!s.uploadsDone) {
-                val org = BorrowersService.get(id).str("organization_id")
-                f.photo?.let { photo ->
-                    val path = BorrowersService.uploadBorrowerFile(org, id, "profile", photo)
-                    BorrowersService.update(id, mapOf("profile_photo_path" to path))
+                val identity = mapOf("id_type" to v.id_type, "id_number" to v.id_number.trim())
+                val coMaker = mapOf(
+                    "full_name" to v.co_name.trim(), "relationship" to v.co_relationship,
+                    "mobile_number" to normalizePhMobile(v.co_mobile), "address" to v.co_address.trim().ifEmpty { null },
+                )
+                if (bid == null) {
+                    val b = BorrowersService.create(core, identity, coMaker)
+                    bid = b.str("id")
+                    s.createdBorrowerId = bid
+                    s.savedBorrower = vJson
+                } else if (s.savedBorrower != null && vJson != s.savedBorrower) {
+                    // details corrected after going back: update the borrower record (no duplicate profile)
+                    BorrowersService.update(bid, core)
+                    BorrowersService.saveIdentity(bid, identity)
+                    val g = BorrowersService.guarantors(bid).lastOrNull()
+                    BorrowersService.saveGuarantor(bid, (if (g != null) mapOf("id" to g.str("id")) else emptyMap()) + coMaker)
+                    s.savedBorrower = vJson
+                    borrowerChanged = true
+                } else if (s.savedBorrower == null) {
+                    s.savedBorrower = vJson
                 }
-                f.id?.let { idFile ->
-                    val path = BorrowersService.uploadBorrowerFile(org, id, "identity", idFile)
-                    BorrowersService.saveIdentity(id, mapOf("id_front_path" to path))
+                val id = bid!!
+                if (!s.uploadsDone) {
+                    val org = BorrowersService.get(id).str("organization_id")
+                    f.photo?.let { photo ->
+                        val path = BorrowersService.uploadBorrowerFile(org, id, "profile", photo)
+                        BorrowersService.update(id, mapOf("profile_photo_path" to path))
+                    }
+                    f.id?.let { idFile ->
+                        val path = BorrowersService.uploadBorrowerFile(org, id, "identity", idFile)
+                        BorrowersService.saveIdentity(id, mapOf("id_front_path" to path))
+                    }
+                    f.atm?.let { BorrowersService.addDocument(org, id, it, "atm_card", "ATM card", "identity") }
+                    s.uploadsDone = true
                 }
-                f.atm?.let { BorrowersService.addDocument(org, id, it, "atm_card", "ATM card", "identity") }
-                s.uploadsDone = true
             }
+            // 2. save the loan as a draft (server computes everything; nothing is signed or settled yet)
+            var loan: Row? = s.created
+            var regenerate = false
+            val json = inp.toJson().toString()
+            if (loan == null) {
+                loan = SimplifiedService.create(inp + ("borrower_id" to bid) + ("idempotency_key" to s.requestKey))
+                s.created = loan
+                s.savedInput = json
+                regenerate = s.agreementId == null
+            } else if (json != s.savedInput || borrowerChanged) {
+                val body = inp + ("borrower_id" to bid)
+                loan = try {
+                    SimplifiedService.update(loan.str("id"), body)
+                } catch (e: Exception) {
+                    if (!e.readable().contains(SIGNATURES_EXIST)) throw e
+                    val ask = CompletableDeferred<Boolean>()
+                    voidAsk = ask
+                    if (!ask.await()) return
+                    SimplifiedService.update(loan.str("id"), body + ("confirm_void_signatures" to true))
+                }
+                s.created = loan
+                s.savedInput = json
+                s.agreementId = null
+                regenerate = true
+            }
+            // 3. generate the agreement preview from the existing template
+            if (regenerate || s.agreementId == null) {
+                val a = AgreementsService.generate(loan!!.str("id"))
+                s.agreementId = a.str("id")
+            }
+            loanQ.reload()
+            go("agreement")
+        } finally {
+            s.busy = false
         }
-        // 2. create the loan (server computes everything and settles nothing until release)
-        var loan: Row? = s.created
-        if (loan == null) {
-            loan = SimplifiedService.create(inp + ("borrower_id" to bid))
-            s.created = loan
-        }
-        // 3. generate the agreement from the existing template
-        if (s.agreementId == null) {
-            val a = AgreementsService.generate(loan.str("id"))
-            s.agreementId = a.str("id")
-        }
-        go("agreement")
     }
+
+    val title = when (curType) {
+        "renewal" -> when (s.mode) { "additional" -> "Additional loan"; "new" -> "New loan"; else -> "Reloan / Renew" }
+        "new" -> "New loan"
+        else -> "Create a loan"
+    }
+    val prevStep = if (stepIndex > 0) steps[stepIndex - 1].key else null
 
     Column(Modifier.fillMaxWidth()) {
         Box(Modifier.bringIntoViewRequester(top)) {
             SimplifiedHeader(
-                title = when (curType) { "renewal" -> "Reloan / Renew"; "new" -> "New loan"; else -> "Create a loan" },
+                title = title,
                 rateText = "Rate ${trimNumber(interest.numOrNull("default_rate") ?: 0.0, 4)}% / ${interest.strOrNull("default_rate_period") ?: "monthly"}",
-                onBack = { if (!router.back()) router.root("/loans") },
-                startOver = if (s.step != "type" && s.created == null) ::startOver else null,
+                // inside the wizard, Back is the previous step (never an unexpected jump to Home)
+                backLabel = if (prevStep != null && !locked) "Previous step" else "Back",
+                onBack = {
+                    when {
+                        s.busy -> Unit
+                        prevStep != null && !locked -> go(prevStep)
+                        !router.back() -> router.root("/applications")
+                    }
+                },
+                startOver = if (s.step != "type" && s.created == null && !s.busy) ::startOver else null,
+                discard = if (s.created != null && loanStatus == "draft" && !s.busy) ({ discardOpen = true }) else null,
             )
         }
 
         if (restored) {
             val created = s.created
             val f = s.files
-            val text = (if (created != null) "Resumed loan ${created.str("loan_number")} where you left off." else "Your unsaved entries were restored.") +
+            val text = (if (created != null) "Resumed ${if (loanStatus == "draft") "draft" else "loan"} ${created.str("loan_number")} where you left off." else "Your unsaved entries were restored.") +
                 (if (created == null && curType == "new" && f.photo == null && f.id == null && f.atm == null && BorrowerDraft.from(initial.obj("borrower")).first_name != "")
                     " Attached files are not kept after the app is closed — check the photo, ID and ATM card." else "")
             RestoredBanner(text, if (created == null) ::startOver else null) { restored = false }
@@ -422,9 +562,21 @@ fun SimplifiedLoanScreen(type: String?, borrowerId: String?) {
         if (curType != null) {
             WizardStepper(
                 steps.map { it.label }, stepIndex,
-                enabled = { i -> !(i > stepIndex || (locked && steps[i].key != "agreement")) },
+                // completed steps (and the agreement once it exists) can be revisited; nothing while saving
+                enabled = { i ->
+                    val reachable = i < stepIndex || (steps[i].key == "agreement" && s.created != null && s.agreementId != null && i != stepIndex)
+                    !s.busy && reachable && !(locked && steps[i].key != "agreement")
+                },
                 onClick = { i -> go(steps[i].key) },
                 showLabels = !com.lendflow.app.ui.components.isCompact(),
+            )
+        }
+
+        if (s.created != null && editable && s.step != "agreement" && s.step != "type") {
+            com.lendflow.app.ui.components.Notice(
+                "Editing saved application ${s.created.str("loan_number")}. Changes are recalculated on the server and a new agreement version is generated" +
+                    (if (loanStatus != null && loanStatus != "draft") "; any signature already collected must be given again." else "."),
+                Tone.amber, Modifier.padding(bottom = 16.dp),
             )
         }
 
@@ -434,23 +586,31 @@ fun SimplifiedLoanScreen(type: String?, borrowerId: String?) {
             s.step == "borrower" && curType == "new" -> NewBorrowerStep(
                 s = s, setFiles = ::setFiles,
                 onBack = { go("type") },
-                onRenewInstead = { id -> s.borrowerId = id; s.type = "renewal"; go("balance") },
+                onRenewInstead = { id -> s.borrowerId = id; s.mode = null; s.renewIds = emptyList(); s.type = "renewal"; go("balance") },
                 onNext = { go("loan") },
             )
 
-            s.step == "search" && curType == "renewal" -> SearchStep(s.borrowerId, onBack = { go("type") }) { b -> s.borrowerId = b.str("id"); go("balance") }
+            s.step == "search" && curType == "renewal" -> SearchStep(s.borrowerId, onBack = { go("type") }, locked = s.created != null) { b ->
+                if (b.str("id") != s.borrowerId) { s.mode = null; s.renewIds = emptyList() }
+                s.borrowerId = b.str("id")
+                go("balance")
+            }
 
             s.step == "balance" && curType == "renewal" -> {
                 val d = status.data
                 when {
                     d == null && status.error == null -> PageLoader("Checking outstanding balance…")
                     d == null -> ErrorState(status.error ?: "", status.reload)
-                    else -> BalanceStep(d, onBack = { go("search") }, onNext = { go("loan") })
+                    else -> BalanceStep(
+                        d, mode = s.mode, renewIds = s.renewIds, editingLoan = s.created,
+                        onChange = { m, ids -> s.mode = m; s.renewIds = ids },
+                        onBack = { go("search") }, onNext = { go("loan") },
+                    )
                 }
             }
 
-            s.step == "loan" && curType != null -> LoanStep(
-                type = curType, s = s, allowOverride = allowOverride, borrowerName = borrowerName,
+            s.step == "loan" && txn != null -> LoanStep(
+                type = txn, s = s, allowOverride = allowOverride, borrowerName = borrowerName,
                 preview = preview.data, previewError = if (input != null) preview.error else null,
                 fetching = preview.fetching, fresh = previewFresh,
                 onBack = { go(if (curType == "new") "borrower" else "balance") },
@@ -463,29 +623,62 @@ fun SimplifiedLoanScreen(type: String?, borrowerId: String?) {
                 },
             )
 
-            s.step == "review" && curType != null && input != null -> ReviewStep(
-                type = curType, preview = preview.data, fresh = previewFresh, fetching = preview.fetching, refetch = preview.refetch,
+            s.step == "review" && txn != null && input != null -> ReviewStep(
+                type = txn, newBorrower = curType == "new", preview = preview.data, fresh = previewFresh, fetching = preview.fetching, refetch = preview.refetch,
                 draft = if (curType == "new") s.borrower else null, files = s.files, status = status.data,
-                onBack = { go("loan") }, finalize = { finalize() },
+                saved = s.created, dirty = dirty, busy = s.busy,
+                onBack = { go("loan") }, onNext = { go("agreement") }, finalize = { finalize() },
             )
 
             s.step == "agreement" && s.created != null -> {
                 val created = s.created!!
                 val aid = s.agreementId
                 if (aid != null) {
-                    AgreementStep(created, aid, borrowerName) { s.finished = true; saver.stop() }
+                    AgreementStep(
+                        created, aid, borrowerName,
+                        onPrevious = if (editable) ({ go("review") }) else null,
+                        onConfirmed = { loanQ.reload() },
+                    ) { s.finished = true; saver.stop() }
                 } else {
-                    RetryAgreement(created) { id -> s.agreementId = id }
+                    RetryAgreement(created, onPrevious = if (editable) ({ go("review") }) else null) { id -> s.agreementId = id }
                 }
             }
         }
+    }
+
+    voidAsk?.let { ask ->
+        com.lendflow.app.ui.components.AppDialog(
+            "Change terms that were already signed?", { ask.complete(false); voidAsk = null },
+            description = "The current agreement already has signatures. Changing the loan terms voids it (it stays in the audit trail) and a new agreement version must be signed again by everyone.",
+            footer = {
+                Btn("Keep current terms", { ask.complete(false); voidAsk = null }, variant = BtnVariant.Outline)
+                Btn("Void and create new version", { ask.complete(true); voidAsk = null }, variant = BtnVariant.Destructive)
+            },
+        ) {}
+    }
+    if (discardOpen) {
+        val created = s.created
+        com.lendflow.app.ui.components.AppDialog(
+            "Discard draft ${created.str("loan_number")}?", { if (!discardRunner.busy) discardOpen = false },
+            description = "The unfinished application is cancelled and kept for the audit trail. Nothing was signed or released.",
+            footer = {
+                Btn("Keep draft", { discardOpen = false }, variant = BtnVariant.Outline, enabled = !discardRunner.busy)
+                Btn("Discard draft", {
+                    discardRunner.run(success = "Draft ${created.str("loan_number")} discarded") {
+                        SimplifiedService.discard(created.str("id"))
+                        discardOpen = false
+                        startOver()
+                    }
+                }, variant = BtnVariant.Destructive, loading = discardRunner.busy)
+            },
+        ) {}
     }
 }
 
 /** PageHeader with the rich description (rate pill) of the web page. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun SimplifiedHeader(title: String, rateText: String, onBack: () -> Unit, startOver: (() -> Unit)?) {
+private fun SimplifiedHeader(title: String, rateText: String, backLabel: String, onBack: () -> Unit, startOver: (() -> Unit)?, discard: (() -> Unit)?) {
     Column(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
         Row(
             Modifier.clip(RoundedCornerShape(6.dp)).clickable(onClick = onBack).padding(vertical = 4.dp, horizontal = 2.dp),
@@ -493,7 +686,7 @@ private fun SimplifiedHeader(title: String, rateText: String, onBack: () -> Unit
         ) {
             Icon(Icons.AutoMirrored.Filled.ArrowBack, null, Modifier.size(16.dp), tint = LF.MutedForeground)
             Spacer(Modifier.width(4.dp))
-            Text("Back", color = LF.MutedForeground, fontSize = 13.sp)
+            Text(backLabel, color = LF.MutedForeground, fontSize = 13.sp)
         }
         Spacer(Modifier.height(6.dp))
         Text(title, style = MaterialTheme.typography.headlineSmall, color = LF.Foreground)
@@ -506,6 +699,10 @@ private fun SimplifiedHeader(title: String, rateText: String, onBack: () -> Unit
         if (startOver != null) {
             Spacer(Modifier.height(12.dp))
             Btn("Start over", startOver, variant = BtnVariant.Ghost, icon = Icons.Default.RestartAlt, small = true)
+        }
+        if (discard != null) {
+            Spacer(Modifier.height(12.dp))
+            Btn("Discard draft", discard, variant = BtnVariant.Ghost, icon = Icons.Default.RestartAlt, small = true)
         }
     }
 }

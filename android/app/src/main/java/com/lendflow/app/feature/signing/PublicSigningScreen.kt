@@ -88,6 +88,7 @@ import com.lendflow.app.ui.components.Spinner
 import com.lendflow.app.ui.components.TextInput
 import com.lendflow.app.ui.components.rememberPdfViewer
 import com.lendflow.app.ui.components.rememberSignatureState
+import com.lendflow.app.ui.components.LightSystemBarIcons
 import com.lendflow.app.ui.theme.LF
 import com.lendflow.app.util.FREQUENCY_LABEL
 import com.lendflow.app.util.METHOD_LABEL
@@ -346,6 +347,7 @@ private fun Shell(
     bottom: (@Composable RowScope.() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    LightSystemBarIcons()
     Column(Modifier.fillMaxSize().background(PageBg)) {
         Column(Modifier.fillMaxWidth().background(LF.Navy).statusBarsPadding()) {
             Row(Modifier.fillMaxWidth().widthIn(max = 672.dp).align(Alignment.CenterHorizontally).padding(start = 16.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),

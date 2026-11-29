@@ -1,10 +1,15 @@
 package com.lendflow.app.feature.loans
 
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Assignment
 import androidx.compose.material.icons.filled.AddCircle
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -21,12 +26,16 @@ import com.lendflow.app.app.LocalRouter
 import com.lendflow.app.data.LOAN_PIPELINE
 import com.lendflow.app.data.LoansService
 import com.lendflow.app.data.Row
+import com.lendflow.app.data.SimplifiedService
 import com.lendflow.app.data.num
 import com.lendflow.app.data.obj
 import com.lendflow.app.data.str
 import com.lendflow.app.data.strOrNull
 import com.lendflow.app.ui.components.Align
 import com.lendflow.app.ui.components.Btn
+import com.lendflow.app.ui.components.BtnVariant
+import com.lendflow.app.ui.components.ConfirmDialog
+import com.lendflow.app.ui.components.Notice
 import com.lendflow.app.ui.components.CellRole
 import com.lendflow.app.ui.components.CellText
 import com.lendflow.app.ui.components.Col
@@ -44,6 +53,7 @@ import com.lendflow.app.ui.components.rememberDebounced
 import com.lendflow.app.ui.components.rememberLoad
 import com.lendflow.app.ui.components.widthClass
 import com.lendflow.app.util.Opt
+import com.lendflow.app.util.Tone
 import com.lendflow.app.util.fmtDate
 import com.lendflow.app.util.peso
 import com.lendflow.app.util.timeAgo
@@ -78,6 +88,12 @@ fun LoanApplicationsScreen(tab: String?) {
     }
     val c = counts.data ?: emptyMap()
     val select: (String) -> Unit = { tabValue = it; page = 0 }
+    var discarding by remember { mutableStateOf<Row?>(null) }
+    // unfinished applications: Simplified drafts resume in the wizard, Complete drafts in the edit form
+    val continueDraft: (Row) -> Unit = { l ->
+        router.go(if (l.str("lending_mode") == "simplified") "/loans/new?resume=${l.str("id")}" else "/loans/${l.str("id")}/edit")
+    }
+    val showActions = current.value == "draft" || current.value == "pipeline"
 
     Column {
         PageHeader(
@@ -91,6 +107,10 @@ fun LoanApplicationsScreen(tab: String?) {
             { m -> StatCard("Ready for release", "${(c["ready_for_release"] ?: 0) + (c["fully_signed"] ?: 0)}", m, tone = StatTone.teal, onClick = { select("release") }) },
         )
         LnEqualGrid(cards.size, if (widthClass() == WidthClass.Expanded) 4 else 2, Modifier.padding(bottom = 20.dp)) { i -> cards[i](Modifier) }
+        val drafts = c["draft"] ?: 0
+        if (drafts > 0 && current.value != "draft") {
+            Notice("$drafts unfinished draft${if (drafts == 1) "" else "s"} — open the Drafts tab to continue or discard.", Tone.amber, Modifier.padding(bottom = 16.dp).clickable { select("draft") })
+        }
         Panel(contentPadding = if (widthClass() == WidthClass.Compact) 12.dp else 16.dp) {
             LnListToolbar(APP_TABS.map { Opt(it.value, it.label) }, current.value, select, search) { search = it; page = 0 }
             if (q.error != null && data == null) {
@@ -111,6 +131,15 @@ fun LoanApplicationsScreen(tab: String?) {
                         },
                         Col("Updated", 0.9f, mobile = CellRole.Meta, minWidth = 90.dp) { l -> CellText(timeAgo(l.strOrNull("updated_at")), muted = true) },
                         Col("Status", 1.2f, mobile = CellRole.Meta, minWidth = 130.dp) { l -> LoanStatusBadge(l.strOrNull("status")) },
+                    ) + if (!showActions) emptyList() else listOf(
+                        Col<Row>("", 1.6f, mobile = CellRole.Meta, minWidth = 190.dp) { l ->
+                            if (l.str("status") == "draft" && auth.can("loans.create")) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Btn("Continue", { continueDraft(l) }, small = true, variant = BtnVariant.Outline, icon = Icons.Default.Edit)
+                                    if (l.str("lending_mode") == "simplified") Btn("Discard", { discarding = l }, small = true, variant = BtnVariant.Ghost, icon = Icons.Default.Delete)
+                                }
+                            }
+                        },
                     ),
                     rows = data?.rows,
                     loading = q.loading,
@@ -120,5 +149,12 @@ fun LoanApplicationsScreen(tab: String?) {
                 Pagination(page, 25, data?.count ?: 0, { page = it })
             }
         }
+    }
+    discarding?.let { l ->
+        ConfirmDialog(
+            "Discard draft ${l.str("loan_number")}?", { discarding = null }, { SimplifiedService.discard(l.str("id")) },
+            message = "The unfinished application is cancelled and kept for the audit trail. Nothing was signed or released.",
+            confirmText = "Discard draft", destructive = true, successMessage = "Draft discarded",
+        )
     }
 }

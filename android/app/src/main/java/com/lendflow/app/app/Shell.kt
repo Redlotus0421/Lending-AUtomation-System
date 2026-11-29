@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -49,6 +51,7 @@ import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Wallet
 import androidx.compose.material.icons.filled.Warning
@@ -280,6 +283,7 @@ private fun NotificationsButton(router: Router) {
 @Composable
 private fun UserMenu(auth: AuthState, roleLabel: String, profilePath: String, router: Router) {
     var open by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     val name = auth.fullName
     Box {
         Row(Modifier.clip(CircleShape).clickable { open = true }.padding(2.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -301,6 +305,11 @@ private fun UserMenu(auth: AuthState, roleLabel: String, profilePath: String, ro
             HorizontalDivider(color = LF.Border)
             DropdownMenuItem({ Text(if (profilePath == "/admin/profile") "My login" else "My profile") }, { open = false; router.go(profilePath) },
                 leadingIcon = { Icon(Icons.Default.VerifiedUser, null) })
+            DropdownMenuItem(
+                { Text("Check for updates · v${AppUpdate.currentVersion}") },
+                { open = false; scope.launch { checkForUpdatesNow() } },
+                leadingIcon = { Icon(Icons.Default.SystemUpdate, null) },
+            )
             DropdownMenuItem({ Text("Sign out") }, { open = false; AppState.signOut() }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.Logout, null) })
         }
     }
@@ -318,7 +327,7 @@ fun ToastHost() {
             launch { host.showSnackbar(m.text, withDismissAction = true, duration = if (m.isError) SnackbarDuration.Long else SnackbarDuration.Short) }
         }
     }
-    SnackbarHost(host, Modifier.navigationBarsPadding().padding(bottom = 72.dp)) { data ->
+    SnackbarHost(host, Modifier.navigationBarsPadding().imePadding().padding(bottom = 80.dp)) { data ->
         androidx.compose.material3.Snackbar(
             data, containerColor = if (isError) LF.Red700 else LF.Navy, contentColor = Color.White,
             dismissActionContentColor = Color.White, shape = RoundedCornerShape(10.dp),
@@ -385,7 +394,12 @@ private fun ShellFrame(
             var refreshing by remember { mutableStateOf(false) }
             val version by DataBus.version.collectAsState()
             LaunchedEffect(version) { refreshing = false }
-            PullToRefreshBox(refreshing, onRefresh = { refreshing = true; DataBus.bumpNow() }, modifier = Modifier.padding(pad).fillMaxSize()) {
+            // pad = top bar + bottom navigation (both include the system bars); the keyboard inset is
+            // added on top of what the bottom bar already covers, so fields and buttons stay visible
+            PullToRefreshBox(
+                refreshing, onRefresh = { refreshing = true; DataBus.bumpNow() },
+                modifier = Modifier.padding(pad).consumeWindowInsets(pad).imePadding().fillMaxSize(),
+            ) {
                 val path = router.current
                 stateHolder.SaveableStateProvider(path) {
                     val scroll = rememberScrollState()
@@ -420,31 +434,45 @@ private fun ShellFrame(
 
 @Composable
 private fun BottomNav(items: List<NavItem>, route: Route, showNewLoan: Boolean, newLoan: NewLoanLauncher, onMenu: () -> Unit, onGo: (String) -> Unit) {
+    // The shadow must not clip (Modifier.shadow clips by default): the round New loan button
+    // deliberately rises above the bar. The bar itself extends behind the system navigation bar.
     Row(
-        Modifier.fillMaxWidth().shadow(8.dp).background(Color.White).navigationBarsPadding().height(62.dp),
+        Modifier.fillMaxWidth().shadow(8.dp, clip = false).background(Color.White).navigationBarsPadding().height(BOTTOM_BAR_HEIGHT),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         items.forEach { b ->
             if (b.to == "/loans/new") {
-                if (showNewLoan) Column(Modifier.weight(1f).clickable { newLoan.open() }, horizontalAlignment = Alignment.CenterHorizontally) {
-                    Box(Modifier.offset(y = (-10).dp).size(48.dp).shadow(6.dp, CircleShape).clip(CircleShape).background(LF.Blue).border(4.dp, Color.White, CircleShape),
-                        contentAlignment = Alignment.Center) { Icon(b.icon, null, tint = Color.White) }
-                    Text(b.label, Modifier.offset(y = (-8).dp), fontSize = 11.sp, fontWeight = FontWeight.Medium, color = LF.Slate600)
+                if (showNewLoan) Box(Modifier.weight(1f).fillMaxHeight().clickable(onClickLabel = b.label) { newLoan.open() }) {
+                    Box(
+                        Modifier.align(Alignment.TopCenter).offset(y = (-18).dp).size(52.dp)
+                            .shadow(6.dp, CircleShape).clip(CircleShape).background(LF.Blue).border(4.dp, Color.White, CircleShape)
+                            .clickable(onClickLabel = b.label) { newLoan.open() },
+                        contentAlignment = Alignment.Center,
+                    ) { Icon(b.icon, null, Modifier.size(26.dp), tint = Color.White) }
+                    Text(b.label, Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp), fontSize = 11.sp, fontWeight = FontWeight.Medium, color = LF.Slate600, maxLines = 1)
                 }
             } else {
                 val active = route.isUnder(b.to, b.end)
-                Column(Modifier.weight(1f).clickable { onGo(b.to) }.padding(vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(
+                    Modifier.weight(1f).fillMaxHeight().clickable { onGo(b.to) },
+                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
+                ) {
                     Icon(b.icon, null, Modifier.size(22.dp), tint = if (active) LF.Blue600 else LF.Slate500)
-                    Text(b.label, fontSize = 11.sp, fontWeight = FontWeight.Medium, color = if (active) LF.Blue600 else LF.Slate500)
+                    Text(b.label, fontSize = 11.sp, fontWeight = FontWeight.Medium, color = if (active) LF.Blue600 else LF.Slate500, maxLines = 1)
                 }
             }
         }
-        Column(Modifier.weight(1f).clickable(onClick = onMenu).padding(vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(
+            Modifier.weight(1f).fillMaxHeight().clickable(onClick = onMenu),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
+        ) {
             Icon(Icons.Default.Menu, null, Modifier.size(22.dp), tint = LF.Slate500)
             Text("Menu", fontSize = 11.sp, fontWeight = FontWeight.Medium, color = LF.Slate500)
         }
     }
 }
+
+private val BOTTOM_BAR_HEIGHT = 64.dp
 
 /** Lender workspace: sidebar / drawer, header, bottom navigation and the routed screen. */
 @Composable

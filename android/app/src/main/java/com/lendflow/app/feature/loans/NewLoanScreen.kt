@@ -19,13 +19,13 @@ import com.lendflow.app.ui.components.rememberLoad
  * the New loan popup while it is already open.
  */
 @Composable
-fun NewLoanScreen(type: String?, borrowerId: String?, nonce: String?) {
+fun NewLoanScreen(type: String?, borrowerId: String?, nonce: String?, resume: String? = null) {
     val auth by AppState.state.collectAsState()
     val org = rememberLoad("organization-lending-mode", live = false) { OrgService.get() }
     if (org.loading && org.data == null && org.error == null) return PageLoader()
     val mode = org.data?.strOrNull("lending_mode") ?: auth.organization.strOrNull("lending_mode")
-    key(nonce) {
-        if (mode == "simplified") SimplifiedLoanScreen(type = type, borrowerId = borrowerId)
+    key(nonce, resume) {
+        if (mode == "simplified") SimplifiedLoanScreen(type = type, borrowerId = borrowerId, resume = resume)
         else LoanWizardScreen(editId = null, borrowerId = borrowerId)
     }
 }

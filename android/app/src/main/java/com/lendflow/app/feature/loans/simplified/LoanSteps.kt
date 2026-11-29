@@ -126,7 +126,7 @@ internal fun LoanStep(
     MainAside(
         asideWidth = 400.dp,
         main = {
-            Panel(title = if (type == "renewal") "New loan details" else "Loan details", description = if (borrowerName.isNotBlank()) "For $borrowerName" else null) {
+            Panel(title = when (type) { "renewal" -> "New loan details"; "additional" -> "Additional loan details"; else -> "Loan details" }, description = if (borrowerName.isNotBlank()) "For $borrowerName" else null) {
                 Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     Cols(listOf({
                         Field(if (type == "renewal") "New loan amount (₱)" else "Loan amount (₱)", required = true) {
@@ -319,6 +319,7 @@ internal fun RenewalTable(p: Row) {
 @Composable
 internal fun ReviewStep(
     type: String,
+    newBorrower: Boolean,
     preview: Row?,
     fresh: Boolean,
     fetching: Boolean,
@@ -326,12 +327,18 @@ internal fun ReviewStep(
     draft: BorrowerDraft?,
     files: BorrowerFiles,
     status: Row?,
+    /** the draft already saved for this application, if any */
+    saved: Row?,
+    /** entries changed since the draft was saved */
+    dirty: Boolean,
+    busy: Boolean,
     onBack: () -> Unit,
+    onNext: () -> Unit,
     finalize: suspend () -> Unit,
 ) {
     val auth by AppState.state.collectAsState()
     val runner = rememberRunner()
-    var agree by remember { mutableStateOf(false) }
+    val working = runner.busy || busy
     val photo = rememberThumb(files.photo, 400)
     if (preview == null) {
         if (fetching) PageLoader("Computing on the server…") else ErrorState("Computation unavailable", refetch)
@@ -353,7 +360,11 @@ internal fun ReviewStep(
                     }
                     Column(Modifier.weight(1f).padding(start = if (draft != null && photo == null) 0.dp else 16.dp)) {
                         Text(name, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                        Text(if (type == "renewal") "${sb.str("borrower_code")} · Reloan / Renew" else "New borrower", fontSize = 14.sp, color = LF.MutedForeground)
+                        Text(
+                            if (newBorrower) "New borrower"
+                            else "${sb.str("borrower_code")} · ${when (type) { "renewal" -> "Reloan / Renew"; "additional" -> "Additional loan"; else -> "New loan" }}",
+                            fontSize = 14.sp, color = LF.MutedForeground,
+                        )
                     }
                 }
                 val items = if (draft != null) listOf(
@@ -374,7 +385,11 @@ internal fun ReviewStep(
 
             Panel(
                 title = "Loan details & repayment computation",
-                description = "Server-calculated; nothing has been saved yet.",
+                description = when {
+                    saved == null -> "Server-calculated; nothing has been saved yet."
+                    dirty -> "Server-calculated; changes to draft ${saved.str("loan_number")} are not saved yet."
+                    else -> "Saved as draft ${saved.str("loan_number")}."
+                },
                 actions = { Btn("Recalculate", refetch, variant = BtnVariant.Outline, small = true, icon = Icons.Default.Refresh, loading = fetching) },
             ) {
                 val wide = widthClass() != WidthClass.Compact
@@ -435,27 +450,23 @@ internal fun ReviewStep(
                             fontSize = 12.sp, color = Color.White.copy(alpha = 0.6f),
                         )
                     }
-                    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).border(1.dp, LF.Border, RoundedCornerShape(8.dp)).padding(horizontal = 4.dp)) {
-                        CheckboxRow(
-                            agree, { agree = it },
-                            "The borrower reviewed the loan amount, interest, total repayment" +
-                                (if (type == "renewal" && preview.num("renewal_deduction") > 0) ", the deduction of the previous balance" else "") +
-                                " and the payment schedule, and agrees to the terms.",
-                        )
-                    }
-                    val approveOnCreate = auth.setting("simplified").bool("approve_on_create") && auth.can("loans.approve")
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("1. The ${if (draft != null) "borrower is registered and the " else ""}loan is saved${if (approveOnCreate) " and approved" else " and sent for approval"}.", fontSize = 12.sp, color = LF.MutedForeground)
-                        Text("2. The agreement is generated from your template.", fontSize = 12.sp, color = LF.MutedForeground)
-                        Text("3. The borrower signs on this device.", fontSize = 12.sp, color = LF.MutedForeground)
+                        Text("1. The ${if (newBorrower && saved == null) "borrower is registered and the " else ""}loan is saved as a draft — nobody can sign it yet.", fontSize = 12.sp, color = LF.MutedForeground)
+                        Text("2. The agreement is generated from your template for review.", fontSize = 12.sp, color = LF.MutedForeground)
+                        Text("3. You confirm the loan and the agreement; then the borrower and co-maker sign (in person or by link).", fontSize = 12.sp, color = LF.MutedForeground)
                     }
                     val canGenerate = auth.can("agreements.generate")
-                    Btn(
-                        "Confirm & generate agreement", { runner.run { finalize() } }, Modifier.fillMaxWidth().height(48.dp),
-                        enabled = agree && fresh && canGenerate, loading = runner.busy, icon = Icons.Default.Draw,
-                    )
+                    if (saved != null && !dirty) {
+                        Btn("Continue to agreement", onNext, Modifier.fillMaxWidth().height(48.dp), enabled = !working, icon = Icons.Default.Draw)
+                    } else {
+                        Btn(
+                            if (saved != null) "Save changes & regenerate agreement" else "Save draft & preview agreement",
+                            { runner.run { finalize() } }, Modifier.fillMaxWidth().height(48.dp),
+                            enabled = fresh && canGenerate && !working, loading = working, icon = Icons.Default.Draw,
+                        )
+                    }
                     if (!canGenerate) Text("Your role cannot generate agreements.", fontSize = 12.sp, color = LF.Red600)
-                    Btn("Edit loan details", onBack, Modifier.fillMaxWidth(), variant = BtnVariant.Ghost, enabled = !runner.busy, icon = Icons.AutoMirrored.Filled.ArrowBack)
+                    Btn("Previous: loan details", onBack, Modifier.fillMaxWidth(), variant = BtnVariant.Outline, enabled = !working, icon = Icons.AutoMirrored.Filled.ArrowBack)
                 }
             }
         },
