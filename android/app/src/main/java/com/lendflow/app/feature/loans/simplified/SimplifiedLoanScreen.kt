@@ -731,7 +731,7 @@ private fun SimplifiedHeader(title: String, rateText: String, backLabel: String,
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text("Simplified lending", fontSize = 14.sp, color = LF.MutedForeground, modifier = Modifier.align(Alignment.CenterVertically))
             Pill(rateText, Tone.teal, dot = false, modifier = Modifier.align(Alignment.CenterVertically))
-            Text("Rates and fees follow your business settings; every figure is computed on the server.", fontSize = 14.sp, color = LF.MutedForeground)
+            Text("Rates and fees are prefilled from your business settings; every figure is computed on the server.", fontSize = 14.sp, color = LF.MutedForeground)
         }
         if (startOver != null) {
             Spacer(Modifier.height(12.dp))

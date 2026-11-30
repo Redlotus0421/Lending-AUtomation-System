@@ -680,7 +680,7 @@ function SimplifiedSection({ value, settings }: { value: Settings['simplified'];
           </p>
         </div>
       </div>
-      <Panel title="Simplified lending rules" description="Applied automatically to every simplified loan. Staff enter only the amount and the duration.">
+      <Panel title="Simplified lending rules" description="Defaults for every simplified loan. Staff enter the amount and duration; the interest rate is prefilled and can be changed per loan by the owner or staff allowed to.">
         <div className="space-y-4">
           <div className="grid gap-3 rounded-lg bg-slate-50 p-3 text-sm sm:grid-cols-3">
             <div><p className="text-xs text-muted-foreground">Interest rate (Interest tab)</p><p className="font-semibold">{settings.interest.default_rate}% per {settings.interest.default_rate_period.replace('ly', '').replace('dai', 'day')}</p></div>

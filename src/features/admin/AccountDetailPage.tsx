@@ -228,7 +228,7 @@ function LendingModePanel({ org, onChanged }: { org: PlatformOrgDetail; onChange
         onOpenChange={setConfirm}
         title={`Switch ${org.name} to ${target.label}?`}
         description={mode === 'simplified'
-          ? 'All users will create loans with the simplified New Loan / Reloan-Renew workflow, using the interest rate and fees in the business settings. Existing loans are not changed.'
+          ? 'All users will create loans with the simplified New Loan / Reloan-Renew workflow, with the interest rate and fees prefilled from the business settings. Existing loans are not changed.'
           : 'All users will create loans with the comprehensive workflow. Existing simplified loans keep their terms and continue through approval, signing and release.'}
         confirmLabel={`Switch to ${target.label}`}
         onConfirm={async () => {

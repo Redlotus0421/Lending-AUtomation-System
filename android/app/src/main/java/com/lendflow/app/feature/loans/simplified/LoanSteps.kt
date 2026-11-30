@@ -156,7 +156,7 @@ internal fun LoanStep(
                     if (caEnabled) {
                         Field("Loan type") {
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                listOf(Triple("installment", "Installment loan", "Paid in installments"), Triple("cash_advance", "Cash advance (CA)", "One payment on a date")).forEach { (v, label, sub) ->
+                                listOf(Triple("installment", "Installment loan", "Paid in installments over months"), Triple("cash_advance", "Cash advance (CA)", "One payment on a collection date")).forEach { (v, label, sub) ->
                                     val on = s.loanType == v
                                     val shape = RoundedCornerShape(8.dp)
                                     Column(
@@ -285,7 +285,7 @@ internal fun LoanStep(
                 Row(Modifier.padding(top = 12.dp)) {
                     Icon(Icons.Default.VerifiedUser, null, Modifier.size(16.dp), tint = LF.Teal600)
                     Text(
-                        (if (ca) "Total payable = amount + one-time interest (amount × rate), in one payment on the collection date. " else "") +
+                        (if (ca) "Total repayment = amount + one-time interest (amount × rate), in one payment on the collection date. " else "") +
                             "Fees, penalties and the schedule follow your business settings; every figure is computed on the server.",
                         Modifier.padding(start = 8.dp), fontSize = 12.sp, color = LF.MutedForeground,
                     )
@@ -346,6 +346,25 @@ private fun installmentsHint(freq: String, months: Double?, preview: Row?): Stri
     }
 }
 
+/**
+ * Fee and release lines shared by the installment and cash-advance computations (same labels as the web app):
+ * processing fee, other charges, renewed-loan deduction and the net amount released to the borrower.
+ */
+internal fun releaseRows(p: Row, addedLabel: String): List<Pair<String, String>> {
+    val s = p.obj("summary")
+    val added = s.str("charges_treatment") == "added"
+    val how = if (added) addedLabel else "deducted"
+    val fee = s.num("processing_fee")
+    val other = (s.num("total_charges") - fee).coerceAtLeast(0.0)
+    val renewal = p.num("renewal_deduction")
+    return buildList {
+        add("Processing fee" to (if (fee > 0) "${peso(fee)} ($how)" else "None"))
+        if (other > 0.005) add("Other charges" to "${peso(other)} ($how)")
+        if (renewal > 0.005) add("Less: renewed loan balance" to "−${peso(renewal)}")
+        add("Net amount released" to peso(p.num("net_release")))
+    }
+}
+
 @Composable
 internal fun ComputationFigures(p: Row) {
     val s = p.obj("summary")
@@ -355,18 +374,16 @@ internal fun ComputationFigures(p: Row) {
     val freq = s.str("repayment_frequency")
     val termMonths = s.int("term_months")
     val rows = listOf(
-        "Principal amount" to peso(s.num("principal")),
-        "Monthly interest rate" to (
+        "Loan amount" to peso(s.num("principal")),
+        "Interest rate" to (
             if (monthly != null) "${trimNumber(monthly, 4)}% per month" +
                 (if (ratePeriod != "monthly") " (${trimNumber(s.num("interest_rate"), 4)}% per ${ratePeriod.replaceFirst("ly", "")})" else "") +
                 (if (p.bool("rate_overridden")) " (this loan only)" else "")
             else "${trimNumber(s.num("interest_rate"), 4)}% per $ratePeriod"
             ),
         "Total interest" to peso(s.num("total_interest")),
-        "Fees & charges" to (
-            if (s.num("total_charges") > 0) "${peso(s.num("total_charges"))} (${if (s.str("charges_treatment") == "added") "added to installments" else "deducted"})" else "None"
-            ),
-        "Total repayment amount" to peso(s.num("total_repayment")),
+    ) + releaseRows(p, "added to installments") + listOf(
+        "Total repayment" to peso(s.num("total_repayment")),
         "Repayment period" to (if (termMonths > 0) "$termMonths month${if (termMonths == 1) "" else "s"}" else s.str("duration_label")),
         "Number of installments" to "${s.int("installment_count")} · ${FREQUENCY_LABEL[freq] ?: freq}",
         "Payment dates" to "${fmtDate(s.strOrNull("first_due_date"))} – ${fmtDate(s.strOrNull("last_due_date"))}",
@@ -397,11 +414,11 @@ private fun CashAdvanceFigures(p: Row) {
     val s = p.obj("summary")
     val days = s.int("term_days")
     val rows = listOf(
-        "Amount advanced" to peso(s.num("principal")),
+        "Cash advance amount" to peso(s.num("principal")),
         "Interest rate" to "${trimNumber(s.num("interest_rate"), 4)}% one-time for the $days-day period (not monthly)" + if (p.bool("rate_overridden")) " · this loan only" else "",
         "One-time interest" to peso(s.num("total_interest")),
-        "Fees & charges" to (if (s.num("total_charges") > 0) "${peso(s.num("total_charges"))} (${if (s.str("charges_treatment") == "added") "added" else "deducted"})" else "None"),
-        "Total amount payable" to peso(s.num("total_repayment")),
+    ) + releaseRows(p, "added to the payment") + listOf(
+        "Total repayment" to peso(s.num("total_repayment")),
         "Term" to "$days day${if (days == 1) "" else "s"}",
         "Collection date" to fmtDate(s.strOrNull("first_due_date")),
         "Monthly equivalent (comparison only)" to "${trimNumber(s.num("eir_monthly_pct"), 2)}% per month",
@@ -439,7 +456,7 @@ internal fun RenewalTable(p: Row) {
     val deduction = p.num("renewal_deduction")
     NetReleaseTable(
         principal = s.num("principal"), deductedCharges = deducted, previousBalance = deduction,
-        previousLabel = "Less: existing outstanding balance${if (loans.isNotEmpty()) " (${loans.joinToString(", ") { it.str("loan_number") }})" else ""}",
+        previousLabel = "Less: renewed loan balance${if (loans.isNotEmpty()) " (${loans.joinToString(", ") { it.str("loan_number") }})" else ""}",
         netRelease = p.num("net_release"),
         footnote = if (deduction > 0) "Amount deducted: ${peso(deduction)}. The previous loan is settled in full when this loan is released." else "No outstanding balance — nothing is deducted.",
     )
@@ -589,7 +606,7 @@ internal fun ReviewStep(
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("1. The ${if (newBorrower && saved == null) "borrower is registered and the " else ""}loan is saved as a draft — nobody can sign it yet.", fontSize = 12.sp, color = LF.MutedForeground)
                         Text("2. The agreement is generated from your template for review.", fontSize = 12.sp, color = LF.MutedForeground)
-                        Text("3. You confirm the loan and the agreement; then the borrower and co-maker sign (in person or by link).", fontSize = 12.sp, color = LF.MutedForeground)
+                        Text("3. You confirm the loan and the agreement; then the borrower — and the co-maker, if included — sign in person or by link.", fontSize = 12.sp, color = LF.MutedForeground)
                     }
                     val canGenerate = auth.can("agreements.generate")
                     if (saved != null && !dirty) {

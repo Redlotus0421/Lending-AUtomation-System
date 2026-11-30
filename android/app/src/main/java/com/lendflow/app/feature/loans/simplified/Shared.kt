@@ -54,7 +54,7 @@ fun NetReleaseTable(
 ) {
     val rows = mutableListOf(Triple("New loan principal", principal, false))
     if (deductedCharges > 0) rows += Triple("Less: fees & charges deducted", deductedCharges, true)
-    if (previousBalance > 0) rows += Triple(previousLabel ?: "Less: existing outstanding balance", previousBalance, true)
+    if (previousBalance > 0) rows += Triple(previousLabel ?: "Less: renewed loan balance", previousBalance, true)
     val shape = RoundedCornerShape(12.dp)
     Column(modifier.fillMaxWidth().clip(shape).border(1.dp, LF.Border, shape).background(Color.White)) {
         rows.forEach { (label, amount, minus) ->
@@ -69,7 +69,7 @@ fun NetReleaseTable(
             HorizontalDivider(color = LF.Border)
         }
         Row(Modifier.fillMaxWidth().background(LF.Navy).padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Net amount to release", Modifier.weight(1f), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+            Text("Net amount released", Modifier.weight(1f), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
             Text(peso(netRelease), fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
         }
         if (footnote != null) {

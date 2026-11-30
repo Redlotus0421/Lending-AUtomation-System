@@ -43,7 +43,7 @@ private class TxOption(val t: String, val icon: ImageVector, val title: String, 
 private val OPTIONS = listOf(
     TxOption(
         "new", Icons.Default.PersonAdd, "New loan", "First loan of a new borrower.",
-        listOf("Register the borrower with photo, ID and ATM card", "Add the co-maker", "Enter amount and duration — the rate is automatic"),
+        listOf("Register the borrower with photo, ID and ATM card", "Add a co-maker (optional)", "Installment loan or cash advance — rate prefilled, editable"),
     ),
     TxOption(
         "renewal", Icons.Default.Refresh, "Reloan / Renew", "Another loan for a registered borrower.",

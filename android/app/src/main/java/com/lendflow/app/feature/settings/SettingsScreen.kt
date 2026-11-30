@@ -730,7 +730,7 @@ private fun SimplifiedSection(value: Row, settings: Row) {
                 )
             }
         }
-        Panel(title = "Simplified lending rules", description = "Applied automatically to every simplified loan. Staff enter only the amount and the duration.") {
+        Panel(title = "Simplified lending rules", description = "Defaults for every simplified loan. Staff enter the amount and duration; the interest rate is prefilled and can be changed per loan by the owner or staff allowed to.") {
             Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(LF.Slate50).padding(12.dp)) {
                     val periodWord = interest.str("default_rate_period").replace("ly", "").replace("dai", "day")

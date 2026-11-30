@@ -26,7 +26,7 @@ export function NetReleaseTable({ principal, deductedCharges, previousBalance, p
 }) {
   const rows: [ReactNode, Money, boolean?][] = [['New loan principal', principal]]
   if (toNumber(deductedCharges) > 0) rows.push(['Less: fees & charges deducted', deductedCharges, true])
-  if (toNumber(previousBalance) > 0) rows.push([previousLabel ?? 'Less: existing outstanding balance', previousBalance, true])
+  if (toNumber(previousBalance) > 0) rows.push([previousLabel ?? 'Less: renewed loan balance', previousBalance, true])
   return (
     <div className={cn('overflow-hidden rounded-xl border', className)}>
       <table className="w-full text-sm">
@@ -40,7 +40,7 @@ export function NetReleaseTable({ principal, deductedCharges, previousBalance, p
             </tr>
           ))}
           <tr className="bg-[#142B4A] text-white">
-            <td className="px-4 py-3 font-semibold">Net amount to release</td>
+            <td className="px-4 py-3 font-semibold">Net amount released</td>
             <td className="tabular px-4 py-3 text-right text-lg font-semibold">{peso(netRelease)}</td>
           </tr>
         </tbody>
