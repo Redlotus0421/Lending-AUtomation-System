@@ -106,7 +106,7 @@ describe('lending mode configuration', () => {
 })
 
 describe('simplified new loan', () => {
-  it('uses the business default rate and refuses a rate override unless allowed', async () => {
+  it('uses the business default rate and lets staff agree another rate for one loan', async () => {
     const pv = await rpc<any>(owner, 'preview_simplified_loan', { p: JSON.stringify({ principal: 20000, term_count: 4 }) })
     // defaults: flat 2% per month, monthly, no simplified fee
     expect(Number(pv.summary.interest_rate)).toBe(2)
@@ -114,9 +114,9 @@ describe('simplified new loan', () => {
     expect(Number(pv.summary.total_repayment)).toBe(21600)
     expect(Number(pv.summary.installment_amount)).toBe(5400)
     expect(Number(pv.net_release)).toBe(20000)
-    await expect(rpc(owner, 'preview_simplified_loan', { p: JSON.stringify({ principal: 20000, term_count: 4, interest_rate: 5 }) }))
-      .rejects.toThrow(/fixed by your business settings \(2%\)/)
-    await rpc(owner, 'update_settings', { p_section: 'simplified', p_values: JSON.stringify({ allow_rate_override: true }) })
+    // a per-loan rate is always allowed (it changes neither the settings nor other loans); out-of-range rates are refused
+    await expect(rpc(owner, 'preview_simplified_loan', { p: JSON.stringify({ principal: 20000, term_count: 4, interest_rate: 101 }) }))
+      .rejects.toThrow(/from 0 to 100/)
     const pv2 = await rpc<any>(owner, 'preview_simplified_loan', { p: JSON.stringify({ principal: 20000, term_count: 4, interest_rate: 5 }) })
     expect(Number(pv2.summary.total_interest)).toBe(4000)
     expect(pv2.rate_overridden).toBe(true)

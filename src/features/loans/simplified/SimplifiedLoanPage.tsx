@@ -37,7 +37,8 @@ import { fmtDate, FREQUENCY_LABEL, initials, METHOD_LABEL, normalizePhMobile, pe
 import { FREQUENCIES } from '@/lib/constants'
 import { errorMessage } from '@/lib/errors'
 import { cn } from '@/lib/utils'
-import type { Borrower, SimplifiedBorrowerStatus, SimplifiedPreview } from '@/types/db'
+import type { Borrower, LoanType, SimplifiedBorrowerStatus, SimplifiedPreview } from '@/types/db'
+import { addDays, differenceInCalendarDays, format, parseISO } from 'date-fns'
 import { ScheduleTable } from '../LoanPreview'
 import { ReleaseDialog } from '../LoanActions'
 import { clearDraft, draftFiles, loadDraft, saveDraft, useAutosave, useWizardSteps } from '../wizard'
@@ -68,11 +69,18 @@ const borrowerSchema = z.object({
   employer: z.string().trim().min(2, 'Enter the company or employer'),
   id_type: z.string().min(1, 'Select the ID type'),
   id_number: z.string().trim().min(3, 'Enter the ID number'),
-  co_name: z.string().trim().min(3, "Enter the co-maker's full name"),
-  co_relationship: z.string().min(1, 'Select the relationship'),
-  co_mobile: mobile("Enter the co-maker's PH mobile number"),
+  // the co-maker is optional; once any co-maker detail is entered, name, relationship and mobile are needed
+  co_name: z.string().trim(),
+  co_relationship: z.string(),
+  co_mobile: z.string().trim(),
   co_address: z.string().trim(),
+}).superRefine((v, ctx) => {
+  if (![v.co_name, v.co_relationship, v.co_mobile, v.co_address].some((x) => x.trim())) return
+  if (v.co_name.trim().length < 3) ctx.addIssue({ code: 'custom', path: ['co_name'], message: "Enter the co-maker's full name" })
+  if (!v.co_relationship) ctx.addIssue({ code: 'custom', path: ['co_relationship'], message: 'Select the relationship' })
+  if (!/^\+639\d{9}$/.test(normalizePhMobile(v.co_mobile))) ctx.addIssue({ code: 'custom', path: ['co_mobile'], message: "Enter the co-maker's PH mobile number" })
 })
+const hasCoMaker = (v: { co_name?: string }) => !!v.co_name?.trim()
 type BorrowerDraft = z.infer<typeof borrowerSchema>
 type Files = { photo: File | null; id: File | null; atm: File | null }
 
@@ -99,6 +107,9 @@ type SimplifiedDraft = {
   borrowerId: string | null
   mode?: ExistingMode | null
   renewIds?: string[]
+  loanType?: LoanType
+  collectionDate?: string | null
+  includeCoMaker?: boolean
   principal: string
   term: string
   rate: string
@@ -122,6 +133,9 @@ const EMPTY_BORROWER: BorrowerDraft = {
 const NO_FILES: Files = { photo: null, id: null, atm: null }
 /** Loan statuses in which the wizard may still change the terms (a new agreement version is then signed). */
 const EDITABLE: string[] = ['draft', 'pending_review', 'approved', 'awaiting_borrower_signature', 'awaiting_lender_signature']
+/** yyyy-mm-dd of today + n days (device clock; the server checks the business date) */
+const addDaysIso = (n: number) => format(addDays(new Date(), n), 'yyyy-MM-dd')
+const daysUntil = (iso: string) => differenceInCalendarDays(parseISO(iso), new Date())
 const newKey = () => (crypto.randomUUID?.() ?? `${Date.now()}-${Math.random()}`.replace('.', ''))
 
 export default function SimplifiedLoanPage() {
@@ -181,11 +195,22 @@ export default function SimplifiedLoanPage() {
   const [borrowerId, setBorrowerId] = useState<string | null>(initial?.borrowerId ?? params.get('borrower'))
   const [mode, setMode] = useState<ExistingMode | null>(initial?.mode ?? null)
   const [renewIds, setRenewIds] = useState<string[]>(initial?.renewIds ?? [])
+  const [includeCoMaker, setIncludeCoMaker] = useState<boolean>(initial?.includeCoMaker ?? true)
 
   // loan
   const [principal, setPrincipal] = useState(initial?.principal ?? '')
   const [term, setTerm] = useState(initial?.term ?? String(settings?.simplified?.default_term ?? 6))
+  const [loanType, setLoanTypeState] = useState<LoanType>(initial?.loanType ?? 'installment')
+  const [collectionDate, setCollectionDate] = useState<string | null>(initial?.collectionDate ?? null)
   const [rate, setRate] = useState(initial?.rate ?? String(settings?.interest.default_rate ?? ''))
+  // each loan type starts from its own default rate; staff may change it for this loan
+  const defaultRate = (t: LoanType) => String(t === 'cash_advance' ? settings?.simplified?.cash_advance_rate ?? 5 : settings?.interest.default_rate ?? '')
+  const setLoanType = (t: LoanType) => {
+    if (t === loanType) return
+    setLoanTypeState(t)
+    setRate(defaultRate(t))
+    if (t === 'cash_advance' && !collectionDate) setCollectionDate(addDaysIso(settings?.simplified?.cash_advance_default_days ?? 15))
+  }
   const [frequency, setFrequency] = useState<string>(initial?.frequency ?? settings?.repayment.default_frequency ?? 'monthly')
   const [payDays, setPayDays] = useState<PayDays>(initial?.payDays ?? DEFAULT_PAY_DAYS)
   const [firstDue, setFirstDue] = useState<string | null>(initial?.firstDue ?? null)
@@ -220,6 +245,9 @@ export default function SimplifiedLoanPage() {
       setBorrowerId(d.borrower_id)
       setMode(d.transaction_type)
       setRenewIds(d.renew_loan_ids ?? [])
+      setLoanTypeState(d.loan_type ?? 'installment')
+      if (d.loan_type === 'cash_advance') setCollectionDate(d.first_due_date)
+      setIncludeCoMaker(d.include_co_maker ?? true)
       setPrincipal(String(toNumber(d.principal)))
       setTerm(String(d.term_months ?? d.term_count))
       setRate(String(toNumber(d.interest_rate)))
@@ -258,7 +286,8 @@ export default function SimplifiedLoanPage() {
   // autosave everything typed so far (sessionStorage: this tab only, cleared on sign-out)
   const borrowerValues = useWatch({ control: form.control }) as BorrowerDraft
   const draft: SimplifiedDraft = {
-    v: 1, step, type, borrower: { ...EMPTY_BORROWER, ...borrowerValues }, borrowerId, mode, renewIds, principal, term, rate, frequency, payDays, firstDue,
+    v: 1, step, type, borrower: { ...EMPTY_BORROWER, ...borrowerValues }, borrowerId, mode, renewIds, loanType, collectionDate, includeCoMaker,
+    principal, term, rate, frequency, payDays, firstDue,
     createdBorrowerId, uploadsDone, created, agreementId, requestKey, savedInput, savedBorrower,
   }
   const [finished, setFinished] = useState(false)
@@ -274,6 +303,9 @@ export default function SimplifiedLoanPage() {
     setBorrowerId(null)
     setMode(null)
     setRenewIds([])
+    setIncludeCoMaker(true)
+    setLoanTypeState('installment')
+    setCollectionDate(null)
     setPrincipal('')
     setTerm(String(settings?.simplified?.default_term ?? 6))
     setRate(String(settings?.interest.default_rate ?? ''))
@@ -314,29 +346,45 @@ export default function SimplifiedLoanPage() {
     enabled: type === 'renewal' && !!borrowerId,
   })
 
-  const allowOverride = !!settings?.simplified?.allow_rate_override
   const txn: LoanTransaction | null = type === 'new' ? 'new' : type === 'renewal' ? mode : null
+  // Loan options that need the backend update (migration 024) are offered only when the server
+  // reports them (its settings then include the cash advance keys); otherwise the app behaves as before.
+  const loanOptions = !!settings?.simplified && 'cash_advance_enabled' in settings.simplified
+  // the owner always may change the rate of one loan; other roles need loans.override_rate
+  const canChangeRate = loanOptions ? can('loans.override_rate') : !!settings?.simplified?.allow_rate_override
+  const borrowerHasCoMaker = type === 'new' ? hasCoMaker(borrowerValues) : (loanOptions ? includeCoMaker : true)
   const input: SimplifiedLoanInput | null = useMemo(() => {
     const p = Number(principal)
-    const t = Number(term)
-    if (!type || !txn || !(p > 0) || !Number.isInteger(t) || t < 1 || t > 360) return null
+    if (!type || !txn || !(p > 0)) return null
     if (type === 'renewal' && !borrowerId) return null
     if (txn === 'renewal' && !renewIds.length) return null
     const r = Number(rate)
-    const semi = frequency === 'semimonthly'
-    return {
+    const common = {
       transaction_type: txn,
       borrower_id: type === 'renewal' ? borrowerId! : undefined,
       renew_loan_ids: txn === 'renewal' ? [...renewIds].sort() : undefined,
       principal: Math.round(p * 100) / 100,
+      // the business default is prefilled; a different rate applies to this loan only
+      interest_rate: canChangeRate && rate !== '' && Number.isFinite(r) ? r : null,
+      ...(loanOptions ? { include_co_maker: borrowerHasCoMaker } : {}),
+    }
+    if (loanType === 'cash_advance' && loanOptions) {
+      if (!collectionDate) return null
+      return { ...common, loan_type: 'cash_advance', collection_date: collectionDate }
+    }
+    const t = Number(term)
+    if (!Number.isInteger(t) || t < 1 || t > 360) return null
+    const semi = frequency === 'semimonthly'
+    return {
+      ...common,
+      ...(loanOptions ? { loan_type: 'installment' as const } : {}),
       term_months: t,
       repayment_frequency: frequency,
       pay_days: semi ? payDays : undefined,
       // a saved first payment date that is no longer offered (e.g. a draft resumed days later) falls back to the earliest
       first_due_date: semi ? (firstDue && nextPayDates(payDays).includes(firstDue) ? firstDue : null) : validFirstDue(firstDue),
-      interest_rate: allowOverride && rate !== '' && Number.isFinite(r) ? r : null,
     }
-  }, [type, txn, principal, term, rate, frequency, payDays, firstDue, borrowerId, renewIds, allowOverride])
+  }, [type, txn, principal, term, rate, frequency, payDays, firstDue, borrowerId, renewIds, loanType, collectionDate, borrowerHasCoMaker, canChangeRate, loanOptions])
   const inputJson = input ? JSON.stringify(input) : null
 
   // a resumed application: its rebuilt inputs are what the server already has
@@ -397,7 +445,9 @@ export default function SimplifiedLoanPage() {
           mobile_number: normalizePhMobile(v.mobile), address_line: v.address.trim(), employer_name: v.employer.trim(),
         }
         const identity = { id_type: v.id_type, id_number: v.id_number.trim() }
-        const coMaker = { full_name: v.co_name.trim(), relationship: v.co_relationship, mobile_number: normalizePhMobile(v.co_mobile), address: v.co_address.trim() || null }
+        const coMaker = hasCoMaker(v)
+          ? { full_name: v.co_name.trim(), relationship: v.co_relationship, mobile_number: normalizePhMobile(v.co_mobile), address: v.co_address.trim() || null }
+          : null
         if (!bid) {
           const b = await borrowersService.create(core, identity, coMaker)
           bid = b.id
@@ -407,8 +457,11 @@ export default function SimplifiedLoanPage() {
           // details corrected after going back: update the borrower record (no duplicate profile)
           await borrowersService.update(bid, core)
           await borrowersService.saveIdentity(bid, identity)
-          const g = (await borrowersService.guarantors(bid)).at(-1)
-          await borrowersService.saveGuarantor(bid, { ...(g ? { id: g.id } : {}), ...coMaker })
+          // a removed co-maker stays on the borrower record but is left out of this loan (include_co_maker = false)
+          if (coMaker) {
+            const g = (await borrowersService.guarantors(bid)).at(-1)
+            await borrowersService.saveGuarantor(bid, { ...(g ? { id: g.id } : {}), ...coMaker })
+          }
           setSavedBorrower(vJson)
           borrowerChanged = true
         } else if (!savedBorrower) {
@@ -563,11 +616,15 @@ export default function SimplifiedLoanPage() {
         <LoanStep txn={txn} principal={principal} setPrincipal={setPrincipal} term={term} setTerm={setTerm} rate={rate} setRate={setRate}
           frequency={frequency} setFrequency={setFrequency}
           payDays={payDays} setPayDays={setPayDays} firstDue={firstDue} setFirstDue={setFirstDue}
-          allowOverride={allowOverride} borrowerName={borrowerName} preview={preview.data} previewError={input ? preview.error : null}
+          loanType={loanOptions ? loanType : 'installment'} setLoanType={setLoanType} collectionDate={collectionDate} setCollectionDate={setCollectionDate}
+          loanOptions={loanOptions} canChangeRate={canChangeRate}
+          coMakerName={type === 'renewal' && loanOptions ? status.data?.co_maker?.full_name ?? null : null} includeCoMaker={includeCoMaker} setIncludeCoMaker={setIncludeCoMaker}
+          newBorrowerCoMaker={type === 'new' ? (hasCoMaker(borrowerValues) ? borrowerValues.co_name.trim() : '') : undefined}
+          borrowerName={borrowerName} preview={preview.data} previewError={input ? preview.error : null}
           fetching={preview.isFetching} fresh={previewFresh}
           onBack={() => back(type === 'new' ? 'borrower' : 'balance')}
           onNext={() => {
-            if (!input) return toast.error('Enter the loan amount and a repayment period of 1 to 360 whole months')
+            if (!input) return toast.error(loanType === 'cash_advance' ? 'Enter the amount and choose the collection date' : 'Enter the loan amount and a repayment period of 1 to 360 whole months')
             if (preview.error) return toast.error(errorMessage(preview.error))
             go('review')
           }} />
@@ -575,7 +632,7 @@ export default function SimplifiedLoanPage() {
 
       {step === 'review' && type && txn && input && (
         <ReviewStep txn={txn} isNewBorrower={type === 'new'} preview={preview.data} fresh={previewFresh} fetching={preview.isFetching}
-          refetch={() => void preview.refetch()} saved={created} dirty={dirty} busy={busy}
+          refetch={() => void preview.refetch()} saved={created} dirty={dirty} busy={busy} includeCoMaker={borrowerHasCoMaker}
           draft={type === 'new' ? form.getValues() : null} files={files} status={status.data ?? null}
           onBack={() => back('loan')}
           onNext={() => go('agreement')}
@@ -708,16 +765,16 @@ function NewBorrowerStep({ form, files, setFiles, fileErrors, setFileErrors, onB
         </div>
       </Panel>
 
-      <Panel title="Co-maker information">
+      <Panel title="Co-maker (optional)" description="Leave blank when the loan has no co-maker: the co-maker section and signature are then left out of the agreement.">
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Co-maker full name" required error={errors.co_name?.message}><Input className="h-11" autoComplete="off" {...register('co_name')} /></Field>
-          <Field label="Relationship to borrower" required error={errors.co_relationship?.message}>
+          <Field label="Co-maker full name" error={errors.co_name?.message}><Input className="h-11" autoComplete="off" {...register('co_name')} /></Field>
+          <Field label="Relationship to borrower" error={errors.co_relationship?.message}>
             <NativeSelect {...register('co_relationship')}>
               <option value="">Select…</option>
               {RELATIONSHIPS.map((r) => <option key={r} value={r}>{r}</option>)}
             </NativeSelect>
           </Field>
-          <Field label="Co-maker contact number" required error={errors.co_mobile?.message}><Input className="h-11" inputMode="tel" placeholder="0918 765 4321" {...register('co_mobile')} /></Field>
+          <Field label="Co-maker contact number" error={errors.co_mobile?.message}><Input className="h-11" inputMode="tel" placeholder="0918 765 4321" {...register('co_mobile')} /></Field>
           <Field label="Co-maker address"><Input className="h-11" {...register('co_address')} /></Field>
         </div>
       </Panel>
@@ -974,15 +1031,24 @@ function BalanceStep({ data, mode, renewIds, editingLoan, onChange, onBack, onNe
 }
 
 // ---------------------------------------------------------------------------
-function LoanStep({ txn, principal, setPrincipal, term, setTerm, rate, setRate, frequency, setFrequency, payDays, setPayDays, firstDue, setFirstDue, allowOverride, borrowerName, preview, previewError, fetching, fresh, onBack, onNext }: {
+function LoanStep({ txn, principal, setPrincipal, term, setTerm, rate, setRate, frequency, setFrequency, payDays, setPayDays, firstDue, setFirstDue, loanType, setLoanType, loanOptions, canChangeRate, collectionDate, setCollectionDate, coMakerName, includeCoMaker, setIncludeCoMaker, newBorrowerCoMaker, borrowerName, preview, previewError, fetching, fresh, onBack, onNext }: {
   txn: LoanTransaction
+  loanType: LoanType; setLoanType: (t: LoanType) => void
+  /** the backend supports cash advances, per-loan co-maker and rate permissions */
+  loanOptions: boolean
+  canChangeRate: boolean
+  collectionDate: string | null; setCollectionDate: (v: string | null) => void
+  /** existing borrower: their co-maker on file (null = none) */
+  coMakerName: string | null
+  includeCoMaker: boolean; setIncludeCoMaker: (v: boolean) => void
+  /** new borrower: the co-maker entered on the borrower step ('' = none) */
+  newBorrowerCoMaker?: string
   principal: string; setPrincipal: (v: string) => void
   term: string; setTerm: (v: string) => void
   rate: string; setRate: (v: string) => void
   frequency: string; setFrequency: (v: string) => void
   payDays: PayDays; setPayDays: (v: PayDays) => void
   firstDue: string | null; setFirstDue: (v: string | null) => void
-  allowOverride: boolean
   borrowerName: string
   preview: SimplifiedPreview | undefined
   previewError: unknown
@@ -996,15 +1062,51 @@ function LoanStep({ txn, principal, setPrincipal, term, setTerm, rate, setRate, 
   const enabled = FREQUENCIES.filter((f) => settings?.repayment.frequencies.includes(f.value) || f.value === settings?.repayment.default_frequency)
   const n = Number(term)
   const fee = settings?.simplified
+  const caEnabled = loanOptions && fee?.cash_advance_enabled !== false
+  const caFee = fee?.cash_advance_fee_type === 'percent' ? `${fee.cash_advance_fee_value}% fee` : fee?.cash_advance_fee_type === 'fixed' ? `${peso(fee.cash_advance_fee_value ?? 0)} fee` : 'no fee'
+  const ca = loanType === 'cash_advance'
+  const maxDays = fee?.cash_advance_max_days ?? 60
+  const caDays = collectionDate ? daysUntil(collectionDate) : null
+  const ratePer = ({ daily: 'day', weekly: 'week', monthly: 'month', yearly: 'year' } as Record<string, string>)[settings?.interest.default_rate_period ?? 'monthly']
+  const settingsRate = ca ? fee?.cash_advance_rate ?? 5 : settings?.interest.default_rate
   return (
     <div className="grid gap-5 *:min-w-0 lg:grid-cols-[1fr_400px]">
       <form className="space-y-5" onSubmit={(e) => { e.preventDefault(); onNext() }}>
         <Panel title={txn === 'renewal' ? 'New loan details' : txn === 'additional' ? 'Additional loan details' : 'Loan details'} description={borrowerName ? `For ${borrowerName}` : undefined}>
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field label={txn === 'renewal' ? 'New loan amount (₱)' : 'Loan amount (₱)'} required>
-              <MoneyInput placeholder="20,000.00" className="h-12 text-lg" value={principal} onValueChange={setPrincipal} />
+            {caEnabled && (
+              <Field label="Loan type" className="sm:col-span-2">
+                <div role="radiogroup" aria-label="Loan type" className="grid grid-cols-2 gap-2">
+                  {([['installment', 'Installment loan', 'Paid in installments over months'], ['cash_advance', 'Cash advance (CA)', 'One payment on a collection date']] as const).map(([v, label, sub]) => (
+                    <button key={v} type="button" role="radio" aria-checked={loanType === v} onClick={() => setLoanType(v)}
+                      className={cn('rounded-lg border-2 px-3 py-2 text-left transition', loanType === v ? 'border-[#2563EB] bg-blue-50 text-[#142B4A]' : 'border-slate-200 hover:border-slate-300')}>
+                      <span className="block text-sm font-semibold">{label}</span>
+                      <span className="block text-xs text-muted-foreground">{sub}</span>
+                    </button>
+                  ))}
+                </div>
+              </Field>
+            )}
+            <Field label={ca ? 'Cash advance amount (₱)' : txn === 'renewal' ? 'New loan amount (₱)' : 'Loan amount (₱)'} required>
+              <MoneyInput placeholder={ca ? '5,000.00' : '20,000.00'} className="h-12 text-lg" value={principal} onValueChange={setPrincipal} />
             </Field>
-            {enabled.length > 1 && (
+            {ca && (
+              <Field label="Collection date" required className="sm:col-span-2"
+                hint={caDays != null ? `${caDays} day${caDays === 1 ? '' : 's'} from today · the whole amount is collected on this date (up to ${maxDays} days)` : `Within ${maxDays} days`}
+                error={caDays != null && (caDays < 1 || caDays > maxDays) ? `Choose a date 1 to ${maxDays} days from today` : undefined}>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Input type="date" className="h-12 w-48 text-base" min={addDaysIso(1)} max={addDaysIso(maxDays)} value={collectionDate ?? ''}
+                    onChange={(e) => setCollectionDate(e.target.value || null)} />
+                  {[7, 15, 30].filter((d) => d <= maxDays).map((d) => (
+                    <button key={d} type="button" onClick={() => setCollectionDate(addDaysIso(d))}
+                      className={cn('h-10 rounded-lg border-2 px-3 text-sm font-medium', caDays === d ? 'border-[#2563EB] bg-blue-50' : 'border-slate-200 hover:border-slate-300')}>
+                      {d} days
+                    </button>
+                  ))}
+                </div>
+              </Field>
+            )}
+            {!ca && enabled.length > 1 && (
               <Field label="Collection / payment frequency" className="sm:col-span-2">
                 <div role="radiogroup" aria-label="Payment frequency" className="flex flex-wrap gap-2">
                   {enabled.map((f) => (
@@ -1016,37 +1118,51 @@ function LoanStep({ txn, principal, setPrincipal, term, setTerm, rate, setRate, 
                 </div>
               </Field>
             )}
-            {freq === 'semimonthly' && (
+            {!ca && freq === 'semimonthly' && (
               <div className="sm:col-span-2">
                 <PayDaysPicker value={payDays} onChange={setPayDays} firstDue={firstDue} onFirstDueChange={setFirstDue} />
               </div>
             )}
-            {(freq === 'monthly' || freq === 'weekly' || freq === 'daily') && (
+            {!ca && (freq === 'monthly' || freq === 'weekly' || freq === 'daily') && (
               <div className="sm:col-span-2">
                 <CollectionDatePicker key={freq} frequency={freq} value={firstDue} onChange={setFirstDue} />
               </div>
             )}
-            <Field label="Repayment period (months)" required
+            {!ca && <Field label="Repayment period (months)" required
               error={term !== '' && !(Number.isInteger(n) && n >= 1 && n <= 360) ? 'Enter a whole number of months from 1 to 360' : undefined}
               hint={installmentsHint(freq, n, preview)}>
               <Input type="number" inputMode="numeric" min={1} max={360} step={1} className="h-12 text-lg" value={term} onChange={(e) => setTerm(e.target.value)} />
-            </Field>
-            <Field label="Interest rate (%)" hint={allowOverride ? 'Prefilled from your business settings; your settings allow changing it.' : 'Fixed by your business settings'}>
+            </Field>}
+            <Field label={ca ? 'Interest (%) — one-time' : 'Interest rate (%)'}
+              hint={ca
+                ? `One-time interest for the whole ${caDays ?? '…'}-day period — not a monthly rate. Business setting: ${trimNumber(Number(settingsRate ?? 0), 4)}%.${canChangeRate ? ' A different rate applies to this loan only.' : ''}`
+                : canChangeRate ? `Your business setting is ${trimNumber(Number(settingsRate ?? 0), 4)}%. A different rate applies to this loan only.` : 'Set by your business settings. Only the owner or staff allowed to change the interest rate can change it.'}
+              error={canChangeRate && rate !== '' && (!(Number(rate) >= 0) || Number(rate) > 100) ? 'Enter a rate from 0 to 100' : undefined}>
               <div className="relative">
-                <Input type="number" inputMode="decimal" step="0.0001" className="h-12 pr-28 text-lg" value={rate} readOnly={!allowOverride}
-                  onChange={(e) => setRate(e.target.value)} />
+                <Input type="number" inputMode="decimal" step="0.0001" min={0} max={100} className="h-12 pr-36 text-lg" value={canChangeRate ? rate : String(settingsRate ?? '')}
+                  readOnly={!canChangeRate} onChange={(e) => setRate(e.target.value)} />
                 <span className="pointer-events-none absolute right-3 top-1/2 flex -translate-y-1/2 items-center gap-1 text-xs text-muted-foreground">
-                  {!allowOverride && <Lock className="size-3.5" />} per {({ daily: 'day', weekly: 'week', monthly: 'month', yearly: 'year' } as Record<string, string>)[settings?.interest.default_rate_period ?? 'monthly']}
+                  {!canChangeRate && <Lock className="size-3.5" />} {ca ? 'one-time, whole period' : `per ${ratePer}`}
                 </span>
               </div>
             </Field>
             <Field label="Method & fees">
               <div className="flex h-12 items-center rounded-md border bg-slate-50 px-3 text-sm text-muted-foreground">
-                {METHOD_LABEL[settings?.interest.default_method ?? 'flat']} · {fee?.processing_fee_type === 'percent' ? `${fee.processing_fee_value}% fee` : fee?.processing_fee_type === 'fixed' ? `${peso(fee.processing_fee_value)} fee` : 'no processing fee'}
+                {ca ? `One-time interest · ${caFee}` : `${METHOD_LABEL[settings?.interest.default_method ?? 'flat']} · ${fee?.processing_fee_type === 'percent' ? `${fee.processing_fee_value}% fee` : fee?.processing_fee_type === 'fixed' ? `${peso(fee.processing_fee_value)} fee` : 'no processing fee'}`}
               </div>
             </Field>
+            {coMakerName != null ? (
+              <label className="flex items-start gap-2 rounded-lg border p-3 text-sm sm:col-span-2">
+                <Checkbox checked={includeCoMaker} onCheckedChange={(c) => setIncludeCoMaker(!!c)} className="mt-0.5" />
+                <span><b>Include co-maker {coMakerName}</b> in this loan. Untick to make the loan without a co-maker: the co-maker section and signature are left out of the agreement.</span>
+              </label>
+            ) : (
+              <p className="text-xs text-muted-foreground sm:col-span-2">
+                {newBorrowerCoMaker ? `Co-maker: ${newBorrowerCoMaker} (signs the agreement).` : 'No co-maker — the agreement is signed by the borrower and the lender only.'}
+              </p>
+            )}
           </div>
-          <p className="mt-3 flex gap-2 text-xs text-muted-foreground"><ShieldCheck className="size-4 shrink-0 text-teal-600" /> Interest, fees, penalties and the schedule come from your business settings and are computed on the server.</p>
+          <p className="mt-3 flex gap-2 text-xs text-muted-foreground"><ShieldCheck className="size-4 shrink-0 text-teal-600" /> {ca ? 'Total payable = amount + one-time interest (amount × rate), in one payment on the collection date. ' : ''}Fees, penalties and the schedule follow your business settings; every figure is computed on the server.</p>
         </Panel>
         <div className="flex gap-2 rounded-xl border bg-white p-3">
           <Button type="button" variant="outline" className="h-12" onClick={onBack}><ArrowLeft /> Back</Button>
@@ -1066,13 +1182,13 @@ function LoanStep({ txn, principal, setPrincipal, term, setTerm, rate, setRate, 
               {txn === 'renewal' && <RenewalTable p={preview} />}
               <Collapsible>
                 <CollapsibleTrigger className="flex w-full items-center justify-between rounded-lg border px-3 py-2 text-sm font-medium hover:bg-muted/50">
-                  Payment schedule ({preview.schedule.length} payments) <ChevronDown className="size-4 text-muted-foreground" />
+                  Payment schedule ({preview.schedule.length} payment{preview.schedule.length === 1 ? '' : 's'}) <ChevronDown className="size-4 text-muted-foreground" />
                 </CollapsibleTrigger>
                 <CollapsibleContent className="pt-2"><ScheduleTable rows={preview.schedule} maxHeight={320} /></CollapsibleContent>
               </Collapsible>
             </div>
           ) : (
-            <p className="py-6 text-center text-sm text-muted-foreground">Enter the amount and repayment period to see the computation.</p>
+            <p className="py-6 text-center text-sm text-muted-foreground">{ca ? 'Enter the amount and the collection date to see the computation.' : 'Enter the amount and repayment period to see the computation.'}</p>
           )}
         </Panel>
       </aside>
@@ -1094,11 +1210,12 @@ function installmentsHint(freq: string, months: number, preview: SimplifiedPrevi
 
 function ComputationFigures({ p }: { p: SimplifiedPreview }) {
   const s = p.summary
+  if (s.loan_type === 'cash_advance') return <CashAdvanceFigures p={p} />
   const monthly = s.monthly_rate_pct ?? (s.rate_period === 'monthly' ? s.interest_rate : null)
   const rows: [string, string][] = [
     ['Principal amount', peso(s.principal)],
     ['Monthly interest rate', monthly != null
-      ? `${trimNumber(monthly, 4)}% per month${s.rate_period !== 'monthly' ? ` (${trimNumber(s.interest_rate, 4)}% per ${s.rate_period.replace('ly', '')})` : ''}${p.rate_overridden ? ' (override)' : ''}`
+      ? `${trimNumber(monthly, 4)}% per month${s.rate_period !== 'monthly' ? ` (${trimNumber(s.interest_rate, 4)}% per ${s.rate_period.replace('ly', '')})` : ''}${p.rate_overridden ? ' (this loan only)' : ''}`
       : `${trimNumber(s.interest_rate, 4)}% per ${s.rate_period}`],
     ['Total interest', peso(s.total_interest)],
     ['Fees & charges', toNumber(s.total_charges) > 0 ? `${peso(s.total_charges)} (${s.charges_treatment === 'added' ? 'added to installments' : 'deducted'})` : 'None'],
@@ -1113,6 +1230,37 @@ function ComputationFigures({ p }: { p: SimplifiedPreview }) {
         <p className="text-xs uppercase tracking-wide text-white/60">Payment per collection · {FREQUENCY_LABEL[s.repayment_frequency] ?? s.repayment_frequency}</p>
         <p className="tabular text-3xl font-semibold">{peso(s.installment_amount)}</p>
         {toNumber(s.last_installment_amount) !== toNumber(s.installment_amount) && <p className="text-xs text-white/60">Final payment {peso(s.last_installment_amount)}</p>}
+      </div>
+      <dl className="divide-y rounded-xl border text-sm">
+        {rows.map(([k, v]) => (
+          <div key={k} className="flex items-start justify-between gap-3 px-3 py-2">
+            <dt className="text-muted-foreground">{k}</dt>
+            <dd className="tabular text-right font-medium">{v}</dd>
+          </div>
+        ))}
+      </dl>
+    </div>
+  )
+}
+
+function CashAdvanceFigures({ p }: { p: SimplifiedPreview }) {
+  const s = p.summary
+  const rows: [string, string][] = [
+    ['Amount advanced', peso(s.principal)],
+    ['Interest rate', `${trimNumber(s.interest_rate, 4)}% one-time for the ${s.term_days}-day period (not monthly)${p.rate_overridden ? ' · this loan only' : ''}`],
+    ['One-time interest', peso(s.total_interest)],
+    ['Fees & charges', toNumber(s.total_charges) > 0 ? `${peso(s.total_charges)} (${s.charges_treatment === 'added' ? 'added' : 'deducted'})` : 'None'],
+    ['Total amount payable', peso(s.total_repayment)],
+    ['Term', `${s.term_days} day${s.term_days === 1 ? '' : 's'}`],
+    ['Collection date', fmtDate(s.first_due_date)],
+    ['Monthly equivalent (comparison only)', `${trimNumber(s.eir_monthly_pct ?? 0, 2)}% per month`],
+  ]
+  return (
+    <div className="space-y-3">
+      <div className="rounded-xl bg-[#142B4A] p-4 text-white">
+        <p className="text-xs uppercase tracking-wide text-white/60">Cash advance · one payment on {fmtDate(s.first_due_date)}</p>
+        <p className="tabular text-3xl font-semibold">{peso(s.total_repayment)}</p>
+        <p className="text-xs text-white/60">Partial payments are accepted until it is fully paid</p>
       </div>
       <dl className="divide-y rounded-xl border text-sm">
         {rows.map(([k, v]) => (
@@ -1141,8 +1289,9 @@ function RenewalTable({ p }: { p: SimplifiedPreview }) {
 }
 
 // ---------------------------------------------------------------------------
-function ReviewStep({ txn, isNewBorrower, preview, fresh, fetching, refetch, draft, files, status, saved, dirty, busy, onBack, onNext, finalize }: {
+function ReviewStep({ txn, isNewBorrower, preview, fresh, fetching, refetch, draft, files, status, saved, dirty, busy, includeCoMaker, onBack, onNext, finalize }: {
   txn: LoanTransaction
+  includeCoMaker: boolean
   isNewBorrower: boolean
   /** the draft already saved for this application, if any */
   saved: SimplifiedLoanResult | null
@@ -1187,12 +1336,12 @@ function ReviewStep({ txn, isNewBorrower, preview, fresh, fetching, refetch, dra
             { label: 'Company / employer', value: draft.employer },
             { label: 'ID', value: `${draft.id_type} · ${draft.id_number}` },
             { label: 'Uploads', value: [files.photo && 'Photo', files.id && 'ID', files.atm && 'ATM card'].filter(Boolean).join(', ') },
-            { label: 'Co-maker', value: `${draft.co_name} (${draft.co_relationship}) · ${phMobile(normalizePhMobile(draft.co_mobile))}${draft.co_address ? ` · ${draft.co_address}` : ''}` },
+            { label: 'Co-maker', value: hasCoMaker(draft) ? `${draft.co_name} (${draft.co_relationship}) · ${phMobile(normalizePhMobile(draft.co_mobile))}${draft.co_address ? ` · ${draft.co_address}` : ''}` : 'None' },
           ] : [
             { label: 'Address', value: status?.borrower.address || '—' },
             { label: 'Contact number', value: phMobile(status?.borrower.mobile_number) },
             { label: 'Company / employer', value: status?.borrower.employer_name || '—' },
-            { label: 'Co-maker', value: status?.co_maker ? `${status.co_maker.full_name}${status.co_maker.relationship ? ` (${status.co_maker.relationship})` : ''}` : '—' },
+            { label: 'Co-maker', value: status?.co_maker && includeCoMaker ? `${status.co_maker.full_name}${status.co_maker.relationship ? ` (${status.co_maker.relationship})` : ''}` : status?.co_maker ? `None for this loan (${status.co_maker.full_name} on file)` : 'None' },
           ]} />
         </Panel>
 
@@ -1234,7 +1383,7 @@ function ReviewStep({ txn, isNewBorrower, preview, fresh, fetching, refetch, dra
             <div className="rounded-xl bg-[#142B4A] p-4 text-white">
               <p className="text-xs uppercase tracking-wide text-white/60">Borrower receives</p>
               <p className="tabular text-3xl font-semibold">{peso(preview.net_release)}</p>
-              <p className="text-xs text-white/60">{paymentLabel(s.repayment_frequency)} {peso(s.installment_amount)} × {s.installment_count}</p>
+              <p className="text-xs text-white/60">{s.loan_type === 'cash_advance' ? `One payment of ${peso(s.total_repayment)} on ${fmtDate(s.first_due_date)}` : `${paymentLabel(s.repayment_frequency)} ${peso(s.installment_amount)} × ${s.installment_count}`}</p>
             </div>
             <ol className="space-y-1.5 text-xs text-muted-foreground">
               <li>1. The {isNewBorrower && !saved ? 'borrower is registered and the ' : ''}loan is saved as a <b>draft</b> — nobody can sign it yet.</li>

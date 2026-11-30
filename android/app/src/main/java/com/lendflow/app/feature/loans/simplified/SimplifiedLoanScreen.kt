@@ -127,6 +127,7 @@ internal data class BorrowerDraft(
         first_name, middle_name, last_name, address, mobile, employer, id_type, id_number, co_name, co_relationship, co_mobile, co_address,
     ).any { it.isNotBlank() }
     val fullName: String get() = listOf(first_name, middle_name, last_name).filter { it.isNotBlank() }.joinToString(" ")
+    val hasCoMaker: Boolean get() = co_name.isNotBlank()
 
     companion object {
         fun from(j: JsonObject?): BorrowerDraft = if (j == null) BorrowerDraft() else BorrowerDraft(
@@ -148,9 +149,12 @@ internal fun validateBorrower(v: BorrowerDraft): Map<String, String> {
     if (v.employer.trim().length < 2) e["employer"] = "Enter the company or employer"
     if (v.id_type.isEmpty()) e["id_type"] = "Select the ID type"
     if (v.id_number.trim().length < 3) e["id_number"] = "Enter the ID number"
-    if (v.co_name.trim().length < 3) e["co_name"] = "Enter the co-maker's full name"
-    if (v.co_relationship.isEmpty()) e["co_relationship"] = "Select the relationship"
-    if (!PH_MOBILE.matches(normalizePhMobile(v.co_mobile.trim()))) e["co_mobile"] = "Enter the co-maker's PH mobile number"
+    // the co-maker is optional; once any co-maker detail is entered, name, relationship and mobile are needed
+    if (v.hasCoMaker || v.co_relationship.isNotBlank() || v.co_mobile.isNotBlank() || v.co_address.isNotBlank()) {
+        if (v.co_name.trim().length < 3) e["co_name"] = "Enter the co-maker's full name"
+        if (v.co_relationship.isEmpty()) e["co_relationship"] = "Select the relationship"
+        if (!PH_MOBILE.matches(normalizePhMobile(v.co_mobile.trim()))) e["co_mobile"] = "Enter the co-maker's PH mobile number"
+    }
     return e
 }
 
@@ -175,6 +179,11 @@ internal class SimplifiedState(initial: JsonObject?, typeParam: String?, borrowe
     /** existing borrower: "renewal" (ticked loans only), "additional" (independent loan) or "new" (first loan) */
     var mode by mutableStateOf(initial.strOrNull("mode"))
     var renewIds by mutableStateOf(initial.strings("renewIds"))
+    /** "installment" or "cash_advance" (one payment on collectionDate) */
+    var loanType by mutableStateOf(initial.strOrNull("loanType") ?: "installment")
+    var collectionDate by mutableStateOf(initial.strOrNull("collectionDate"))
+    /** existing borrower: make this loan with their co-maker on file */
+    var includeCoMaker by mutableStateOf(initial.boolOrNull("includeCoMaker") ?: true)
     var principal by mutableStateOf(initial.strOrNull("principal") ?: "")
     var term by mutableStateOf(initial.strOrNull("term") ?: defaultTerm)
     var rate by mutableStateOf(initial.strOrNull("rate") ?: defaultRate)
@@ -193,6 +202,7 @@ internal class SimplifiedState(initial: JsonObject?, typeParam: String?, borrowe
 
     fun toJson(): JsonObject = jsonOf(
         "v" to 1, "step" to step, "type" to type, "borrower" to borrower.toJson(), "borrowerId" to borrowerId, "mode" to mode, "renewIds" to renewIds,
+        "loanType" to loanType, "collectionDate" to collectionDate, "includeCoMaker" to includeCoMaker,
         "principal" to principal, "term" to term, "rate" to rate, "frequency" to frequency, "payDays" to payDays, "firstDue" to firstDue,
         "createdBorrowerId" to createdBorrowerId, "uploadsDone" to uploadsDone, "created" to created, "agreementId" to agreementId,
         "requestKey" to requestKey, "savedInput" to savedInput, "savedBorrower" to savedBorrower,
@@ -273,6 +283,9 @@ fun SimplifiedLoanScreen(type: String?, borrowerId: String?, resume: String? = n
                 s.borrowerId = d.str("borrower_id")
                 s.mode = d.str("transaction_type")
                 s.renewIds = d.strings("renew_loan_ids")
+                s.loanType = d.strOrNull("loan_type") ?: "installment"
+                if (s.loanType == "cash_advance") s.collectionDate = d.strOrNull("first_due_date")
+                s.includeCoMaker = d.boolOrNull("include_co_maker") ?: true
                 s.principal = numText(d.num("principal"))
                 s.term = (d.intOrNull("term_months") ?: d.int("term_count")).toString()
                 s.rate = numText(d.num("interest_rate"))
@@ -329,6 +342,9 @@ fun SimplifiedLoanScreen(type: String?, borrowerId: String?, resume: String? = n
         s.borrowerId = null
         s.mode = null
         s.renewIds = emptyList()
+        s.loanType = "installment"
+        s.collectionDate = null
+        s.includeCoMaker = true
         s.principal = ""
         s.term = defaultTerm
         s.rate = defaultRate
@@ -359,29 +375,44 @@ fun SimplifiedLoanScreen(type: String?, borrowerId: String?, resume: String? = n
     val statusId = s.borrowerId
     val status = rememberLoad(statusId, curType, enabled = curType == "renewal" && statusId != null) { SimplifiedService.borrowerStatus(statusId!!) }
 
-    val allowOverride = simplified.bool("allow_rate_override")
     val txn: String? = when (curType) { "new" -> "new"; "renewal" -> s.mode; else -> null }
+    // Loan options that need the backend update (migration 024) are offered only when the server
+    // reports them (its settings then include the cash advance keys); otherwise the app behaves as before.
+    val loanOptions = simplified?.containsKey("cash_advance_enabled") == true
+    // the owner always may change the rate of one loan; other roles need loans.override_rate
+    val canChangeRate = if (loanOptions) auth.can("loans.override_rate") else simplified.bool("allow_rate_override")
+    val withCoMaker = if (curType == "new") s.borrower.hasCoMaker else if (loanOptions) s.includeCoMaker else true
     val input: Map<String, Any?>? = run {
         val t = curType ?: return@run null
         val tx = txn ?: return@run null
         val p = s.principal.trim().toDoubleOrNull() ?: 0.0
-        val tm = s.term.trim().toDoubleOrNull()
-        if (!(p > 0) || tm == null || tm % 1.0 != 0.0 || tm < 1 || tm > 360) return@run null
+        if (!(p > 0)) return@run null
         if (t == "renewal" && s.borrowerId == null) return@run null
         if (tx == "renewal" && s.renewIds.isEmpty()) return@run null
         val r = s.rate.trim().toDoubleOrNull()
-        val semi = s.frequency == "semimonthly"
         val m = linkedMapOf<String, Any?>("transaction_type" to tx)
         if (t == "renewal") m["borrower_id"] = s.borrowerId
         if (tx == "renewal") m["renew_loan_ids"] = s.renewIds.sorted()
         m["principal"] = (p * 100).roundToLong() / 100.0
+        // the business default is prefilled; a different rate applies to this loan only
+        m["interest_rate"] = if (canChangeRate && s.rate != "" && r != null && r.isFinite()) r else null
+        if (loanOptions) m["include_co_maker"] = withCoMaker
+        if (s.loanType == "cash_advance" && loanOptions) {
+            val due = s.collectionDate ?: return@run null
+            m["loan_type"] = "cash_advance"
+            m["collection_date"] = due
+            return@run m
+        }
+        val tm = s.term.trim().toDoubleOrNull()
+        if (tm == null || tm % 1.0 != 0.0 || tm < 1 || tm > 360) return@run null
+        val semi = s.frequency == "semimonthly"
+        if (loanOptions) m["loan_type"] = "installment"
         m["term_months"] = tm.toInt()
         m["repayment_frequency"] = s.frequency
         if (semi) m["pay_days"] = s.payDays
         // a saved first payment date that is no longer offered (e.g. a draft resumed days later) falls back to the earliest
         val fd = s.firstDue
         m["first_due_date"] = if (semi) (if (fd != null && fd in nextPayDates(s.payDays)) fd else null) else validFirstDue(fd)
-        m["interest_rate"] = if (allowOverride && s.rate != "" && r != null && r.isFinite()) r else null
         m
     }
     val inputJson = input?.toJson()?.toString()
@@ -452,10 +483,10 @@ fun SimplifiedLoanScreen(type: String?, borrowerId: String?, resume: String? = n
                     "mobile_number" to normalizePhMobile(v.mobile), "address_line" to v.address.trim(), "employer_name" to v.employer.trim(),
                 )
                 val identity = mapOf("id_type" to v.id_type, "id_number" to v.id_number.trim())
-                val coMaker = mapOf(
+                val coMaker = if (v.hasCoMaker) mapOf(
                     "full_name" to v.co_name.trim(), "relationship" to v.co_relationship,
                     "mobile_number" to normalizePhMobile(v.co_mobile), "address" to v.co_address.trim().ifEmpty { null },
-                )
+                ) else null
                 if (bid == null) {
                     val b = BorrowersService.create(core, identity, coMaker)
                     bid = b.str("id")
@@ -465,8 +496,11 @@ fun SimplifiedLoanScreen(type: String?, borrowerId: String?, resume: String? = n
                     // details corrected after going back: update the borrower record (no duplicate profile)
                     BorrowersService.update(bid, core)
                     BorrowersService.saveIdentity(bid, identity)
-                    val g = BorrowersService.guarantors(bid).lastOrNull()
-                    BorrowersService.saveGuarantor(bid, (if (g != null) mapOf("id" to g.str("id")) else emptyMap()) + coMaker)
+                    // a removed co-maker stays on the borrower record but is left out of this loan (include_co_maker = false)
+                    if (coMaker != null) {
+                        val g = BorrowersService.guarantors(bid).lastOrNull()
+                        BorrowersService.saveGuarantor(bid, (if (g != null) mapOf("id" to g.str("id")) else emptyMap()) + coMaker)
+                    }
                     s.savedBorrower = vJson
                     borrowerChanged = true
                 } else if (s.savedBorrower == null) {
@@ -610,13 +644,16 @@ fun SimplifiedLoanScreen(type: String?, borrowerId: String?, resume: String? = n
             }
 
             s.step == "loan" && txn != null -> LoanStep(
-                type = txn, s = s, allowOverride = allowOverride, borrowerName = borrowerName,
+                type = txn, s = s, borrowerName = borrowerName,
+                coMakerName = if (curType == "renewal" && loanOptions) status.data.obj("co_maker").strOrNull("full_name") else null,
+                loanOptions = loanOptions, canChangeRate = canChangeRate,
+                newBorrowerCoMaker = if (curType == "new") s.borrower.co_name.trim() else null,
                 preview = preview.data, previewError = if (input != null) preview.error else null,
                 fetching = preview.fetching, fresh = previewFresh,
                 onBack = { go(if (curType == "new") "borrower" else "balance") },
                 onNext = {
                     when {
-                        input == null -> Toasts.error("Enter the loan amount and a repayment period of 1 to 360 whole months")
+                        input == null -> Toasts.error(if (s.loanType == "cash_advance") "Enter the amount and choose the collection date" else "Enter the loan amount and a repayment period of 1 to 360 whole months")
                         preview.error != null -> Toasts.error(preview.error)
                         else -> go("review")
                     }
@@ -626,7 +663,7 @@ fun SimplifiedLoanScreen(type: String?, borrowerId: String?, resume: String? = n
             s.step == "review" && txn != null && input != null -> ReviewStep(
                 type = txn, newBorrower = curType == "new", preview = preview.data, fresh = previewFresh, fetching = preview.fetching, refetch = preview.refetch,
                 draft = if (curType == "new") s.borrower else null, files = s.files, status = status.data,
-                saved = s.created, dirty = dirty, busy = s.busy,
+                saved = s.created, dirty = dirty, busy = s.busy, includeCoMaker = withCoMaker,
                 onBack = { go("loan") }, onNext = { go("agreement") }, finalize = { finalize() },
             )
 

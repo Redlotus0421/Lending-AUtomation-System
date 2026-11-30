@@ -57,7 +57,7 @@ export default function LoansPage() {
               onRowClick={(l) => navigate(`/loans/${l.id}`)}
               empty={<EmptyState icon={<HandCoins />} title="No loans in this view" description="Released loans appear here once funds are disbursed." />}
               columns={[
-                { key: 'no', header: 'Loan', cell: (l) => <div><p className="font-medium">{l.loan_number}</p><p className="text-xs text-muted-foreground">{l.product_name ?? 'Custom'}</p></div>, mobile: 'title' },
+                { key: 'no', header: 'Loan', cell: (l) => <div><p className="font-medium">{l.loan_number}</p><p className="text-xs text-muted-foreground">{l.loan_type === 'cash_advance' ? 'Cash advance' : l.product_name ?? 'Custom'}</p></div>, mobile: 'title' },
                 { key: 'b', header: 'Borrower', cell: (l) => <div><p>{l.borrower_name}</p><p className="text-xs text-muted-foreground">{l.borrower_code}</p></div>, mobile: 'subtitle' },
                 { key: 'p', header: 'Principal', align: 'right', cell: (l) => peso(l.principal) },
                 { key: 'o', header: 'Outstanding', align: 'right', cell: (l) => <span className="font-semibold">{peso(l.total_outstanding)}</span>, mobile: 'value' },

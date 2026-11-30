@@ -2,7 +2,7 @@
 // computed by the database (preview_simplified_loan / create_simplified_loan); the client only
 // sends the borrower, the amount, the duration and — if the business allows it — a rate override.
 import { supabase } from '@/lib/supabase'
-import type { LoanRenewal, LoanStatus, Money, SimplifiedBorrowerStatus, SimplifiedPreview } from '@/types/db'
+import type { LoanRenewal, LoanStatus, LoanType, Money, SimplifiedBorrowerStatus, SimplifiedPreview } from '@/types/db'
 import { must, rpc } from './api'
 
 /** The two wizard flows: register a new borrower, or start from an existing borrower. */
@@ -15,6 +15,12 @@ export type SimplifiedLoanInput = {
   borrower_id?: string
   /** renewal only: the open loans this loan settles (the borrower's other loans are not touched) */
   renew_loan_ids?: string[]
+  /** 'cash_advance': one payment on collection_date; otherwise an installment loan */
+  loan_type?: LoanType
+  /** cash advance only: the day the whole amount is collected */
+  collection_date?: string | null
+  /** false: the loan is made without the borrower's co-maker */
+  include_co_maker?: boolean
   principal: number
   /** repayment period in months; the server derives the installments from the frequency */
   term_months?: number
@@ -43,6 +49,8 @@ export type SimplifiedLoanResult = {
   renew_loan_ids?: string[]
   /** true when the request had already been processed (repeated tap / retry) */
   duplicate?: boolean
+  loan_type?: LoanType
+  include_co_maker?: boolean
 }
 
 /** A saved draft (or unsigned application) to resume in the wizard. */

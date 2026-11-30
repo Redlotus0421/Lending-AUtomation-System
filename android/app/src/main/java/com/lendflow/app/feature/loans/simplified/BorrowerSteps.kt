@@ -304,13 +304,13 @@ internal fun NewBorrowerStep(
             }
         }
 
-        Panel(title = "Co-maker information") {
+        Panel(title = "Co-maker (optional)", description = "Leave blank when the loan has no co-maker: the co-maker section and signature are then left out of the agreement.") {
             Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 Cols(
                     listOf(
-                        { Field("Co-maker full name", required = true, error = err("co_name")) { TouchedInput(v.co_name, { x -> upd("co_name") { it.copy(co_name = x) } }, { touch("co_name") }, isError = err("co_name") != null) } },
+                        { Field("Co-maker full name", error = err("co_name")) { TouchedInput(v.co_name, { x -> upd("co_name") { it.copy(co_name = x) } }, { touch("co_name") }, isError = err("co_name") != null) } },
                         {
-                            Field("Relationship to borrower", required = true, error = err("co_relationship")) {
+                            Field("Relationship to borrower", error = err("co_relationship")) {
                                 SelectText(v.co_relationship.ifEmpty { null }, RELATIONSHIPS, { x -> touch("co_relationship"); upd("co_relationship") { it.copy(co_relationship = x) } })
                             }
                         },
@@ -318,7 +318,7 @@ internal fun NewBorrowerStep(
                 )
                 Cols(
                     listOf(
-                        { Field("Co-maker contact number", required = true, error = err("co_mobile")) { TouchedInput(v.co_mobile, { x -> upd("co_mobile") { it.copy(co_mobile = x) } }, { touch("co_mobile") }, placeholder = "0918 765 4321", keyboardType = KeyboardType.Phone, isError = err("co_mobile") != null) } },
+                        { Field("Co-maker contact number", error = err("co_mobile")) { TouchedInput(v.co_mobile, { x -> upd("co_mobile") { it.copy(co_mobile = x) } }, { touch("co_mobile") }, placeholder = "0918 765 4321", keyboardType = KeyboardType.Phone, isError = err("co_mobile") != null) } },
                         { Field("Co-maker address") { TouchedInput(v.co_address, { x -> upd("co_address") { it.copy(co_address = x) } }, { touch("co_address") }) } },
                     ),
                 )

@@ -293,6 +293,7 @@ private fun LoanHeader(loan: Row, onBack: () -> Unit, onBorrower: () -> Unit, ac
             Text(loan.str("loan_number"), Modifier.align(Alignment.CenterVertically), style = MaterialTheme.typography.headlineSmall, color = LF.Foreground)
             LoanStatusBadge(loan.strOrNull("status"), Modifier.align(Alignment.CenterVertically))
             if (loan.str("lending_mode") == "simplified") Pill("Simplified", Tone.teal, dot = false, modifier = Modifier.align(Alignment.CenterVertically))
+            if (loan.str("loan_type") == "cash_advance") Pill("Cash advance", Tone.violet, dot = false, modifier = Modifier.align(Alignment.CenterVertically))
         }
         Spacer(Modifier.height(4.dp))
         val desc = buildAnnotatedString {

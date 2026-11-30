@@ -70,6 +70,7 @@ export const PLACEHOLDERS: { key: string; label: string; group: string }[] = [
   { key: 'renewal_terms', label: 'Renewal / offset clause', group: 'Renewal' },
   { key: 'repayment_schedule', label: 'Repayment schedule (table)', group: 'Blocks' },
   { key: 'disclosure_table', label: 'Disclosure statement (table)', group: 'Blocks' },
+  { key: 'cash_advance_terms', label: 'Cash advance terms', group: 'Loan terms' },
   { key: 'signature_block', label: 'Signature section', group: 'Blocks' },
 ]
 
@@ -114,7 +115,12 @@ export function renewalTermsText(d: RenderData): string {
  * renewal agreement states the deduction even if the template was never edited.
  */
 export function withAutomaticClauses(body: string, d: RenderData): string {
+  // the co-maker is optional: without one, the co-maker clause and its details are left out
+  if (!d.co_maker?.full_name) body = withoutCoMaker(body)
   const extra: string[] = []
+  if (isCashAdvance(d.summary) && !/\{\{\s*cash_advance_terms\s*\}\}/i.test(body)) {
+    extra.push('## Cash Advance', '', '{{cash_advance_terms}}', '')
+  }
   if (d.renewal?.loans?.length && !/\{\{\s*renewal_terms\s*\}\}/i.test(body)) {
     extra.push('## Renewal and Offset of Previous Loan', '', '{{renewal_terms}}', '')
   }
@@ -130,12 +136,52 @@ export function withAutomaticClauses(body: string, d: RenderData): string {
   return [...lines.slice(0, at), ...extra, ...lines.slice(at)].join('\n')
 }
 
+const CO_MAKER_PLACEHOLDER = /\{\{\s*co_maker_[a-z_]+\s*\}\}/i
+const CO_MAKER_HEADING = /^\s*(#{1,3})\s+.*co-?\s?maker/i
+
+/** Removes co-maker sections (a heading naming the co-maker and its paragraphs) and any line with a co-maker placeholder. */
+export function withoutCoMaker(body: string): string {
+  const lines = body.replace(/\r\n?/g, '\n').split('\n')
+  const out: string[] = []
+  let skipLevel = 0
+  for (const line of lines) {
+    const heading = /^\s*(#{1,3})\s+/.exec(line)
+    if (skipLevel) {
+      if (heading && heading[1].length <= skipLevel) skipLevel = 0
+      else continue
+    }
+    const co = CO_MAKER_HEADING.exec(line)
+    if (co) { skipLevel = co[1].length; continue }
+    if (CO_MAKER_PLACEHOLDER.test(line)) continue
+    out.push(line)
+  }
+  return out.join('\n').replace(/\n{3,}/g, '\n\n')
+}
+
+/** A cash advance: one payment on the collection date, interest charged once for the advance. */
+export function isCashAdvance(s: Record<string, any> | null | undefined): boolean {
+  return s?.loan_type === 'cash_advance'
+}
+
+export function cashAdvanceTermsText(d: RenderData): string {
+  const s = d.summary
+  if (!isCashAdvance(s)) return 'Not applicable.'
+  const days = toNumber(s.term_days)
+  return `This is a cash advance of ${money(s.principal)}. The Borrower shall repay ${money(s.total_repayment)} in one payment ` +
+    `on ${longDate(s.first_due_date)}, ${days} day${days === 1 ? '' : 's'} after the release date. Interest of ` +
+    `${trimNumber(s.interest_rate, 4)}% of the amount advanced (${money(s.total_interest)}) is a one-time charge for the whole ` +
+    `${days}-day period; it is not a monthly rate and does not increase with time. ` +
+    'Partial payments are accepted and are applied as stated in this Agreement; any amount unpaid after the collection date is overdue ' +
+    'and subject to the late payment charges below.'
+}
+
 export function orgAddress(o: Record<string, any>): string {
   return [o.address, o.city, o.province, o.zip_code].filter((x) => x && String(x).trim()).join(', ')
 }
 
 export function interestRateText(s: Record<string, any>): string {
   const rate = trimNumber(s.interest_rate, 4)
+  if (isCashAdvance(s)) return `${rate}% one-time interest for the whole ${toNumber(s.term_days)}-day period (not a monthly rate)`
   const period = PERIOD_LABEL[s.rate_period] ?? s.rate_period
   const annual = toNumber(s.annual_nominal_rate)
   return s.rate_period === 'yearly'
@@ -145,6 +191,7 @@ export function interestRateText(s: Record<string, any>): string {
 
 export function effectiveRateText(s: Record<string, any>): string {
   if (s.eir_monthly_pct === null || s.eir_monthly_pct === undefined) return 'Not applicable'
+  if (isCashAdvance(s)) return `${trimNumber(s.eir_periodic_pct, 2)}% for the ${toNumber(s.term_days)}-day period (about ${trimNumber(s.eir_monthly_pct, 2)}% per month, for comparison only)`
   return `${trimNumber(s.eir_monthly_pct, 2)}% per month (${trimNumber(s.effective_annual_rate_pct, 2)}% effective per annum)`
 }
 
@@ -179,10 +226,10 @@ export function buildPlaceholderValues(d: RenderData): Record<string, string> {
     interest_rate: interestRateText(s),
     interest_method: (METHOD_LABEL[s.interest_method] ?? s.interest_method).toLowerCase(),
     effective_interest_rate: effectiveRateText(s),
-    loan_duration: s.term_months
+    loan_duration: isCashAdvance(s) ? String(s.duration_label) : s.term_months
       ? `${s.term_months} month${Number(s.term_months) === 1 ? '' : 's'} (${s.installment_count} ${FREQUENCY_LABEL[s.repayment_frequency] ?? s.repayment_frequency} installment${Number(s.installment_count) === 1 ? '' : 's'})`
       : durationLabel(toNumber(s.installment_count), s.repayment_frequency),
-    payment_frequency: (FREQUENCY_LABEL[s.repayment_frequency] ?? s.repayment_frequency) + payDaysText(s),
+    payment_frequency: isCashAdvance(s) ? 'single (one-time)' : (FREQUENCY_LABEL[s.repayment_frequency] ?? s.repayment_frequency) + payDaysText(s),
     installment_count: String(s.installment_count),
     installment_amount: money(s.installment_amount),
     total_interest: money(s.total_interest),
@@ -204,6 +251,7 @@ export function buildPlaceholderValues(d: RenderData): Record<string, string> {
     previous_loan_balance: d.renewal ? money(d.renewal.total) : money(0),
     net_release_amount: money(d.renewal ? d.renewal.net_release : s.net_proceeds),
     renewal_terms: renewalTermsText(d) || 'Not applicable.',
+    cash_advance_terms: cashAdvanceTermsText(d),
   }
 }
 
@@ -226,8 +274,13 @@ export function disclosureRows(d: RenderData): [string, string][] {
     ['Interest computation method', METHOD_LABEL[s.interest_method] ?? s.interest_method],
     ['Effective interest rate (EIR)', effectiveRateText(s)],
     ...(s.term_months ? [['Repayment period', `${s.term_months} month${Number(s.term_months) === 1 ? '' : 's'}`] as [string, string]] : []),
-    ['Number and frequency of installments', `${s.installment_count} ${FREQUENCY_LABEL[s.repayment_frequency] ?? ''} installments${payDaysText(s)}`],
-    ['Regular installment amount', money(s.installment_amount) + (toNumber(s.last_installment_amount) !== toNumber(s.installment_amount) ? ` (final: ${money(s.last_installment_amount)})` : '')],
+    ...(isCashAdvance(s) ? [
+      ['Repayment', `One payment on ${shortDate(s.first_due_date)} (${toNumber(s.term_days)} days after release)`],
+      ['Amount due on the collection date', money(s.total_repayment)],
+    ] as [string, string][] : [
+      ['Number and frequency of installments', `${s.installment_count} ${FREQUENCY_LABEL[s.repayment_frequency] ?? ''} installments${payDaysText(s)}`],
+      ['Regular installment amount', money(s.installment_amount) + (toNumber(s.last_installment_amount) !== toNumber(s.installment_amount) ? ` (final: ${money(s.last_installment_amount)})` : '')],
+    ] as [string, string][]),
     ['First / last due date', `${shortDate(s.first_due_date)} / ${shortDate(s.last_due_date)}`],
     ['Late payment charges', penaltyTerms(d.loan)],
   ]
@@ -243,6 +296,8 @@ export function fillPlaceholders(body: string, values: Record<string, string>): 
     missing.add(k)
     return m
   })
+    // "1 single (one-time) installments" → singular (cash advances and other one-payment loans)
+    .replace(/\b1 ([A-Za-z()\- ]{0,30}?)installments\b/g, '1 $1installment')
   return { text, missing: [...missing] }
 }
 

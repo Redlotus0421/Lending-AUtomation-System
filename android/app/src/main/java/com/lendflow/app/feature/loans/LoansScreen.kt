@@ -123,7 +123,7 @@ fun LoansScreen(status: String?) {
                         Col<Row>("Loan", 1.2f, mobile = CellRole.Title, minWidth = 130.dp) { l ->
                             Column {
                                 Text(l.str("loan_number"), fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                                Text(l.strOrNull("product_name") ?: "Custom", fontSize = 12.sp, color = LF.MutedForeground)
+                                Text(if (l.str("loan_type") == "cash_advance") "Cash advance" else l.strOrNull("product_name") ?: "Custom", fontSize = 12.sp, color = LF.MutedForeground)
                             }
                         },
                         Col("Borrower", 1.4f, mobile = CellRole.Subtitle, minWidth = 150.dp) { l ->

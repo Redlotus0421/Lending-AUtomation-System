@@ -9,6 +9,7 @@ export type Frequency = 'daily' | 'weekly' | 'semimonthly' | 'monthly'
 export type Money = number | string
 /** Loan-creation workflow of a business, chosen by the platform administrator */
 export type LendingMode = 'complete' | 'simplified'
+export type LoanType = 'installment' | 'cash_advance'
 
 export interface Organization {
   id: string
@@ -240,6 +241,10 @@ export interface Loan {
   default_reason: string | null
   terms_snapshot_id: string | null
   lending_mode: LendingMode
+  /** 'cash_advance': one payment on the collection date */
+  loan_type?: LoanType
+  /** made without the borrower's co-maker (no co-maker signer in the agreement) */
+  without_co_maker?: boolean
   /** Previous-loan balance settled from this loan's proceeds at release (renewals) */
   renewal_deduction: Money
   created_at: string
@@ -282,6 +287,9 @@ export interface LoanSummary {
   monthly_rate_pct?: number | string
   installment_count: number
   duration_label: string
+  /** cash advances: 'cash_advance' and the number of days to the collection date */
+  loan_type?: LoanType
+  term_days?: number
   release_date: string
   first_due_date: string
   pay_days?: number[] | null
@@ -632,6 +640,13 @@ export interface Settings {
     allow_multiple_loans?: boolean
     /** most loans a borrower may hold at once when allow_multiple_loans is on (1–20) */
     max_active_loans?: number
+    /** Cash advance: one payment on a collection date, flat interest for the advance */
+    cash_advance_enabled?: boolean
+    cash_advance_rate?: number
+    cash_advance_default_days?: number
+    cash_advance_max_days?: number
+    cash_advance_fee_type?: 'none' | 'fixed' | 'percent'
+    cash_advance_fee_value?: number
   }
 }
 
