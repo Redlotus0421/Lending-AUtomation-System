@@ -669,6 +669,14 @@ private fun SimplifiedSection(value: Row, settings: Row) {
     var feeType by remember(value) { mutableStateOf(value.str("processing_fee_type").ifBlank { "none" }) }
     var feeValue by remember(value) { mutableStateOf(value.str("processing_fee_value")) }
     var allowMultiple by remember(value) { mutableStateOf(value.bool("allow_multiple_loans")) }
+    var caEnabled by remember(value) { mutableStateOf(value.bool("cash_advance_enabled", default = true)) }
+    var caRate by remember(value) { mutableStateOf(value.str("cash_advance_rate").ifBlank { "5" }) }
+    var caDefaultDays by remember(value) { mutableStateOf(value.str("cash_advance_default_days").ifBlank { "15" }) }
+    var caMaxDays by remember(value) { mutableStateOf(value.str("cash_advance_max_days").ifBlank { "60" }) }
+    var caFeeType by remember(value) { mutableStateOf(value.str("cash_advance_fee_type").ifBlank { "none" }) }
+    var caFeeValue by remember(value) { mutableStateOf(value.str("cash_advance_fee_value").ifBlank { "0" }) }
+    // cash advance settings exist only once the server supports them (database update 024)
+    val loanOptions = value.containsKey("cash_advance_enabled")
     var maxActive by remember(value) { mutableStateOf(value.str("max_active_loans").ifBlank { "3" }) }
     val active = auth.organization.str("lending_mode") == "simplified"
     val interest = settings.obj("interest")
@@ -680,11 +688,27 @@ private fun SimplifiedSection(value: Row, settings: Row) {
             return Toasts.error(if (feeType == "percent") "Fee percentage must be between 0 and 50" else "Enter the fee amount")
         }
         if (allowMultiple && !numberOk(maxActive, 1.0, 20.0, int = true)) return Toasts.error("Maximum active loans per borrower must be a whole number from 1 to 20")
-        runner.saveSection("simplified", value.merged(
+        if (loanOptions && caEnabled) {
+            if (caFeeType != "none" && !numberOk(caFeeValue, 0.0, if (caFeeType == "percent") 50.0 else 1_000_000.0)) {
+                return Toasts.error(if (caFeeType == "percent") "Cash advance fee must be between 0 and 50%" else "Enter the cash advance fee amount")
+            }
+            if (!numberOk(caRate, 0.0, 100.0)) return Toasts.error("Cash advance rate must be between 0 and 100")
+            if (!numberOk(caMaxDays, 1.0, 365.0, int = true)) return Toasts.error("Longest cash advance must be 1 to 365 days")
+            if (!numberOk(caDefaultDays, 1.0, caMaxDays.toDoubleOrNull() ?: 60.0, int = true)) return Toasts.error("Default collection period must be between 1 day and the longest cash advance")
+        }
+        val base = value.merged(
             "allow_multiple_loans" to allowMultiple, "max_active_loans" to jsNumber(maxActive),
             "allow_rate_override" to allowOverride, "approve_on_create" to approveOnCreate, "default_term" to jsNumber(term),
             "processing_fee_type" to feeType, "processing_fee_value" to if (feeType == "none") 0 else jsNumber(feeValue),
-        ))
+        )
+        runner.saveSection(
+            "simplified",
+            if (!loanOptions) base else base + mapOf(
+                "cash_advance_enabled" to caEnabled, "cash_advance_rate" to jsNumber(caRate),
+                "cash_advance_default_days" to jsNumber(caDefaultDays), "cash_advance_max_days" to jsNumber(caMaxDays),
+                "cash_advance_fee_type" to caFeeType, "cash_advance_fee_value" to if (caFeeType == "none") 0 else jsNumber(caFeeValue),
+            ),
+        )
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -718,10 +742,9 @@ private fun SimplifiedSection(value: Row, settings: Row) {
                         spacing = 12.dp,
                     )
                 }
-                ToggleCard(
-                    "Allow staff to change the interest rate per loan",
-                    "Off: every simplified loan uses the default rate above and the server rejects any other rate.",
-                    allowOverride, { allowOverride = it },
+                Text(
+                    "The default rate is prefilled on every loan. The owner can agree a different rate for an individual loan; other staff need the \"Change the interest rate per loan\" permission (Users & Staff). It never changes these settings or other loans, and the rate is locked once the agreement is signed.",
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(LF.Slate50).padding(12.dp), fontSize = 12.sp, color = LF.Slate700,
                 )
                 ToggleCard(
                     "Approve at creation when the user has approval rights",
@@ -733,6 +756,32 @@ private fun SimplifiedSection(value: Row, settings: Row) {
                     "On: staff can open an additional, independent loan for a borrower who already has one, and renew one loan without touching the others. Off: one loan per borrower; a second loan must be a renewal.",
                     allowMultiple, { allowMultiple = it },
                 )
+                if (loanOptions) ToggleCard(
+                    "Offer cash advances (CA)",
+                    "A cash advance is repaid in one payment on a collection date chosen by staff. Interest = amount × rate, a one-time charge for the whole period (not monthly).",
+                    caEnabled, { caEnabled = it },
+                )
+                if (loanOptions && caEnabled) {
+                    Grid(
+                        3,
+                        cell { Field("Default cash advance rate (%)", hint = "For the whole advance; editable per loan") { NumberInput(caRate, { caRate = it }) } },
+                        cell { Field("Default collection period (days)", hint = "Suggested collection date") { NumberInput(caDefaultDays, { caDefaultDays = it }, decimal = false) } },
+                        cell { Field("Longest cash advance (days)", hint = "Collection date limit, e.g. 30") { NumberInput(caMaxDays, { caMaxDays = it }, decimal = false) } },
+                    )
+                    Grid(
+                        2,
+                        cell {
+                            Field("Cash advance processing fee", hint = "Separate from the installment loan fee") {
+                                SelectField(caFeeType, listOf(Opt("none", "No fee"), Opt("percent", "Percent of amount"), Opt("fixed", "Fixed amount")), { caFeeType = it })
+                            }
+                        },
+                        cell {
+                            Field(if (caFeeType == "percent") "Fee (%)" else "Fee (₱)", hint = "Collected: ${if (repayment.str("charges_treatment") == "added") "added to the payment" else "deducted from the amount released"}") {
+                                NumberInput(caFeeValue, { caFeeValue = it }, enabled = caFeeType != "none")
+                            }
+                        },
+                    )
+                }
                 if (allowMultiple) {
                     Field("Maximum active loans per borrower", hint = "Counts active and defaulted loans plus confirmed applications not yet released (drafts are not counted)") {
                         NumberInput(maxActive, { maxActive = it }, decimal = false)

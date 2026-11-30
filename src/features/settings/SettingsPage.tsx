@@ -632,16 +632,35 @@ function SimplifiedSection({ value, settings }: { value: Settings['simplified'];
   const [v, setV] = useState(value)
   useEffect(() => setV(value), [value])
   const active = organization?.lending_mode === 'simplified'
+  // cash advance settings exist only once the server supports them (database update 024)
+  const loanOptions = 'cash_advance_enabled' in (value ?? {})
   const onSave = () => {
     if (!numberOk(v.default_term, 1, 360, true)) return toast.error('Default repayment period must be a whole number of months from 1 to 360')
     if (v.processing_fee_type !== 'none' && !numberOk(v.processing_fee_value, 0, v.processing_fee_type === 'percent' ? 50 : 1_000_000)) {
       return toast.error(v.processing_fee_type === 'percent' ? 'Fee percentage must be between 0 and 50' : 'Enter the fee amount')
     }
+    if (loanOptions && v.cash_advance_enabled !== false) {
+      if (!numberOk(v.cash_advance_rate ?? 5, 0, 100)) return toast.error('Cash advance rate must be between 0 and 100')
+      if (!numberOk(v.cash_advance_max_days ?? 60, 1, 365, true)) return toast.error('Longest cash advance must be 1 to 365 days')
+      if (!numberOk(v.cash_advance_default_days ?? 15, 1, Number(v.cash_advance_max_days ?? 60), true)) return toast.error('Default collection period must be between 1 day and the longest cash advance')
+      if ((v.cash_advance_fee_type ?? 'none') !== 'none' && !numberOk(v.cash_advance_fee_value ?? 0, 0, v.cash_advance_fee_type === 'percent' ? 50 : 1_000_000)) {
+        return toast.error(v.cash_advance_fee_type === 'percent' ? 'Cash advance fee must be between 0 and 50%' : 'Enter the cash advance fee amount')
+      }
+    }
     if (v.allow_multiple_loans && !numberOk(v.max_active_loans ?? 3, 1, 20, true)) {
       return toast.error('Maximum active loans per borrower must be a whole number from 1 to 20')
     }
+    const { cash_advance_enabled, cash_advance_rate, cash_advance_default_days, cash_advance_max_days, cash_advance_fee_type, cash_advance_fee_value, ...rest } = v
     void save('simplified', {
-      ...v,
+      ...rest,
+      ...(loanOptions ? {
+        cash_advance_enabled: cash_advance_enabled !== false,
+        cash_advance_rate: Number(cash_advance_rate ?? 5),
+        cash_advance_default_days: Number(cash_advance_default_days ?? 15),
+        cash_advance_max_days: Number(cash_advance_max_days ?? 60),
+        cash_advance_fee_type: cash_advance_fee_type ?? 'none',
+        cash_advance_fee_value: (cash_advance_fee_type ?? 'none') === 'none' ? 0 : Number(cash_advance_fee_value ?? 0),
+      } : {}),
       allow_multiple_loans: !!v.allow_multiple_loans,
       max_active_loans: Number(v.max_active_loans ?? 3),
       default_term: Number(v.default_term),
@@ -668,9 +687,10 @@ function SimplifiedSection({ value, settings }: { value: Settings['simplified'];
             <div><p className="text-xs text-muted-foreground">Method</p><p className="font-semibold">{settings.interest.default_method === 'flat' ? 'Flat' : 'Diminishing balance'}</p></div>
             <div><p className="text-xs text-muted-foreground">Payments (Repayment tab)</p><p className="font-semibold capitalize">{settings.repayment.default_frequency}</p></div>
           </div>
-          <Toggle label="Allow staff to change the interest rate per loan"
-            description="Off: every simplified loan uses the default rate above and the server rejects any other rate."
-            checked={v.allow_rate_override} onChange={(x) => setV({ ...v, allow_rate_override: x })} />
+          <div className="flex gap-2 rounded-lg bg-slate-50 p-3 text-xs text-slate-700">
+            <Info className="mt-0.5 size-4 shrink-0" />
+            The default rate is prefilled on every loan. The owner can agree a different rate for an individual loan; other staff need the "Change the interest rate per loan" permission (Users &amp; Staff). It never changes these settings or other loans, and the rate is locked once the agreement is signed.
+          </div>
           <Toggle label="Approve at creation when the user has approval rights"
             description="Owners and admins skip the separate review step. Segregation-of-duties rules in Repayment still apply."
             checked={v.approve_on_create} onChange={(x) => setV({ ...v, approve_on_create: x })} />
@@ -698,6 +718,33 @@ function SimplifiedSection({ value, settings }: { value: Settings['simplified'];
                 onChange={(e) => setV({ ...v, processing_fee_value: e.target.value as unknown as number })} />
             </Field>
           </div>
+          {loanOptions && <Toggle label="Offer cash advances (CA)"
+            description="A cash advance is repaid in one payment on a collection date chosen by staff. Interest = amount × rate, a one-time charge for the whole period (not monthly)."
+            checked={v.cash_advance_enabled !== false} onChange={(x) => setV({ ...v, cash_advance_enabled: x })} />}
+          {loanOptions && v.cash_advance_enabled !== false && (
+            <div className="grid gap-4 sm:grid-cols-3">
+              <Field label="Default cash advance rate (%)" hint="For the whole advance; editable per loan">
+                <Input className="h-10" inputMode="decimal" value={v.cash_advance_rate ?? 5} onChange={(e) => setV({ ...v, cash_advance_rate: e.target.value as unknown as number })} />
+              </Field>
+              <Field label="Default collection period (days)" hint="Suggested collection date">
+                <Input className="h-10" inputMode="numeric" value={v.cash_advance_default_days ?? 15} onChange={(e) => setV({ ...v, cash_advance_default_days: e.target.value as unknown as number })} />
+              </Field>
+              <Field label="Longest cash advance (days)" hint="Collection date limit, e.g. 30">
+                <Input className="h-10" inputMode="numeric" value={v.cash_advance_max_days ?? 60} onChange={(e) => setV({ ...v, cash_advance_max_days: e.target.value as unknown as number })} />
+              </Field>
+              <Field label="Cash advance processing fee" hint="Separate from the installment loan fee">
+                <NativeSelect value={v.cash_advance_fee_type ?? 'none'} onChange={(e) => setV({ ...v, cash_advance_fee_type: e.target.value as 'none' | 'fixed' | 'percent' })}>
+                  <option value="none">No fee</option>
+                  <option value="percent">Percent of amount</option>
+                  <option value="fixed">Fixed amount</option>
+                </NativeSelect>
+              </Field>
+              <Field label={v.cash_advance_fee_type === 'percent' ? 'Fee (%)' : 'Fee (₱)'} hint={`Collected: ${settings.repayment.charges_treatment === 'added' ? 'added to the payment' : 'deducted from the amount released'}`}>
+                <Input className="h-10" inputMode="decimal" disabled={(v.cash_advance_fee_type ?? 'none') === 'none'} value={v.cash_advance_fee_value ?? 0}
+                  onChange={(e) => setV({ ...v, cash_advance_fee_value: e.target.value as unknown as number })} />
+              </Field>
+            </div>
+          )}
           <div className="flex gap-2 rounded-lg bg-blue-50 p-3 text-xs text-blue-900">
             <Info className="mt-0.5 size-4 shrink-0" />
             Renewals deduct the borrower's outstanding balance (early-settlement payoff, Repayment tab) from the new loan and settle the previous loan in full when the new loan is released.

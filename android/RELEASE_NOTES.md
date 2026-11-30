@@ -3,6 +3,11 @@
 Each section is shown in the in-app update prompt (scripts/publish-android.mjs reads the section
 matching versionName in app/build.gradle.kts). Keep it short and in plain language.
 
+## 1.2
+• Cash advance (CA): one payment on a collection date you choose (15–30+ days); the one-time interest and total payable are calculated automatically.
+• The interest rate is prefilled from Settings; the owner (and staff with permission) can change it for an individual loan before it is signed.
+• The co-maker is optional; without one, the agreement leaves out the co-maker section and signature.
+
 ## 1.1
 • Full-screen layout: status bar, navigation buttons and the New loan button display correctly.
 • Several active loans per borrower: create an additional loan or renew only the loan you choose (turn it on in Settings).

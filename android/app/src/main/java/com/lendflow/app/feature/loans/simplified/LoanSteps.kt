@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.sp
 import com.lendflow.app.app.AppState
 import com.lendflow.app.data.Row
 import com.lendflow.app.data.bool
+import com.lendflow.app.data.boolOrNull
 import com.lendflow.app.data.int
 import com.lendflow.app.data.intOrNull
 import com.lendflow.app.data.num
@@ -74,6 +75,7 @@ import com.lendflow.app.feature.loans.ScheduleTable
 import com.lendflow.app.ui.components.Btn
 import com.lendflow.app.ui.components.BtnVariant
 import com.lendflow.app.ui.components.CheckboxRow
+import com.lendflow.app.ui.components.DateField
 import com.lendflow.app.ui.components.ErrorState
 import com.lendflow.app.ui.components.Field
 import com.lendflow.app.ui.components.KV
@@ -103,8 +105,14 @@ import com.lendflow.app.util.trimNumber
 internal fun LoanStep(
     type: String,
     s: SimplifiedState,
-    allowOverride: Boolean,
     borrowerName: String,
+    /** existing borrower: their co-maker on file (null = none) */
+    coMakerName: String?,
+    /** new borrower: the co-maker entered on the borrower step (blank = none) */
+    newBorrowerCoMaker: String?,
+    /** the backend supports cash advances, per-loan co-maker and rate permissions */
+    loanOptions: Boolean,
+    canChangeRate: Boolean,
     preview: Row?,
     previewError: String?,
     fetching: Boolean,
@@ -122,18 +130,76 @@ internal fun LoanStep(
     val enabled = FREQUENCIES.filter { it.value in allowed || it.value == defaultFreq }
     val n = s.term.trim().toDoubleOrNull()
     var scheduleOpen by remember { mutableStateOf(false) }
+    val caEnabled = loanOptions && fee.boolOrNull("cash_advance_enabled") != false
+    val ca = loanOptions && s.loanType == "cash_advance"
+    val caFee = when (fee.strOrNull("cash_advance_fee_type")) {
+        "percent" -> "${trimNumber(fee.num("cash_advance_fee_value"), 4)}% fee"
+        "fixed" -> "${peso(fee.num("cash_advance_fee_value"))} fee"
+        else -> "no fee"
+    }
+    val maxDays = fee.intOrNull("cash_advance_max_days") ?: 60
+    val caDays = s.collectionDate?.let { daysFromToday(it) }
+    val settingsRate = if (ca) fee.numOrNull("cash_advance_rate") ?: 5.0 else interest.num("default_rate")
+    fun setType(t: String) {
+        if (t == s.loanType) return
+        s.loanType = t
+        // each loan type starts from its own default rate; staff may change it for this loan
+        s.rate = trimNumber(if (t == "cash_advance") fee.numOrNull("cash_advance_rate") ?: 5.0 else interest.num("default_rate"), 4)
+        if (t == "cash_advance" && s.collectionDate == null) s.collectionDate = isoPlusDays((fee.intOrNull("cash_advance_default_days") ?: 15).toLong())
+    }
 
     MainAside(
         asideWidth = 400.dp,
         main = {
             Panel(title = when (type) { "renewal" -> "New loan details"; "additional" -> "Additional loan details"; else -> "Loan details" }, description = if (borrowerName.isNotBlank()) "For $borrowerName" else null) {
                 Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    if (caEnabled) {
+                        Field("Loan type") {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                listOf(Triple("installment", "Installment loan", "Paid in installments"), Triple("cash_advance", "Cash advance (CA)", "One payment on a date")).forEach { (v, label, sub) ->
+                                    val on = s.loanType == v
+                                    val shape = RoundedCornerShape(8.dp)
+                                    Column(
+                                        Modifier.weight(1f).clip(shape).background(if (on) LF.Blue50 else Color.White)
+                                            .border(2.dp, if (on) LF.Blue else LF.Slate200, shape).clickable { setType(v) }.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    ) {
+                                        Text(label, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = if (on) LF.Navy else LF.Foreground)
+                                        Text(sub, fontSize = 12.sp, color = LF.MutedForeground)
+                                    }
+                                }
+                            }
+                        }
+                    }
                     Cols(listOf({
-                        Field(if (type == "renewal") "New loan amount (₱)" else "Loan amount (₱)", required = true) {
-                            MoneyInput(s.principal, { s.principal = it }, placeholder = "20,000.00")
+                        Field(if (ca) "Cash advance amount (₱)" else if (type == "renewal") "New loan amount (₱)" else "Loan amount (₱)", required = true) {
+                            MoneyInput(s.principal, { s.principal = it }, placeholder = if (ca) "5,000.00" else "20,000.00")
                         }
                     }, {}))
-                    if (enabled.size > 1) {
+                    if (ca) {
+                        val bad = caDays != null && (caDays < 1 || caDays > maxDays)
+                        Field(
+                            "Collection date", required = true,
+                            error = if (bad) "Choose a date 1 to $maxDays days from today" else null,
+                            hint = if (caDays != null) "$caDays day${if (caDays == 1L) "" else "s"} from today · the whole amount is collected on this date (up to $maxDays days)" else "Within $maxDays days",
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                DateField(s.collectionDate ?: "", { s.collectionDate = it.ifBlank { null } }, minDate = isoPlusDays(1), maxDate = isoPlusDays(maxDays.toLong()))
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    listOf(7, 15, 30).filter { it <= maxDays }.forEach { d ->
+                                        val on = caDays == d.toLong()
+                                        val shape = RoundedCornerShape(8.dp)
+                                        Box(
+                                            Modifier.height(40.dp).clip(shape).background(if (on) LF.Blue50 else Color.White)
+                                                .border(2.dp, if (on) LF.Blue else LF.Slate200, shape).clickable { s.collectionDate = isoPlusDays(d.toLong()) }
+                                                .padding(horizontal = 14.dp),
+                                            contentAlignment = Alignment.Center,
+                                        ) { Text("$d days", fontSize = 14.sp, fontWeight = FontWeight.Medium) }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (!ca && enabled.size > 1) {
                         Field("Collection / payment frequency") {
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 enabled.forEach { f ->
@@ -150,29 +216,39 @@ internal fun LoanStep(
                             }
                         }
                     }
-                    if (freq == "semimonthly") {
+                    if (!ca && freq == "semimonthly") {
                         PayDaysPicker(value = s.payDays, onChange = { s.payDays = it }, firstDue = s.firstDue, onFirstDueChange = { s.firstDue = it })
                     }
-                    if (freq == "monthly" || freq == "weekly" || freq == "daily") {
+                    if (!ca && (freq == "monthly" || freq == "weekly" || freq == "daily")) {
                         key(freq) { CollectionDatePicker(frequency = freq, value = s.firstDue, onChange = { s.firstDue = it }) }
                     }
-                    Cols(listOf({
+                    Cols(listOf(if (ca) ({}) else ({
                         val bad = s.term != "" && !(n != null && n % 1.0 == 0.0 && n >= 1 && n <= 360)
                         Field(
                             "Repayment period (months)", required = true,
                             error = if (bad) "Enter a whole number of months from 1 to 360" else null,
                             hint = installmentsHint(freq, n, preview),
                         ) { NumberInput(s.term, { s.term = it }, decimal = false) }
-                    }, {
+                    }), {
                         val per = mapOf("daily" to "day", "weekly" to "week", "monthly" to "month", "yearly" to "year")[interest.strOrNull("default_rate_period") ?: "monthly"]
-                        Field("Interest rate (%)", hint = if (allowOverride) "Prefilled from your business settings; your settings allow changing it." else "Fixed by your business settings") {
+                        val rv = s.rate.toDoubleOrNull()
+                        Field(
+                            if (ca) "Interest (%) — one-time" else "Interest rate (%)",
+                            hint = when {
+                                ca -> "One-time interest for the whole ${caDays ?: "…"}-day period — not a monthly rate. Business setting: ${trimNumber(settingsRate, 4)}%." +
+                                    if (canChangeRate) " A different rate applies to this loan only." else ""
+                                canChangeRate -> "Your business setting is ${trimNumber(settingsRate, 4)}%. A different rate applies to this loan only."
+                                else -> "Set by your business settings. Only the owner or staff allowed to change the interest rate can change it."
+                            },
+                            error = if (canChangeRate && s.rate.isNotEmpty() && (rv == null || rv < 0 || rv > 100)) "Enter a rate from 0 to 100" else null,
+                        ) {
                             TextInput(
-                                s.rate, { t -> s.rate = t.filter { it.isDigit() || it == '.' } },
-                                readOnly = !allowOverride, keyboardType = KeyboardType.Decimal,
+                                if (canChangeRate) s.rate else trimNumber(settingsRate, 4), { t -> s.rate = t.filter { it.isDigit() || it == '.' } },
+                                readOnly = !canChangeRate, keyboardType = KeyboardType.Decimal,
                                 trailing = {
                                     Row(Modifier.padding(end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        if (!allowOverride) Icon(Icons.Default.Lock, null, Modifier.size(14.dp), tint = LF.MutedForeground)
-                                        Text(" per $per", fontSize = 12.sp, color = LF.MutedForeground)
+                                        if (!canChangeRate) Icon(Icons.Default.Lock, null, Modifier.size(14.dp), tint = LF.MutedForeground)
+                                        Text(if (ca) " one-time, whole period" else " per $per", fontSize = 12.sp, color = LF.MutedForeground)
                                     }
                                 },
                             )
@@ -186,17 +262,31 @@ internal fun LoanStep(
                             else -> "no processing fee"
                         }
                         Text(
-                            "${METHOD_LABEL[interest.strOrNull("default_method") ?: "flat"] ?: ""} · $feeText",
+                            if (ca) "One-time interest · $caFee" else "${METHOD_LABEL[interest.strOrNull("default_method") ?: "flat"] ?: ""} · $feeText",
                             Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(6.dp)).background(LF.Slate50)
                                 .border(1.dp, LF.Border, RoundedCornerShape(6.dp)).padding(horizontal = 12.dp, vertical = 14.dp),
                             fontSize = 14.sp, color = LF.MutedForeground,
                         )
                     }
                 }
+                if (coMakerName != null) {
+                    CheckboxRow(
+                        s.includeCoMaker, { s.includeCoMaker = it },
+                        "Include co-maker $coMakerName in this loan",
+                        Modifier.padding(top = 8.dp),
+                        description = "Untick to make the loan without a co-maker: the co-maker section and signature are left out of the agreement.",
+                    )
+                } else {
+                    Text(
+                        if (!newBorrowerCoMaker.isNullOrBlank()) "Co-maker: $newBorrowerCoMaker (signs the agreement)." else "No co-maker — the agreement is signed by the borrower and the lender only.",
+                        Modifier.padding(top = 12.dp), fontSize = 12.sp, color = LF.MutedForeground,
+                    )
+                }
                 Row(Modifier.padding(top = 12.dp)) {
                     Icon(Icons.Default.VerifiedUser, null, Modifier.size(16.dp), tint = LF.Teal600)
                     Text(
-                        "Interest, fees, penalties and the schedule come from your business settings and are computed on the server.",
+                        (if (ca) "Total payable = amount + one-time interest (amount × rate), in one payment on the collection date. " else "") +
+                            "Fees, penalties and the schedule follow your business settings; every figure is computed on the server.",
                         Modifier.padding(start = 8.dp), fontSize = 12.sp, color = LF.MutedForeground,
                     )
                 }
@@ -225,13 +315,13 @@ internal fun LoanStep(
                             Modifier.fillMaxWidth().clip(shape).border(1.dp, LF.Border, shape).clickable { scheduleOpen = !scheduleOpen }.padding(horizontal = 12.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text("Payment schedule (${preview.objs("schedule").size} payments)", Modifier.weight(1f), fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                            Text("Payment schedule (${preview.objs("schedule").size} payment${if (preview.objs("schedule").size == 1) "" else "s"})", Modifier.weight(1f), fontSize = 14.sp, fontWeight = FontWeight.Medium)
                             Icon(if (scheduleOpen) Icons.Default.ExpandLess else Icons.Default.ExpandMore, null, Modifier.size(16.dp), tint = LF.MutedForeground)
                         }
                         if (scheduleOpen) ScheduleTable(preview.objs("schedule"), 320.dp)
                     }
                     else -> Text(
-                        "Enter the amount and repayment period to see the computation.",
+                        if (ca) "Enter the amount and the collection date to see the computation." else "Enter the amount and repayment period to see the computation.",
                         Modifier.fillMaxWidth().padding(vertical = 24.dp), fontSize = 14.sp, color = LF.MutedForeground, textAlign = TextAlign.Center,
                     )
                 }
@@ -259,6 +349,7 @@ private fun installmentsHint(freq: String, months: Double?, preview: Row?): Stri
 @Composable
 internal fun ComputationFigures(p: Row) {
     val s = p.obj("summary")
+    if (s.str("loan_type") == "cash_advance") return CashAdvanceFigures(p)
     val ratePeriod = s.str("rate_period")
     val monthly = s.numOrNull("monthly_rate_pct") ?: if (ratePeriod == "monthly") s.numOrNull("interest_rate") else null
     val freq = s.str("repayment_frequency")
@@ -268,7 +359,7 @@ internal fun ComputationFigures(p: Row) {
         "Monthly interest rate" to (
             if (monthly != null) "${trimNumber(monthly, 4)}% per month" +
                 (if (ratePeriod != "monthly") " (${trimNumber(s.num("interest_rate"), 4)}% per ${ratePeriod.replaceFirst("ly", "")})" else "") +
-                (if (p.bool("rate_overridden")) " (override)" else "")
+                (if (p.bool("rate_overridden")) " (this loan only)" else "")
             else "${trimNumber(s.num("interest_rate"), 4)}% per $ratePeriod"
             ),
         "Total interest" to peso(s.num("total_interest")),
@@ -302,6 +393,45 @@ internal fun ComputationFigures(p: Row) {
 }
 
 @Composable
+private fun CashAdvanceFigures(p: Row) {
+    val s = p.obj("summary")
+    val days = s.int("term_days")
+    val rows = listOf(
+        "Amount advanced" to peso(s.num("principal")),
+        "Interest rate" to "${trimNumber(s.num("interest_rate"), 4)}% one-time for the $days-day period (not monthly)" + if (p.bool("rate_overridden")) " · this loan only" else "",
+        "One-time interest" to peso(s.num("total_interest")),
+        "Fees & charges" to (if (s.num("total_charges") > 0) "${peso(s.num("total_charges"))} (${if (s.str("charges_treatment") == "added") "added" else "deducted"})" else "None"),
+        "Total amount payable" to peso(s.num("total_repayment")),
+        "Term" to "$days day${if (days == 1) "" else "s"}",
+        "Collection date" to fmtDate(s.strOrNull("first_due_date")),
+        "Monthly equivalent (comparison only)" to "${trimNumber(s.num("eir_monthly_pct"), 2)}% per month",
+    )
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(LF.Navy).padding(16.dp)) {
+            Text("CASH ADVANCE · ONE PAYMENT ON ${fmtDate(s.strOrNull("first_due_date")).uppercase()}", fontSize = 12.sp, color = Color.White.copy(alpha = 0.6f), letterSpacing = 0.5.sp)
+            Text(peso(s.num("total_repayment")), fontSize = 30.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+            Text("Partial payments are accepted until it is fully paid", fontSize = 12.sp, color = Color.White.copy(alpha = 0.6f))
+        }
+        val shape = RoundedCornerShape(12.dp)
+        Column(Modifier.fillMaxWidth().clip(shape).border(1.dp, LF.Border, shape)) {
+            rows.forEachIndexed { i, (k, v) ->
+                if (i > 0) HorizontalDivider(color = LF.Border)
+                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.Top) {
+                    Text(k, Modifier.weight(1f).padding(end = 12.dp), fontSize = 14.sp, color = LF.MutedForeground)
+                    Text(v, Modifier.weight(1f), fontSize = 14.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.End)
+                }
+            }
+        }
+    }
+}
+
+/** yyyy-mm-dd of today + n days (device clock; the server checks the business date) */
+internal fun isoPlusDays(n: Long): String = java.time.LocalDate.now().plusDays(n).toString()
+internal fun daysFromToday(iso: String): Long? = try {
+    java.time.temporal.ChronoUnit.DAYS.between(java.time.LocalDate.now(), java.time.LocalDate.parse(iso))
+} catch (_: Exception) { null }
+
+@Composable
 internal fun RenewalTable(p: Row) {
     val s = p.obj("summary")
     val deducted = if (s.str("charges_treatment") == "deducted") s.num("total_charges") else 0.0
@@ -332,6 +462,7 @@ internal fun ReviewStep(
     /** entries changed since the draft was saved */
     dirty: Boolean,
     busy: Boolean,
+    includeCoMaker: Boolean,
     onBack: () -> Unit,
     onNext: () -> Unit,
     finalize: suspend () -> Unit,
@@ -373,12 +504,16 @@ internal fun ReviewStep(
                     KV("Company / employer", draft.employer),
                     KV("ID", "${draft.id_type} · ${draft.id_number}"),
                     KV("Uploads", listOfNotNull(files.photo?.let { "Photo" }, files.id?.let { "ID" }, files.atm?.let { "ATM card" }).joinToString(", ")),
-                    KV("Co-maker", "${draft.co_name} (${draft.co_relationship}) · ${phMobile(normalizePhMobile(draft.co_mobile))}${if (draft.co_address.isNotEmpty()) " · ${draft.co_address}" else ""}"),
+                    KV("Co-maker", if (draft.hasCoMaker) "${draft.co_name} (${draft.co_relationship}) · ${phMobile(normalizePhMobile(draft.co_mobile))}${if (draft.co_address.isNotEmpty()) " · ${draft.co_address}" else ""}" else "None"),
                 ) else listOf(
                     KV("Address", sb.strOrNull("address")?.ifBlank { null } ?: "—"),
                     KV("Contact number", phMobile(sb.strOrNull("mobile_number"))),
                     KV("Company / employer", sb.strOrNull("employer_name")?.ifBlank { null } ?: "—"),
-                    KV("Co-maker", if (coMaker != null) "${coMaker.str("full_name")}${coMaker.strOrNull("relationship")?.let { " ($it)" } ?: ""}" else "—"),
+                    KV("Co-maker", when {
+                        coMaker != null && includeCoMaker -> "${coMaker.str("full_name")}${coMaker.strOrNull("relationship")?.let { " ($it)" } ?: ""}"
+                        coMaker != null -> "None for this loan (${coMaker.str("full_name")} on file)"
+                        else -> "None"
+                    }),
                 )
                 KeyValue(items, columns = 2, modifier = Modifier.padding(top = 16.dp))
             }
@@ -446,7 +581,8 @@ internal fun ReviewStep(
                         Text("BORROWER RECEIVES", fontSize = 12.sp, color = Color.White.copy(alpha = 0.6f), letterSpacing = 0.5.sp)
                         Text(peso(preview.num("net_release")), fontSize = 30.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
                         Text(
-                            "${paymentLabel(s.str("repayment_frequency"))} ${peso(s.num("installment_amount"))} × ${s.int("installment_count")}",
+                            if (s.str("loan_type") == "cash_advance") "One payment of ${peso(s.num("total_repayment"))} on ${fmtDate(s.strOrNull("first_due_date"))}"
+                            else "${paymentLabel(s.str("repayment_frequency"))} ${peso(s.num("installment_amount"))} × ${s.int("installment_count")}",
                             fontSize = 12.sp, color = Color.White.copy(alpha = 0.6f),
                         )
                     }

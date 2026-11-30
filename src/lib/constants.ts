@@ -129,6 +129,7 @@ export const PERMISSIONS: { key: string; label: string; group: string }[] = [
   { key: 'loans.release', label: 'Release funds (activate)', group: 'Loans' },
   { key: 'loans.cancel', label: 'Cancel loans', group: 'Loans' },
   { key: 'loans.manage', label: 'Reschedule, default, close loans', group: 'Loans' },
+  { key: 'loans.override_rate', label: 'Change the interest rate per loan', group: 'Loans' },
   { key: 'agreements.view', label: 'View agreements', group: 'Agreements' },
   { key: 'agreements.generate', label: 'Generate agreements & signing links', group: 'Agreements' },
   { key: 'agreements.sign_lender', label: 'Sign as lender', group: 'Agreements' },

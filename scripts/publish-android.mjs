@@ -66,11 +66,28 @@ const updated = auth.replace(/export const ANDROID_APP = \{[^}]*\}/,
 if (updated === auth && !auth.includes(`/downloads/${file}`)) throw new Error('ANDROID_APP not found in AuthPages.tsx')
 writeFileSync(authPath, updated)
 
+const removed = []
 if (!args.includes('--keep-old')) {
   for (const f of readdirSync(path.join(root, 'public/downloads'))) {
-    if (/^LendFlow-v.+\.apk$/.test(f) && f !== file) unlinkSync(path.join(root, 'public/downloads', f))
+    if (/^LendFlow-v.+\.apk$/.test(f) && f !== file) { unlinkSync(path.join(root, 'public/downloads', f)); removed.push(f) }
   }
 }
+
+// Old download links keep working: every earlier APK URL, and the stable /downloads/LendFlow.apk,
+// redirect to the new file (otherwise the site would serve a missing APK as a 404).
+const vercelPath = path.join(root, 'vercel.json')
+const vercel = JSON.parse(readFileSync(vercelPath, 'utf8'))
+const isApkRedirect = (r) => /^\/downloads\/LendFlow(-v[^/]+)?\.apk$/.test(r.source)
+const sources = new Set(['/downloads/LendFlow.apk'])
+for (const r of vercel.redirects ?? []) if (isApkRedirect(r)) sources.add(r.source)
+for (const f of removed) sources.add(`/downloads/${f}`)
+if (previous?.url) sources.add(previous.url)
+sources.delete(`/downloads/${file}`)
+vercel.redirects = [
+  ...(vercel.redirects ?? []).filter((r) => !isApkRedirect(r)),
+  ...[...sources].sort().map((source) => ({ source, destination: `/downloads/${file}`, permanent: false })),
+]
+writeFileSync(vercelPath, JSON.stringify(vercel, null, 2) + '\n')
 
 console.log(`Published LendFlow ${versionName} (versionCode ${versionCode}, ${(latest.size / 1048576).toFixed(1)} MB)`)
 console.log(`  public/downloads/${file}\n  public/downloads/latest.json  sha256 ${sha256}\n  minVersionCode ${minVersionCode}`)

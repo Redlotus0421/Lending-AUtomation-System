@@ -92,7 +92,7 @@ export default function LoanDetailPage() {
     <div>
       <PageHeader
         back={<button onClick={() => navigate(-1)} className="mb-2 inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"><ArrowLeft className="size-3.5" /> Back</button>}
-        title={<span className="flex flex-wrap items-center gap-2">{loan.loan_number} <LoanStatusBadge status={s} />{loan.lending_mode === 'simplified' && <Pill tone="teal" dot={false}>Simplified</Pill>}</span>}
+        title={<span className="flex flex-wrap items-center gap-2">{loan.loan_number} <LoanStatusBadge status={s} />{loan.lending_mode === 'simplified' && <Pill tone="teal" dot={false}>Simplified</Pill>}{loan.loan_type === 'cash_advance' && <Pill tone="violet" dot={false}>Cash advance</Pill>}</span>}
         description={<><Link to={`/borrowers/${loan.borrower_id}`} className="font-medium text-foreground hover:underline">{loan.borrower_name}</Link> · {loan.borrower_code} · {peso(loan.principal)} · {METHOD_LABEL[loan.interest_method]} {rateLabel(loan.interest_rate, loan.rate_period)}</>}
         actions={
           <>

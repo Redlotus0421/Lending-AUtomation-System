@@ -5,7 +5,7 @@ import type { TransactionType } from '@/services/simplified'
 const OPTIONS: { t: TransactionType; icon: React.ReactNode; title: string; desc: string; points: string[] }[] = [
   {
     t: 'new', icon: <UserPlus className="size-6" />, title: 'New loan', desc: 'First loan of a new borrower.',
-    points: ['Register the borrower with photo, ID and ATM card', 'Add the co-maker', 'Enter amount and duration — the rate is automatic'],
+    points: ['Register the borrower with photo, ID and ATM card', 'Add a co-maker (optional)', 'Installment loan or cash advance — rate prefilled, editable'],
   },
   {
     t: 'renewal', icon: <RefreshCw className="size-6" />, title: 'Reloan / Renew', desc: 'Another loan for a registered borrower.',
