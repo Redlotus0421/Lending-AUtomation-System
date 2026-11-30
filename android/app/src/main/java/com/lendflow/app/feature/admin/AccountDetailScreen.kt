@@ -352,7 +352,7 @@ private fun LendingModePanel(org: Row) {
             title = "Switch $name to ${target.label}?",
             onDismiss = { confirm = false },
             message = if (mode == "simplified")
-                "All users will create loans with the simplified New Loan / Reloan-Renew workflow, using the interest rate and fees in the business settings. Existing loans are not changed."
+                "All users will create loans with the simplified New Loan / Reloan-Renew workflow, with the interest rate and fees prefilled from the business settings. Existing loans are not changed."
             else "All users will create loans with the comprehensive workflow. Existing simplified loans keep their terms and continue through approval, signing and release.",
             confirmText = "Switch to ${target.label}",
             successMessage = "$name now uses ${target.label}",

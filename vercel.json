@@ -6,17 +6,22 @@
   "redirects": [
     {
       "source": "/downloads/LendFlow-v1.0.apk",
-      "destination": "/downloads/LendFlow-v1.2.apk",
+      "destination": "/downloads/LendFlow-v1.3.apk",
       "permanent": false
     },
     {
       "source": "/downloads/LendFlow-v1.1.apk",
-      "destination": "/downloads/LendFlow-v1.2.apk",
+      "destination": "/downloads/LendFlow-v1.3.apk",
+      "permanent": false
+    },
+    {
+      "source": "/downloads/LendFlow-v1.2.apk",
+      "destination": "/downloads/LendFlow-v1.3.apk",
       "permanent": false
     },
     {
       "source": "/downloads/LendFlow.apk",
-      "destination": "/downloads/LendFlow-v1.2.apk",
+      "destination": "/downloads/LendFlow-v1.3.apk",
       "permanent": false
     }
   ],

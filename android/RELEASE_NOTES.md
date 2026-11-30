@@ -3,6 +3,11 @@
 Each section is shown in the in-app update prompt (scripts/publish-android.mjs reads the section
 matching versionName in app/build.gradle.kts). Keep it short and in plain language.
 
+## 1.3
+• Clearer loan computation: loan amount, processing fee, net amount released, interest and total repayment are shown before you save.
+• Updated wording: the co-maker is optional and the interest rate is prefilled from Settings and can be changed per loan.
+• Same terms as the web app for cash advances, renewals and additional loans.
+
 ## 1.2
 • Cash advance (CA): one payment on a collection date you choose (15–30+ days); the one-time interest and total payable are calculated automatically.
 • The interest rate is prefilled from Settings; the owner (and staff with permission) can change it for an individual loan before it is signed.

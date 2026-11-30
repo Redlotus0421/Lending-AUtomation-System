@@ -531,7 +531,7 @@ export default function SimplifiedLoanPage() {
     <div className="mx-auto max-w-6xl">
       <PageHeader
         title={title}
-        description={<span className="inline-flex flex-wrap items-center gap-2">Simplified lending <Pill tone="teal" dot={false}>Rate {trimNumber(settings.interest.default_rate, 4)}% / {settings.interest.default_rate_period}</Pill> <span className="text-muted-foreground">Rates and fees follow your business settings; every figure is computed on the server.</span></span>}
+        description={<span className="inline-flex flex-wrap items-center gap-2">Simplified lending <Pill tone="teal" dot={false}>Rate {trimNumber(settings.interest.default_rate, 4)}% / {settings.interest.default_rate_period}</Pill> <span className="text-muted-foreground">Rates and fees are prefilled from your business settings; every figure is computed on the server.</span></span>}
         back={
           // inside the wizard, Back is the previous step (never an unexpected jump out of the page)
           <button disabled={busy} onClick={() => (prevStep && !locked ? back(prevStep) : navigate(-1))} className="mb-2 inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground disabled:opacity-50">
@@ -1162,7 +1162,7 @@ function LoanStep({ txn, principal, setPrincipal, term, setTerm, rate, setRate, 
               </p>
             )}
           </div>
-          <p className="mt-3 flex gap-2 text-xs text-muted-foreground"><ShieldCheck className="size-4 shrink-0 text-teal-600" /> {ca ? 'Total payable = amount + one-time interest (amount × rate), in one payment on the collection date. ' : ''}Fees, penalties and the schedule follow your business settings; every figure is computed on the server.</p>
+          <p className="mt-3 flex gap-2 text-xs text-muted-foreground"><ShieldCheck className="size-4 shrink-0 text-teal-600" /> {ca ? 'Total repayment = amount + one-time interest (amount × rate), in one payment on the collection date. ' : ''}Fees, penalties and the schedule follow your business settings; every figure is computed on the server.</p>
         </Panel>
         <div className="flex gap-2 rounded-xl border bg-white p-3">
           <Button type="button" variant="outline" className="h-12" onClick={onBack}><ArrowLeft /> Back</Button>
@@ -1208,18 +1208,36 @@ function installmentsHint(freq: string, months: number, preview: SimplifiedPrevi
   return `${FREQUENCY_LABEL[freq] ?? freq} payments on every due date within ${months} month${months === 1 ? '' : 's'}`
 }
 
+/**
+ * Fee and release lines shared by the installment and cash-advance computations (same labels as the Android app):
+ * processing fee, other charges, renewed-loan deduction and the net amount released to the borrower.
+ */
+function releaseRows(p: SimplifiedPreview, addedLabel: string): [string, string][] {
+  const s = p.summary
+  const how = s.charges_treatment === 'added' ? addedLabel : 'deducted'
+  const fee = toNumber(s.processing_fee)
+  const other = Math.max(0, toNumber(s.total_charges) - fee)
+  const renewal = toNumber(p.renewal_deduction)
+  return [
+    ['Processing fee', fee > 0 ? `${peso(fee)} (${how})` : 'None'],
+    ...(other > 0.005 ? [['Other charges', `${peso(other)} (${how})`] as [string, string]] : []),
+    ...(renewal > 0.005 ? [['Less: renewed loan balance', `−${peso(renewal)}`] as [string, string]] : []),
+    ['Net amount released', peso(p.net_release)],
+  ]
+}
+
 function ComputationFigures({ p }: { p: SimplifiedPreview }) {
   const s = p.summary
   if (s.loan_type === 'cash_advance') return <CashAdvanceFigures p={p} />
   const monthly = s.monthly_rate_pct ?? (s.rate_period === 'monthly' ? s.interest_rate : null)
   const rows: [string, string][] = [
-    ['Principal amount', peso(s.principal)],
-    ['Monthly interest rate', monthly != null
+    ['Loan amount', peso(s.principal)],
+    ['Interest rate', monthly != null
       ? `${trimNumber(monthly, 4)}% per month${s.rate_period !== 'monthly' ? ` (${trimNumber(s.interest_rate, 4)}% per ${s.rate_period.replace('ly', '')})` : ''}${p.rate_overridden ? ' (this loan only)' : ''}`
       : `${trimNumber(s.interest_rate, 4)}% per ${s.rate_period}`],
     ['Total interest', peso(s.total_interest)],
-    ['Fees & charges', toNumber(s.total_charges) > 0 ? `${peso(s.total_charges)} (${s.charges_treatment === 'added' ? 'added to installments' : 'deducted'})` : 'None'],
-    ['Total repayment amount', peso(s.total_repayment)],
+    ...releaseRows(p, 'added to installments'),
+    ['Total repayment', peso(s.total_repayment)],
     ['Repayment period', s.term_months ? `${s.term_months} month${s.term_months === 1 ? '' : 's'}` : s.duration_label],
     ['Number of installments', `${s.installment_count} · ${FREQUENCY_LABEL[s.repayment_frequency] ?? s.repayment_frequency}`],
     ['Payment dates', `${fmtDate(s.first_due_date)} – ${fmtDate(s.last_due_date)}`],
@@ -1246,11 +1264,11 @@ function ComputationFigures({ p }: { p: SimplifiedPreview }) {
 function CashAdvanceFigures({ p }: { p: SimplifiedPreview }) {
   const s = p.summary
   const rows: [string, string][] = [
-    ['Amount advanced', peso(s.principal)],
+    ['Cash advance amount', peso(s.principal)],
     ['Interest rate', `${trimNumber(s.interest_rate, 4)}% one-time for the ${s.term_days}-day period (not monthly)${p.rate_overridden ? ' · this loan only' : ''}`],
     ['One-time interest', peso(s.total_interest)],
-    ['Fees & charges', toNumber(s.total_charges) > 0 ? `${peso(s.total_charges)} (${s.charges_treatment === 'added' ? 'added' : 'deducted'})` : 'None'],
-    ['Total amount payable', peso(s.total_repayment)],
+    ...releaseRows(p, 'added to the payment'),
+    ['Total repayment', peso(s.total_repayment)],
     ['Term', `${s.term_days} day${s.term_days === 1 ? '' : 's'}`],
     ['Collection date', fmtDate(s.first_due_date)],
     ['Monthly equivalent (comparison only)', `${trimNumber(s.eir_monthly_pct ?? 0, 2)}% per month`],
@@ -1280,7 +1298,7 @@ function RenewalTable({ p }: { p: SimplifiedPreview }) {
   const loans = p.renewal?.loans ?? []
   return (
     <NetReleaseTable principal={s.principal} deductedCharges={deducted} previousBalance={p.renewal_deduction}
-      previousLabel={`Less: existing outstanding balance${loans.length ? ` (${loans.map((l) => l.loan_number).join(', ')})` : ''}`}
+      previousLabel={`Less: renewed loan balance${loans.length ? ` (${loans.map((l) => l.loan_number).join(', ')})` : ''}`}
       netRelease={p.net_release}
       footnote={toNumber(p.renewal_deduction) > 0
         ? `Amount deducted: ${peso(p.renewal_deduction)}. The previous loan is settled in full when this loan is released.`
@@ -1388,7 +1406,7 @@ function ReviewStep({ txn, isNewBorrower, preview, fresh, fetching, refetch, dra
             <ol className="space-y-1.5 text-xs text-muted-foreground">
               <li>1. The {isNewBorrower && !saved ? 'borrower is registered and the ' : ''}loan is saved as a <b>draft</b> — nobody can sign it yet.</li>
               <li>2. The agreement is generated from your template for review.</li>
-              <li>3. You confirm the loan and the agreement; then the borrower and co-maker sign (in person or by link).</li>
+              <li>3. You confirm the loan and the agreement; then the borrower — and the co-maker, if included — sign in person or by link.</li>
             </ol>
             {saved && !dirty ? (
               <Button className="h-12 w-full text-base" disabled={working} onClick={onNext}>Continue to agreement <ArrowRight /></Button>

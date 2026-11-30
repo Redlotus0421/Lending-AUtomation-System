@@ -93,7 +93,7 @@ val LENDING_MODES = listOf(
     ),
     LendingModeInfo(
         "simplified", "Simplified Lending", Icons.Default.Bolt,
-        "A fast New Loan / Reloan-Renew flow. Staff enter only the amount and duration; rates and fees follow the business settings.",
+        "A fast New Loan / Reloan-Renew flow. Staff enter the amount and duration; rates and fees are prefilled from the business settings.",
         listOf("Quick borrower registration", "Automatic outstanding-balance deduction on renewal", "In-person signature on the device"),
     ),
 )

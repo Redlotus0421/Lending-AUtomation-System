@@ -28,7 +28,7 @@ export const LENDING_MODES: { value: LendingMode; label: string; icon: React.Rea
   },
   {
     value: 'simplified', label: 'Simplified Lending', icon: <Zap className="size-5" />,
-    description: 'A fast New Loan / Reloan-Renew flow. Staff enter only the amount and duration; rates and fees follow the business settings.',
+    description: 'A fast New Loan / Reloan-Renew flow. Staff enter the amount and duration; rates and fees are prefilled from the business settings.',
     points: ['Quick borrower registration', 'Automatic outstanding-balance deduction on renewal', 'In-person signature on the device'],
   },
 ]

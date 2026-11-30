@@ -175,7 +175,7 @@ private fun RenewalNetRelease(principal: Double, deductedCharges: Double, previo
             }
         }
         Row(Modifier.fillMaxWidth().background(LF.Navy).padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Net amount to release", Modifier.weight(1f), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+            Text("Net amount released", Modifier.weight(1f), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
             Text(peso(netRelease), fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
         }
     }
