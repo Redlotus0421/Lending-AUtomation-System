@@ -76,7 +76,6 @@ import com.lendflow.app.feature.loans.PayDaysPicker
 import com.lendflow.app.feature.loans.ScheduleTable
 import com.lendflow.app.ui.components.Btn
 import com.lendflow.app.ui.components.BtnVariant
-import com.lendflow.app.ui.components.CheckboxRow
 import com.lendflow.app.ui.components.DateField
 import com.lendflow.app.ui.components.ErrorState
 import com.lendflow.app.ui.components.Field
@@ -258,12 +257,24 @@ internal fun LoanStep(
                     }
                 }
                 if (coMakerName != null) {
-                    CheckboxRow(
-                        s.includeCoMaker, { s.includeCoMaker = it },
-                        "Include co-maker $coMakerName in this loan",
-                        Modifier.padding(top = 8.dp),
-                        description = "Untick to make the loan without a co-maker: the co-maker section and signature are left out of the agreement.",
-                    )
+                    Field("Co-maker (optional)", Modifier.padding(top = 16.dp)) {
+                        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(
+                                Triple(false, "Proceed without co-maker", "Only the borrower and the lender sign"),
+                                Triple(true, "Include $coMakerName", "The co-maker also signs the agreement"),
+                            ).forEach { (v, label, sub) ->
+                                val on = s.includeCoMaker == v
+                                val shape = RoundedCornerShape(8.dp)
+                                Column(
+                                    Modifier.fillMaxWidth().clip(shape).background(if (on) LF.Blue50 else Color.White).border(2.dp, if (on) LF.Blue else LF.Slate200, shape)
+                                        .clickable { s.includeCoMaker = v }.padding(horizontal = 14.dp, vertical = 12.dp),
+                                ) {
+                                    Text(label, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                                    Text(sub, fontSize = 12.sp, color = LF.MutedForeground)
+                                }
+                            }
+                        }
+                    }
                 } else {
                     Text(
                         if (!newBorrowerCoMaker.isNullOrBlank()) "Co-maker: $newBorrowerCoMaker (signs the agreement)." else "No co-maker — the agreement is signed by the borrower and the lender only.",

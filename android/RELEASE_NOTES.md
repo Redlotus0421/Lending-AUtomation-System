@@ -3,6 +3,11 @@
 Each section is shown in the in-app update prompt (scripts/publish-android.mjs reads the section
 matching versionName in app/build.gradle.kts). Keep it short and in plain language.
 
+## 1.7
+• The co-maker is never assumed: cash advances and other loans start with "Proceed without co-maker" selected, and you choose if one is needed.
+• A loan already waiting for a co-maker's signature can also proceed without one.
+• On the web app: import many existing borrowers and loans at once from an Excel file.
+
 ## 1.6
 • Recording a payment is simpler: choose the person, then tap the loan being paid. Each loan and cash advance is a card with its due date and amount.
 • After a payment, record another one for the same person without searching again.

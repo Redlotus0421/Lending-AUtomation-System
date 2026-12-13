@@ -1,10 +1,10 @@
 {
-  "versionCode": 7,
-  "versionName": "1.6",
-  "url": "/downloads/LendFlow-v1.6.apk",
-  "sha256": "9925325522174fa469d3183c61947fec63e967c8361e8cfe5812e4a02993aedb",
+  "versionCode": 8,
+  "versionName": "1.7",
+  "url": "/downloads/LendFlow-v1.7.apk",
+  "sha256": "98de010172787f65e77560936b896af72e482cee511b6079fb3ec3c0c62479d7",
   "size": 2700525,
   "minVersionCode": 1,
-  "notes": "• Recording a payment is simpler: choose the person, then tap the loan being paid. Each loan and cash advance is a card with its due date and amount.\n• After a payment, record another one for the same person without searching again.",
-  "publishedAt": "2026-12-13T03:56:01.125Z"
+  "notes": "• The co-maker is never assumed: cash advances and other loans start with \"Proceed without co-maker\" selected, and you choose if one is needed.\n• A loan already waiting for a co-maker's signature can also proceed without one.\n• On the web app: import many existing borrowers and loans at once from an Excel file.",
+  "publishedAt": "2026-12-13T05:09:50.805Z"
 }

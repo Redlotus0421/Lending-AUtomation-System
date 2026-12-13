@@ -36,6 +36,9 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -197,7 +200,7 @@ internal class SimplifiedState(initial: JsonObject?, typeParam: String?, borrowe
     var loanType by mutableStateOf(initial.strOrNull("loanType") ?: "installment")
     var collectionDate by mutableStateOf(initial.strOrNull("collectionDate"))
     /** existing borrower: make this loan with their co-maker on file */
-    var includeCoMaker by mutableStateOf(initial.boolOrNull("includeCoMaker") ?: true)
+    var includeCoMaker by mutableStateOf(initial.boolOrNull("includeCoMaker") ?: false) // always the lender's choice, so never assumed
     var principal by mutableStateOf(initial.strOrNull("principal") ?: "")
     var term by mutableStateOf(initial.strOrNull("term") ?: defaultTerm)
     var rate by mutableStateOf(initial.strOrNull("rate") ?: defaultRate)
@@ -387,7 +390,7 @@ fun SimplifiedLoanScreen(type: String?, borrowerId: String?, resume: String? = n
         s.renewIds = emptyList()
         s.loanType = "installment"
         s.collectionDate = null
-        s.includeCoMaker = true
+        s.includeCoMaker = false
         s.principal = ""
         s.term = defaultTerm
         s.rate = defaultRate
@@ -504,10 +507,10 @@ fun SimplifiedLoanScreen(type: String?, borrowerId: String?, resume: String? = n
     resumeError?.let { return ErrorState(it, onRetry = { router.replace("/applications?tab=draft") }) }
 
     /** Save (or update) the draft loan and (re)generate the agreement preview. */
-    suspend fun finalize() {
-        val t = curType ?: return
+    suspend fun finalize(): Boolean {
+        val t = curType ?: return false
         val inp = input ?: throw IllegalStateException("Enter the loan amount and a repayment period of 1 to 360 whole months")
-        if (s.busy) return
+        if (s.busy) return false
         s.busy = true
         try {
             val f = s.files
@@ -540,7 +543,7 @@ fun SimplifiedLoanScreen(type: String?, borrowerId: String?, resume: String? = n
                     if (!e.readable().contains(SIGNATURES_EXIST)) throw e
                     val ask = CompletableDeferred<Boolean>()
                     voidAsk = ask
-                    if (!ask.await()) return
+                    if (!ask.await()) return false
                     SimplifiedService.update(loan.str("id"), body + ("confirm_void_signatures" to true))
                 }
                 s.created = loan
@@ -555,9 +558,31 @@ fun SimplifiedLoanScreen(type: String?, borrowerId: String?, resume: String? = n
             }
             loanQ.reload()
             go("agreement")
+            return true
         } finally {
             s.busy = false
         }
+    }
+
+    // "Proceed without co-maker" on the agreement step: the choice is changed first, then the loan is saved
+    // and its agreement made again with the new terms. Put back if that is declined or fails.
+    var dropCoMaker by remember { mutableStateOf(false) }
+    val dropScope = rememberCoroutineScope()
+    fun setCoMaker(on: Boolean) { if (curType == "new") s.borrower = s.borrower.copy(co_on = on) else s.includeCoMaker = on }
+    LaunchedEffect(dropCoMaker, withCoMaker, input != null) {
+        if (!dropCoMaker || withCoMaker || input == null) return@LaunchedEffect
+        // its own scope: turning the flag off restarts this effect and would cancel the save
+        dropScope.launch {
+            try {
+                if (finalize()) Toasts.success("Co-maker removed. The agreement now needs only the borrower and the lender.") else setCoMaker(true)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                setCoMaker(true)
+                Toasts.error(e.readable())
+            }
+        }
+        dropCoMaker = false
     }
 
     val title = if (s.quickCa) "Cash advance" else when (curType) {
@@ -673,7 +698,7 @@ fun SimplifiedLoanScreen(type: String?, borrowerId: String?, resume: String? = n
                 type = txn, newBorrower = curType == "new", preview = preview.data, fresh = previewFresh, fetching = preview.fetching, refetch = preview.refetch,
                 draft = if (curType == "new") s.borrower else null, files = s.files, status = status.data,
                 saved = s.created, dirty = dirty, busy = s.busy, includeCoMaker = withCoMaker,
-                onBack = { go("loan") }, onNext = { go("agreement") }, finalize = { finalize() },
+                onBack = { go("loan") }, onNext = { go("agreement") }, finalize = { finalize(); Unit },
             )
 
             s.step == "agreement" && s.created != null -> {
@@ -683,6 +708,8 @@ fun SimplifiedLoanScreen(type: String?, borrowerId: String?, resume: String? = n
                     AgreementStep(
                         created, aid, borrowerName,
                         onPrevious = if (editable) ({ go("review") }) else null,
+                        busy = s.busy || dropCoMaker,
+                        onWithoutCoMaker = if (editable && loanOptions && withCoMaker) ({ setCoMaker(false); dropCoMaker = true }) else null,
                         onConfirmed = { loanQ.reload() },
                     ) { s.finished = true; saver.stop() }
                 } else {
