@@ -1,10 +1,10 @@
 {
-  "versionCode": 6,
-  "versionName": "1.5",
-  "url": "/downloads/LendFlow-v1.5.apk",
-  "sha256": "7a7b0b3e99649a6687eb773b4e772d57b73a2c588a6629640423d8c33604e3ea",
-  "size": 2700529,
+  "versionCode": 7,
+  "versionName": "1.6",
+  "url": "/downloads/LendFlow-v1.6.apk",
+  "sha256": "9925325522174fa469d3183c61947fec63e967c8361e8cfe5812e4a02993aedb",
+  "size": 2700525,
   "minVersionCode": 1,
-  "notes": "• New Cash advance card when you tap New loan: pick the borrower from the list, then enter the amount and collection date.\n• The New loan menu is shorter, so every choice fits on small phones.",
-  "publishedAt": "2026-12-13T03:26:39.447Z"
+  "notes": "• Recording a payment is simpler: choose the person, then tap the loan being paid. Each loan and cash advance is a card with its due date and amount.\n• After a payment, record another one for the same person without searching again.",
+  "publishedAt": "2026-12-13T03:56:01.125Z"
 }

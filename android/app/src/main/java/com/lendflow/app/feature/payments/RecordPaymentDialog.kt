@@ -1,6 +1,7 @@
 package com.lendflow.app.feature.payments
 
 import android.graphics.BitmapFactory
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -83,13 +84,11 @@ import com.lendflow.app.ui.components.Field
 import com.lendflow.app.ui.components.LinkText
 import com.lendflow.app.ui.components.LoanStatusBadge
 import com.lendflow.app.ui.components.MoneyInput
-import com.lendflow.app.ui.components.SearchField
 import com.lendflow.app.ui.components.SelectField
 import com.lendflow.app.ui.components.Spinner
 import com.lendflow.app.ui.components.TextInput
 import com.lendflow.app.ui.components.Toasts
 import com.lendflow.app.ui.components.isCompact
-import com.lendflow.app.ui.components.rememberDebounced
 import com.lendflow.app.ui.components.rememberFilePicker
 import com.lendflow.app.ui.components.rememberLoad
 import com.lendflow.app.ui.theme.LF
@@ -107,102 +106,67 @@ import kotlin.math.roundToLong
 
 // Port of src/features/payments/RecordPaymentDialog.tsx
 
-private const val DESCRIPTION = "Payments are allocated server-side to penalties, charges, interest and principal per the loan’s allocation order."
-
 /**
  * Record payment flow (RecordPaymentDialog.tsx). Shown while composed; one idempotency key per opening.
- * loanId = preselected loan (null = search), installmentId = allocate first, defaultType = regular | settlement.
+ * loanId = preselected loan (null = ask who is paying, then which of their loans), installmentId = allocate first, defaultType = regular | settlement.
  * onRecorded receives the record_payment result.
  */
 @Composable
 fun RecordPaymentDialog(onDismiss: () -> Unit, loanId: String? = null, installmentId: String? = null, defaultType: String = "regular", onRecorded: ((Row) -> Unit)? = null) {
     // The body is (re)created each time this dialog is composed, so each opening gets ONE fresh idempotency key.
-    AppDialog(title = "Record payment", onDismiss = onDismiss, description = DESCRIPTION, maxWidth = 672.dp) {
+    AppDialog(title = "Record payment", onDismiss = onDismiss, description = if (loanId != null) "Enter the amount received." else "Choose the person, then the loan, then enter the amount.", maxWidth = 672.dp) {
         PaymentFlow(loanId, installmentId, defaultType, onRecorded, onDismiss)
     }
 }
 
 @Composable
 private fun PaymentFlow(initialLoan: String?, installmentId: String?, defaultType: String, onRecorded: ((Row) -> Unit)?, onClose: () -> Unit) {
-    var loanId by remember { mutableStateOf(initialLoan) }
+    var person by remember { mutableStateOf<Pair<String, String>?>(null) } // borrower id to name
+    var loan by remember { mutableStateOf(initialLoan?.let { it to "" }) } // loan id to the name on its card
+    // the person has a single loan, so the loan cards were skipped: going back means choosing another person
+    var onlyLoan by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<Row?>(null) }
     var round by remember { mutableIntStateOf(0) }
 
     val res = result
+    val who = person
+    val chosen = loan
     if (res != null) {
-        SuccessView(res, onClose = onClose, onAnother = {
+        SuccessView(res, anotherLabel = if (initialLoan == null && who != null && !onlyLoan) "Another payment from ${who.second}" else "Record another", onClose = onClose, onAnother = {
             result = null
             round++
-            if (initialLoan == null) loanId = null
+            if (initialLoan == null) {
+                loan = null
+                if (onlyLoan) person = null
+            }
         })
         return
     }
-    val id = loanId
-    if (id == null) {
-        LoanPicker { loanId = it }
+    if (chosen == null) {
+        // the phone's back gesture returns to the people instead of closing the dialog
+        BackHandler(enabled = who != null) { person = null }
+        if (who == null) PersonPicker { person = it.borrowerId to it.name }
+        else key(who.first, round) {
+            LoanCards(who.first, who.second, onPick = { id, name, only -> loan = id to name; onlyLoan = only }, onBack = { person = null })
+        }
         return
     }
-    key(id, round) {
+    fun changeLoan() { loan = null; if (onlyLoan) person = null }
+    key(chosen.first, round) {
         PaymentForm(
-            loanId = id,
+            loanId = chosen.first,
+            loanName = chosen.second,
             installmentId = if (round == 0) installmentId else null,
             defaultType = defaultType,
             canChangeLoan = initialLoan == null,
-            onChangeLoan = { loanId = null },
+            onChangeLoan = ::changeLoan,
             onDone = { r -> result = r; onRecorded?.invoke(r) },
         )
     }
 }
 
 // ---------------------------------------------------------------------------
-// Step 1: choose loan
-// ---------------------------------------------------------------------------
-@Composable
-private fun LoanPicker(onPick: (String) -> Unit) {
-    var search by remember { mutableStateOf("") }
-    val term = rememberDebounced(search, 250)
-    val q = rememberLoad(term) { LoansService.list(statuses = listOf("active", "defaulted"), search = term, pageSize = 12, order = "next_due") }
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        SearchField(search, { search = it }, placeholder = "Search borrower, loan # or borrower code")
-        val rows = q.data?.rows
-        when {
-            q.initialLoading -> Row(Modifier.fillMaxWidth().padding(vertical = 40.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                Spinner(); Spacer(Modifier.width(8.dp)); Text("Searching…", fontSize = 14.sp, color = LF.MutedForeground)
-            }
-            q.error != null -> ErrorBox(q.error)
-            rows.isNullOrEmpty() -> Text("No active loans found${if (term.isNotBlank()) " for “$term”" else ""}.", Modifier.fillMaxWidth().padding(vertical = 40.dp),
-                fontSize = 14.sp, color = LF.MutedForeground, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-            else -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                rows.forEach { l ->
-                    Row(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color.White).border(1.dp, LF.Border, RoundedCornerShape(12.dp))
-                            .clickable { onPick(l.str("id")) }.padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(l.str("borrower_name"), fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(
-                                "${l.str("loan_number")} · ${l.str("borrower_code")}" + (l.strOrNull("next_due_date")?.let { " · next due ${fmtDate(it)}" } ?: ""),
-                                fontSize = 12.sp, color = LF.MutedForeground, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            )
-                            if (l.num("overdue_amount") > 0) {
-                                Text("${peso(l.num("overdue_amount"))} overdue · ${l.int("days_overdue")} days", Modifier.padding(top = 2.dp), fontSize = 12.sp, fontWeight = FontWeight.Medium, color = LF.Red600)
-                            }
-                        }
-                        Spacer(Modifier.width(12.dp))
-                        Column(horizontalAlignment = Alignment.End) {
-                            Text(peso(l.num("total_outstanding")), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                            Text("outstanding", fontSize = 11.sp, color = LF.MutedForeground)
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Step 2: payment form
+// Step 3: payment form (steps 1 and 2 are in PayableLoans.kt)
 // ---------------------------------------------------------------------------
 private val REF_PLACEHOLDER = mapOf(
     "bank_transfer" to "Bank reference / transaction no.",
@@ -221,6 +185,8 @@ private fun round2(v: Double) = (v * 100).roundToLong() / 100.0
 @Composable
 private fun PaymentForm(
     loanId: String,
+    /** the name on the card that was tapped ("Loan 1", "Cash advance") */
+    loanName: String,
     installmentId: String?,
     defaultType: String,
     canChangeLoan: Boolean,
@@ -382,7 +348,7 @@ private fun PaymentForm(
     val collectors = staffQ.data.orEmpty().filter { it.bool("is_active", true) }
 
     Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
-        LoanHeader(loan, projectedTotal, canChangeLoan, onChangeLoan)
+        LoanHeader(loan, loanName.ifEmpty { if (loan.str("loan_type") == "cash_advance") "Cash advance" else "" }, projectedTotal, canChangeLoan, onChangeLoan)
 
         if (!payable) {
             Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(LF.Amber50).border(1.dp, LF.Amber200, RoundedCornerShape(8.dp)).padding(12.dp),
@@ -598,12 +564,12 @@ private fun InlineNote(icon: androidx.compose.ui.graphics.vector.ImageVector, te
 }
 
 @Composable
-private fun ErrorBox(text: String) {
+internal fun ErrorBox(text: String) {
     Text(text, Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(LF.Red50).padding(12.dp), fontSize = 14.sp, color = LF.Red700)
 }
 
 @Composable
-private fun LoanHeader(loan: Row, projectedPenalty: Double, canChange: Boolean, onChange: () -> Unit) {
+private fun LoanHeader(loan: Row, name: String, projectedPenalty: Double, canChange: Boolean, onChange: () -> Unit) {
     val items = listOf(
         "Principal" to loan.num("outstanding_principal"),
         "Interest" to loan.num("outstanding_interest"),
@@ -614,6 +580,7 @@ private fun LoanHeader(loan: Row, projectedPenalty: Double, canChange: Boolean, 
         Row(verticalAlignment = Alignment.Top) {
             Column(Modifier.weight(1f)) {
                 Text(loan.str("borrower_name"), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (name.isNotEmpty()) Text(name, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = LF.Blue)
                 Text("${loan.str("loan_number")} · ${loan.str("borrower_code")} · ${loan.str("borrower_mobile")}", fontSize = 12.sp, color = LF.MutedForeground, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Spacer(Modifier.width(8.dp))
@@ -706,11 +673,11 @@ private fun SettlementQuoteBox(loading: Boolean, error: String?, quote: Row?, pa
 }
 
 // ---------------------------------------------------------------------------
-// Step 3: success
+// Step 4: success
 // ---------------------------------------------------------------------------
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun SuccessView(result: Row, onClose: () -> Unit, onAnother: () -> Unit) {
+private fun SuccessView(result: Row, anotherLabel: String, onClose: () -> Unit, onAnother: () -> Unit) {
     val router = LocalRouter.current
     val dup = result.bool("duplicate")
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -733,7 +700,7 @@ private fun SuccessView(result: Row, onClose: () -> Unit, onAnother: () -> Unit)
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Default.Add, null, Modifier.size(16.dp), tint = LF.Blue)
-                LinkText("Record another", onAnother, color = LF.Blue)
+                LinkText(anotherLabel, onAnother, color = LF.Blue)
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Default.Receipt, null, Modifier.size(16.dp), tint = LF.Blue)

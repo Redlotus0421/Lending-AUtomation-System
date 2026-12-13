@@ -61,10 +61,11 @@ export const loansService = {
   reschedule: (id: string, p: Record<string, unknown>) => rpc<{ version: number; summary: LoanCalculation['summary'] }>('reschedule_loan', { p_loan_id: id, p }),
   adjust: (p: { loan_id: string; installment_id: string; type: string; amount: number; reason: string }) => rpc('apply_loan_adjustment', { p }),
 
-  async list(f: { statuses?: LoanStatus[]; search?: string; collectorId?: string; overdueOnly?: boolean; page?: number; pageSize?: number; order?: string } = {}) {
+  async list(f: { statuses?: LoanStatus[]; search?: string; borrowerId?: string; collectorId?: string; overdueOnly?: boolean; page?: number; pageSize?: number; order?: string } = {}) {
     const pageSize = f.pageSize ?? 25
     let q = supabase.from('v_loans').select('*', { count: 'exact' })
     if (f.statuses?.length) q = q.in('status', f.statuses)
+    if (f.borrowerId) q = q.eq('borrower_id', f.borrowerId)
     if (f.collectorId) q = q.eq('collector_id', f.collectorId)
     if (f.overdueOnly) q = q.gt('overdue_count', 0)
     if (f.search?.trim()) {

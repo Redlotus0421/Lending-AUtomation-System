@@ -224,9 +224,10 @@ object LoansService {
         Supa.rpc("apply_loan_adjustment", mapOf("p" to mapOf("loan_id" to loanId, "installment_id" to installmentId, "type" to type, "amount" to amount, "reason" to reason)))
 
     /** order: null (newest), "overdue", "next_due" */
-    suspend fun list(statuses: List<String>? = null, search: String? = null, collectorId: String? = null, overdueOnly: Boolean = false, page: Int = 0, pageSize: Int = 25, order: String? = null): Supa.Page {
+    suspend fun list(statuses: List<String>? = null, search: String? = null, collectorId: String? = null, overdueOnly: Boolean = false, page: Int = 0, pageSize: Int = 25, order: String? = null, borrowerId: String? = null): Supa.Page {
         val q = Supa.from("v_loans").select("*")
         if (!statuses.isNullOrEmpty()) q.inList("status", statuses)
+        if (!borrowerId.isNullOrBlank()) q.eq("borrower_id", borrowerId)
         if (!collectorId.isNullOrBlank()) q.eq("collector_id", collectorId)
         if (overdueOnly) q.gt("overdue_count", 0)
         if (!search.isNullOrBlank()) {

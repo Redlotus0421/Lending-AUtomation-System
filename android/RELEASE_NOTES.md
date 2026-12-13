@@ -3,6 +3,10 @@
 Each section is shown in the in-app update prompt (scripts/publish-android.mjs reads the section
 matching versionName in app/build.gradle.kts). Keep it short and in plain language.
 
+## 1.6
+• Recording a payment is simpler: choose the person, then tap the loan being paid. Each loan and cash advance is a card with its due date and amount.
+• After a payment, record another one for the same person without searching again.
+
 ## 1.5
 • New Cash advance card when you tap New loan: pick the borrower from the list, then enter the amount and collection date.
 • The New loan menu is shorter, so every choice fits on small phones.
