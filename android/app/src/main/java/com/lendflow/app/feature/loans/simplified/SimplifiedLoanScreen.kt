@@ -44,6 +44,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lendflow.app.app.AppState
+import com.lendflow.app.app.LocalNewLoan
 import com.lendflow.app.app.LocalRouter
 import com.lendflow.app.data.AgreementsService
 import com.lendflow.app.data.BorrowersService
@@ -109,6 +110,9 @@ internal val SIMPLIFIED_STEPS: Map<String, List<StepDef>> = mapOf(
         StepDef("loan", "Loan details"), StepDef("review", "Review"), StepDef("agreement", "Agreement & signature"),
     ),
 )
+
+/** Cash advance card: the borrower was chosen in the popup, so only the loan itself is left. */
+internal val CASH_ADVANCE_STEPS = listOf(StepDef("loan", "Amount & date"), StepDef("review", "Review"), StepDef("agreement", "Agreement & signature"))
 
 // ---------------------------------------------------------------------------
 // New borrower entries
@@ -185,6 +189,9 @@ internal class SimplifiedState(initial: JsonObject?, typeParam: String?, borrowe
     var borrowerId by mutableStateOf(initial.strOrNull("borrowerId") ?: borrowerParam)
     /** existing borrower: "renewal" (ticked loans only), "additional" (independent loan) or "new" (first loan) */
     var mode by mutableStateOf(initial.strOrNull("mode"))
+    /** started from the Cash advance card (short steps, no loan type question) */
+    var quickCa by mutableStateOf(initial.bool("quickCa"))
+    var pick: String? = null
     var renewIds by mutableStateOf(initial.strings("renewIds"))
     /** "installment" or "cash_advance" (one payment on collectionDate) */
     var loanType by mutableStateOf(initial.strOrNull("loanType") ?: "installment")
@@ -208,7 +215,7 @@ internal class SimplifiedState(initial: JsonObject?, typeParam: String?, borrowe
     var busy by mutableStateOf(false)
 
     fun toJson(): JsonObject = jsonOf(
-        "v" to 1, "step" to step, "type" to type, "borrower" to borrower.toJson(), "borrowerId" to borrowerId, "mode" to mode, "renewIds" to renewIds,
+        "v" to 1, "step" to step, "type" to type, "borrower" to borrower.toJson(), "borrowerId" to borrowerId, "mode" to mode, "quickCa" to quickCa, "pick" to pick, "renewIds" to renewIds,
         "loanType" to loanType, "collectionDate" to collectionDate, "includeCoMaker" to includeCoMaker,
         "principal" to principal, "term" to term, "rate" to rate, "frequency" to frequency, "payDays" to payDays, "firstDue" to firstDue,
         "createdBorrowerId" to createdBorrowerId, "uploadsDone" to uploadsDone, "created" to created, "agreementId" to agreementId,
@@ -218,7 +225,12 @@ internal class SimplifiedState(initial: JsonObject?, typeParam: String?, borrowe
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun SimplifiedLoanScreen(type: String?, borrowerId: String?, resume: String? = null) {
+/**
+ * [cashAdvance]: picked with the Cash advance card - "new" | "additional" = the kind of loan for that borrower.
+ * [pick]: the number of that pick, so returning to the same page keeps what was typed and a new pick starts clean.
+ */
+fun SimplifiedLoanScreen(type: String?, borrowerId: String?, resume: String? = null, cashAdvance: String? = null, pick: String? = null) {
+    val newLoan = LocalNewLoan.current
     val auth by AppState.state.collectAsState()
     val router = LocalRouter.current
     val ctx = LocalContext.current
@@ -238,10 +250,12 @@ fun SimplifiedLoanScreen(type: String?, borrowerId: String?, resume: String? = n
         when {
             d == null || d.int("v") != 1 -> null
             resume != null && d.obj("created").strOrNull("id") != resume -> { Drafts.clear(ctx, draftKey); null }
+            // a cash advance from the popup always starts clean (a saved application stays in Loan Applications)
+            cashAdvance != null && type == "renewal" && d.strOrNull("pick") != pick -> { Drafts.clear(ctx, draftKey); null }
             borrowerId != null && d.strOrNull("borrowerId") != null && d.strOrNull("borrowerId") != borrowerId -> { Drafts.clear(ctx, draftKey); null }
             // Picked a transaction in the New loan popup: a draft of the other kind is discarded, unless
             // its loan was already created (that one must be finished first).
-            type != null && d.strOrNull("type") != null && d.strOrNull("type") != type && d.obj("created") == null -> { Drafts.clear(ctx, draftKey); null }
+            type != null && d.strOrNull("type") != null && (d.strOrNull("type") != type || (d.bool("quickCa") && cashAdvance == null)) && d.obj("created") == null -> { Drafts.clear(ctx, draftKey); null }
             else -> d
         }
     }
@@ -250,7 +264,25 @@ fun SimplifiedLoanScreen(type: String?, borrowerId: String?, resume: String? = n
             initial, type, borrowerId,
             files = if (initial != null) Drafts.getFiles<BorrowerFiles>(draftKey) ?: BorrowerFiles() else BorrowerFiles(),
             defaultTerm = defaultTerm, defaultRate = defaultRate, defaultFrequency = defaultFrequency,
-        )
+        ).apply {
+            this.pick = pick
+            if (cashAdvance != null && created == null && initial.strOrNull("pick") != pick) {
+                if (loanType != "cash_advance") {
+                    loanType = "cash_advance"
+                    rate = numText(simplified.numOrNull("cash_advance_rate") ?: 5.0)
+                }
+                if (collectionDate == null) collectionDate = isoPlusDays((simplified.intOrNull("cash_advance_default_days") ?: 15).toLong())
+                if (type == "renewal" && borrowerId != null) {
+                    quickCa = true
+                    mode = if (cashAdvance == "additional") "additional" else "new"
+                }
+            } else if (type == "new" && cashAdvance == null && created == null && principal == "") {
+                // New loan picked after "Register" in the cash advance popup: back to the usual loan type
+                loanType = "installment"
+                rate = defaultRate
+                collectionDate = null
+            }
+        }
     }
     // only announce a restore when something was actually entered
     var restored by remember {
@@ -317,6 +349,9 @@ fun SimplifiedLoanScreen(type: String?, borrowerId: String?, resume: String? = n
             if (initial != null && iStep != null && iStep != "type" && iType != null) {
                 s.type = iType
                 s.step = iStep
+            } else if (s.quickCa) {
+                s.type = "renewal"
+                s.step = "loan"
             } else if (borrowerId != null) {
                 s.type = "renewal"
                 s.step = "balance"
@@ -348,6 +383,7 @@ fun SimplifiedLoanScreen(type: String?, borrowerId: String?, resume: String? = n
         s.uploadsDone = false
         s.borrowerId = null
         s.mode = null
+        s.quickCa = false
         s.renewIds = emptyList()
         s.loanType = "installment"
         s.collectionDate = null
@@ -369,7 +405,7 @@ fun SimplifiedLoanScreen(type: String?, borrowerId: String?, resume: String? = n
     }
 
     val curType = s.type
-    val steps = if (curType != null) SIMPLIFIED_STEPS.getValue(curType) else SIMPLIFIED_STEPS.getValue("new").take(1)
+    val steps = if (s.quickCa && curType == "renewal") CASH_ADVANCE_STEPS else if (curType != null) SIMPLIFIED_STEPS.getValue(curType) else SIMPLIFIED_STEPS.getValue("new").take(1)
     val stepIndex = steps.indexOfFirst { it.key == s.step }
 
     // the saved loan's live status decides whether earlier steps can still be changed
@@ -438,7 +474,7 @@ fun SimplifiedLoanScreen(type: String?, borrowerId: String?, resume: String? = n
             locked && step != "agreement" -> go("agreement")
             step == "type" -> Unit
             curType == null -> go("type")
-            steps.none { it.key == step } -> go(if (curType == "new") "borrower" else "search")
+            steps.none { it.key == step } -> go(if (s.quickCa) "loan" else if (curType == "new") "borrower" else "search")
             step == "balance" && s.borrowerId == null -> go("search")
             (step == "loan" || step == "review") && curType == "renewal" && s.borrowerId == null -> go("search")
             (step == "loan" || step == "review") && curType == "renewal" && s.mode == null -> go("balance")
@@ -524,7 +560,7 @@ fun SimplifiedLoanScreen(type: String?, borrowerId: String?, resume: String? = n
         }
     }
 
-    val title = when (curType) {
+    val title = if (s.quickCa) "Cash advance" else when (curType) {
         "renewal" -> when (s.mode) { "additional" -> "Additional loan"; "new" -> "New loan"; else -> "Reloan / Renew" }
         "new" -> "New loan"
         else -> "Create a loan"
@@ -535,7 +571,7 @@ fun SimplifiedLoanScreen(type: String?, borrowerId: String?, resume: String? = n
         Box(Modifier.bringIntoViewRequester(top)) {
             SimplifiedHeader(
                 title = title,
-                rateText = "Rate ${trimNumber(interest.numOrNull("default_rate") ?: 0.0, 4)}% / ${interest.strOrNull("default_rate_period") ?: "monthly"}",
+                rateText = if (s.quickCa) "${trimNumber(simplified.numOrNull("cash_advance_rate") ?: 5.0, 4)}% one-time interest" else "Rate ${trimNumber(interest.numOrNull("default_rate") ?: 0.0, 4)}% / ${interest.strOrNull("default_rate_period") ?: "monthly"}",
                 // inside the wizard, Back is the previous step (never an unexpected jump to Home)
                 backLabel = if (prevStep != null && !locked) "Previous step" else "Back",
                 onBack = {
@@ -581,7 +617,7 @@ fun SimplifiedLoanScreen(type: String?, borrowerId: String?, resume: String? = n
         }
 
         when {
-            s.step == "type" -> TransactionOptions(onPick = { startType(it) })
+            s.step == "type" -> TransactionOptions(onPick = { startType(it) }, onCashAdvance = newLoan.openCashAdvance)
 
             s.step == "borrower" && curType == "new" -> NewBorrowerStep(
                 s = s, setFiles = ::setFiles,
@@ -616,7 +652,14 @@ fun SimplifiedLoanScreen(type: String?, borrowerId: String?, resume: String? = n
                 newBorrowerCoMaker = if (curType == "new") s.borrower.co_name.trim() else null,
                 preview = preview.data, previewError = if (input != null) preview.error else null,
                 fetching = preview.fetching, fresh = previewFresh,
-                onBack = { go(if (curType == "new") "borrower" else "balance") },
+                onBack = {
+                    when {
+                        !s.quickCa -> go(if (curType == "new") "borrower" else "balance")
+                        // back to "who is taking it?"; the borrower of a saved application can no longer change
+                        s.created != null || newLoan.openCashAdvance == null -> router.root("/applications")
+                        else -> newLoan.openCashAdvance.invoke()
+                    }
+                },
                 onNext = {
                     when {
                         input == null -> Toasts.error(if (s.loanType == "cash_advance") "Enter the amount and choose the collection date" else "Enter the loan amount and a repayment period of 1 to 360 whole months")

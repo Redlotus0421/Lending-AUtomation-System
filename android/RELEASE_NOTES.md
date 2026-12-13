@@ -3,6 +3,10 @@
 Each section is shown in the in-app update prompt (scripts/publish-android.mjs reads the section
 matching versionName in app/build.gradle.kts). Keep it short and in plain language.
 
+## 1.5
+• New Cash advance card when you tap New loan: pick the borrower from the list, then enter the amount and collection date.
+• The New loan menu is shorter, so every choice fits on small phones.
+
 ## 1.4
 • Migrate existing borrowers and loans: enter a loan released before LendFlow with its past payments and balance, and keep collecting on its original schedule.
 • The co-maker is your choice: a simple on/off switch, off by default.
