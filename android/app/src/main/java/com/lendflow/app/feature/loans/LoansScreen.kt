@@ -1,5 +1,9 @@
 package com.lendflow.app.feature.loans
 
+import com.lendflow.app.data.bool
+import com.lendflow.app.ui.components.BtnVariant
+import com.lendflow.app.app.MIGRATE_LOANS
+import androidx.compose.material.icons.filled.DriveFolderUpload
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -107,7 +111,10 @@ fun LoansScreen(status: String?) {
     Column {
         PageHeader(
             "Active Loans", "Released loans with live balances, next due dates and overdue status.",
-            actions = if (auth.can("loans.create")) ({ Btn("New loan", { newLoan.open() }, icon = Icons.Default.AddCircle) }) else null,
+            actions = if (auth.canAny("loans.create", MIGRATE_LOANS)) ({
+                if (auth.can("loans.create")) Btn("New loan", { newLoan.open() }, icon = Icons.Default.AddCircle)
+                if (auth.can(MIGRATE_LOANS)) Btn("Migrate existing", { router.go("/loans/migrate") }, variant = BtnVariant.Outline, icon = Icons.Default.DriveFolderUpload)
+            }) else null,
         )
         Panel(contentPadding = if (widthClass() == WidthClass.Compact) 12.dp else 16.dp) {
             LnListToolbar(
@@ -123,7 +130,7 @@ fun LoansScreen(status: String?) {
                         Col<Row>("Loan", 1.2f, mobile = CellRole.Title, minWidth = 130.dp) { l ->
                             Column {
                                 Text(l.str("loan_number"), fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                                Text(if (l.str("loan_type") == "cash_advance") "Cash advance" else l.strOrNull("product_name") ?: "Custom", fontSize = 12.sp, color = LF.MutedForeground)
+                                Text((if (l.str("loan_type") == "cash_advance") "Cash advance" else l.strOrNull("product_name") ?: if (l.bool("is_migrated")) "Installment" else "Custom") + if (l.bool("is_migrated")) " · Migrated" else "", fontSize = 12.sp, color = LF.MutedForeground)
                             }
                         },
                         Col("Borrower", 1.4f, mobile = CellRole.Subtitle, minWidth = 150.dp) { l ->

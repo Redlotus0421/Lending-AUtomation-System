@@ -110,7 +110,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<AuthState>(() => {
     const perms = new Set(access?.permissions ?? [])
-    const can = (p: string) => access?.role === 'owner' || perms.has(p)
+    // loans.migrate is listed by the server once the feature is installed (migration 025), so it is never offered before
+    const can = (p: string) => perms.has(p) || (access?.role === 'owner' && p !== 'loans.migrate')
     return {
       loading,
       session,

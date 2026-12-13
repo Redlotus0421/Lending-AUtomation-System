@@ -70,6 +70,8 @@ import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lendflow.app.app.AppState
+import com.lendflow.app.data.MigrationService
+import com.lendflow.app.app.MIGRATE_LOANS
 import com.lendflow.app.app.AuthState
 import com.lendflow.app.app.LocalRouter
 import com.lendflow.app.data.BorrowersService
@@ -207,6 +209,7 @@ fun LoanDetailScreen(id: String, tab: String?) {
                     if (s == "active" && auth.can("loans.manage")) add(MenuAction("Mark as defaulted", Icons.Default.GppMaybe, danger = true) { dlg = "default" })
                     if (s == "defaulted" && auth.can("loans.manage")) add(MenuAction("Reinstate", Icons.Default.Restore) { dlg = "reinstate" })
                     if (isOpen && auth.can("loans.manage")) add(MenuAction("Close loan", Icons.Default.CheckCircle, enabled = loan.num("total_outstanding") <= 0) { dlg = "close" })
+                    if (s == "active" && loan.bool("is_migrated") && auth.can(MIGRATE_LOANS)) add(MenuAction("Undo migration", Icons.Default.Restore, danger = true) { dlg = "unmigrate" })
                     if (preActive && auth.can("loans.approve") && s != "draft") add(MenuAction("Reject", Icons.Default.HighlightOff, danger = true) { dlg = "reject" })
                     if (preActive && !simplifiedDraft && auth.can("loans.cancel")) add(MenuAction("Cancel loan", Icons.Default.Block, danger = true) { dlg = "cancel" })
                 },
@@ -256,6 +259,12 @@ fun LoanDetailScreen(id: String, tab: String?) {
             message = "The unfinished application is cancelled and kept for the audit trail. Nothing was signed or released.",
             confirmText = "Discard draft", destructive = true, successMessage = "Draft discarded",
         )
+        "unmigrate" -> ConfirmDialog(
+            "Undo the migration of $num?", close, { r -> MigrationService.undo(id, r) },
+            message = "Use this when the loan was entered with wrong details. Its balance and history are removed from collections and reports (kept for the audit trail); then migrate it again. Not possible once a payment was recorded in LendFlow.",
+            confirmText = "Undo migration", destructive = true,
+            reasonLabel = "Reason", reasonPlaceholder = "e.g. Wrong loan amount", successMessage = "Migration undone",
+        )
         "default" -> ConfirmDialog(
             "Mark loan as defaulted?", close, { r -> LoansService.markDefault(id, r) },
             message = "Payments can still be recorded on defaulted loans.", confirmText = "Mark defaulted", destructive = true,
@@ -294,6 +303,7 @@ private fun LoanHeader(loan: Row, onBack: () -> Unit, onBorrower: () -> Unit, ac
             LoanStatusBadge(loan.strOrNull("status"), Modifier.align(Alignment.CenterVertically))
             if (loan.str("lending_mode") == "simplified") Pill("Simplified", Tone.teal, dot = false, modifier = Modifier.align(Alignment.CenterVertically))
             if (loan.str("loan_type") == "cash_advance") Pill("Cash advance", Tone.violet, dot = false, modifier = Modifier.align(Alignment.CenterVertically))
+            if (loan.bool("is_migrated")) Pill("Migrated", Tone.blue, dot = false, modifier = Modifier.align(Alignment.CenterVertically))
         }
         Spacer(Modifier.height(4.dp))
         val desc = buildAnnotatedString {
@@ -359,6 +369,7 @@ private fun WorkflowStrip(loan: Row) {
         }
         return
     }
+    if (loan.bool("is_migrated")) return MigratedStrip(loan)
     val signed = s in listOf("fully_signed", "ready_for_release", "active", "completed", "defaulted")
     data class Step(val label: String, val done: Boolean, val at: String?)
     val steps = listOf(
@@ -391,6 +402,22 @@ private fun WorkflowStrip(loan: Row) {
                     Text(sub, Modifier.padding(start = 21.dp, top = 2.dp), fontSize = 11.sp, color = LF.MutedForeground, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
+        }
+    }
+}
+
+/** Where a migrated loan came from (it never went through application, signing and release in LendFlow). */
+@Composable
+private fun MigratedStrip(loan: Row) {
+    val m = rememberLoad(loan.str("id"), "migration") { MigrationService.get(loan.str("id")) }.data
+    LnTinted(LF.Blue50, border = LF.Blue200, padding = 16.dp) {
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text("Existing loan migrated from manual records", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = LF.Navy)
+            if (m != null) Text(
+                "Balance of ${peso(m.num("opening_balance"))} brought forward as of ${fmtDate(m.strOrNull("as_of"))}; ${peso(m.num("paid_before"))} was paid before LendFlow." +
+                    (m.strOrNull("original_reference")?.let { " Old reference: $it." } ?: ""),
+                fontSize = 13.sp, color = LF.Slate700,
+            )
         }
     }
 }
@@ -465,10 +492,10 @@ private fun OverviewTab(loan: Row, onSettle: () -> Unit) {
                         listOf(
                             KV("Loan officer", loan.strOrNull("loan_officer_name") ?: "—"),
                             KV("Collector", loan.strOrNull("collector_name") ?: "Unassigned"),
-                            KV("Product", loan.strOrNull("product_name") ?: "Custom terms"),
+                            KV("Product", loan.strOrNull("product_name") ?: "Custom terms", hidden = loan.bool("is_migrated")),
                             KV(
                                 "Release date",
-                                if (loan.strOrNull("actual_release_date") != null) "${fmtDate(loan.strOrNull("actual_release_date"))} (${titleCase(loan.strOrNull("release_method") ?: "")})"
+                                if (loan.strOrNull("actual_release_date") != null) "${fmtDate(loan.strOrNull("actual_release_date"))} (${if (loan.bool("is_migrated")) "before LendFlow" else titleCase(loan.strOrNull("release_method") ?: "")})"
                                 else "Planned ${fmtDate(loan.strOrNull("release_date"))}",
                             ),
                             KV("Maturity date", fmtDate(loan.strOrNull("maturity_date"))),
@@ -609,12 +636,14 @@ private fun PaymentsTab(loan: Row, auth: AuthState) {
                     Col("Status", 0.9f, mobile = CellRole.Meta, minWidth = 100.dp) { p ->
                         when {
                             p.str("status") == "reversed" -> Pill("Reversed", Tone.red)
+                            p.bool("is_migrated") -> Pill("Before LendFlow", Tone.slate)
                             p.str("payment_type") == "settlement" -> Pill("Settlement", Tone.teal)
                             else -> Pill("Posted", Tone.green)
                         }
                     },
                     Col("", 1.3f, Align.End, mobile = CellRole.Meta, minWidth = 190.dp) { p ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        // payments made before LendFlow have no LendFlow receipt and are corrected by undoing the migration
+                        if (!p.bool("is_migrated")) Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             Btn("Receipt", {
                                 pdf.openUrl("Receipt ${p.str("payment_number")}", "receipt-${p.str("payment_number")}.pdf") {
                                     PaymentsService.receiptPdf(p.str("id")).str("url")

@@ -299,6 +299,8 @@ object PaymentsService {
         val q = Supa.from("loan_payments")
             .select("*, loans(loan_number), borrowers(full_name, borrower_code), payment_receipts(receipt_number, is_void), receiver:user_profiles!loan_payments_received_by_fkey(full_name)")
             .order("payment_date", false).order("created_at", false)
+        // money collected in LendFlow, the same as the totals and reports; payments made before LendFlow are on the loan page
+        q.eq("is_migrated", false)
         if (!from.isNullOrBlank()) q.gte("payment_date", from)
         if (!to.isNullOrBlank()) q.lte("payment_date", to)
         if (!method.isNullOrBlank() && method != "all") q.eq("method", method)
@@ -390,6 +392,15 @@ object SimplifiedService {
     suspend fun renewals(loanId: String): List<Row> = Supa.from("loan_renewals")
         .select("*, old_loan:loans!loan_renewals_old_loan_id_fkey(loan_number, status), new_loan:loans!loan_renewals_new_loan_id_fkey(loan_number, status)")
         .or("new_loan_id.eq.$loanId,old_loan_id.eq.$loanId").order("created_at").get()
+}
+
+/** Existing loans brought in from manual records (migration 025). Every figure is computed by the database. */
+object MigrationService {
+    suspend fun preview(p: Map<String, Any?>): Row = Supa.rpcObj("preview_loan_migration", mapOf("p" to p))
+    /** Records the loan as already active: no disbursement, the schedule continues. Safe to retry (idempotency_key). */
+    suspend fun migrate(p: Map<String, Any?>): Row = Supa.rpcObj("migrate_existing_loan", mapOf("p" to p))
+    suspend fun undo(loanId: String, reason: String) { Supa.rpc("void_loan_migration", mapOf("p_loan_id" to loanId, "p_reason" to reason)) }
+    suspend fun get(loanId: String): Row? = Supa.from("loan_migrations").select("*").eq("loan_id", loanId).maybeSingle()
 }
 
 val RECORD_LOAN_STATUSES = listOf("active", "defaulted", "completed")

@@ -172,7 +172,7 @@ private fun PaymentDetail(p: Row) {
             }
             Spacer(Modifier.height(4.dp))
             FlowRow {
-                Text("Receipt ${receipt?.strOrNull("receipt_number") ?: "—"} · ${p.obj("borrowers").str("full_name")} · ", fontSize = 14.sp, color = LF.MutedForeground)
+                Text("${if (p.bool("is_migrated")) "Paid before LendFlow" else "Receipt ${receipt?.strOrNull("receipt_number") ?: "—"}"} · ${p.obj("borrowers").str("full_name")} · ", fontSize = 14.sp, color = LF.MutedForeground)
                 LinkText(loanNo, { router.go("/loans/${p.str("loan_id")}") })
             }
             Spacer(Modifier.height(12.dp))
@@ -184,7 +184,7 @@ private fun PaymentDetail(p: Row) {
                         PaymentsService.receiptPdf(id, true).str("url")
                     }
                 }, variant = BtnVariant.Outline, icon = Icons.Default.Download, enabled = receipt != null)
-                if (auth.can("payments.reverse") && !reversed) {
+                if (auth.can("payments.reverse") && !reversed && !p.bool("is_migrated")) {
                     Btn("Reverse", { reverseOpen = true }, variant = BtnVariant.Outline, icon = Icons.Default.Undo)
                 }
             }
@@ -213,9 +213,9 @@ private fun PaymentDetail(p: Row) {
                         "Method" to { V(titleCase(p.str("method"))) },
                         "Reference" to { V(p.strOrNull("reference_no")?.ifBlank { null } ?: "—") },
                         "Loan" to {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 LinkText(loanNo, { router.go("/loans/${p.str("loan_id")}") })
-                                p.obj("loans").strOrNull("status")?.let { Spacer(Modifier.width(8.dp)); LoanStatusBadge(it) }
+                                p.obj("loans").strOrNull("status")?.let { LoanStatusBadge(it) }
                             }
                         },
                         "Borrower" to { LinkText(p.obj("borrowers").str("full_name"), { router.go("/borrowers/${p.str("borrower_id")}") }) },

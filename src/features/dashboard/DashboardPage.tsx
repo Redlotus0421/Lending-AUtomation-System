@@ -19,7 +19,7 @@ import { AgingChart, CollectionsChart, ComponentsChart, PerformanceChart, Releas
 type Dashboard = {
   range: { from: string; to: string; today: string }
   financial: {
-    capital_released: number; capital_released_all_time: number; outstanding_principal: number
+    capital_released: number; capital_released_all_time: number; migrated_loans?: number; outstanding_principal: number
     remaining_receivables: number; interest_expected_remaining: number; interest_expected_contract: number
   }
   collections: { total: number; principal: number; interest: number; charges: number; penalties: number; count: number }
@@ -134,7 +134,7 @@ export default function DashboardPage() {
           {/* financial summary */}
           <section className="grid grid-cols-2 gap-3 lg:grid-cols-4">
             <StatCard label="Capital released" value={peso(d.financial.capital_released)} icon={<HandCoins />} tone="blue"
-              hint={<>In period · {peso(d.financial.capital_released_all_time, { compact: true })} all time</>} />
+              hint={<>In period · {peso(d.financial.capital_released_all_time, { compact: true })} all time{d.financial.migrated_loans ? ` · excludes ${d.financial.migrated_loans} migrated loan${d.financial.migrated_loans === 1 ? '' : 's'}` : ''}</>} />
             <StatCard label="Outstanding principal" value={peso(d.financial.outstanding_principal)} icon={<Landmark />} tone="navy" hint="Unpaid principal on open loans" />
             <StatCard label="Remaining receivables" value={peso(d.financial.remaining_receivables)} icon={<PiggyBank />} tone="teal"
               hint="Principal + interest + charges + penalties" />

@@ -155,9 +155,10 @@ fun AgreementPanel(loan: Row) {
     if (current == null) {
         Panel(title = "Loan agreement") {
             EmptyState(
-                "No agreement generated yet",
+                if (loan.bool("is_migrated")) "Signed before LendFlow" else "No agreement generated yet",
                 icon = Icons.Default.Draw,
                 description = if (canGenerateStatus) "Generate the agreement PDF from the selected template. Borrower details, loan terms, today’s date and the full schedule are filled in automatically."
+                else if (loan.bool("is_migrated")) "This loan was released on paper. Keep a photo or scan of the signed agreement in the borrower's Documents."
                 else "Agreements can be generated while the loan is in draft, review or approved status.",
                 action = if (auth.can("agreements.generate") && canGenerateStatus) ({
                     Btn("Generate agreement", { generate() }, icon = Icons.Default.Draw, loading = runner.busy)

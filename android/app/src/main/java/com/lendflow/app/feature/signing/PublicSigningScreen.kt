@@ -395,7 +395,7 @@ private fun Shell(
                 )
             }
         } else {
-            Spacer(Modifier.navigationBarsPadding())
+            Spacer(Modifier.navigationBarsPadding().imePadding())
         }
     }
 }

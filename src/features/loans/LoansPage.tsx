@@ -1,7 +1,7 @@
 import { useState } from 'react'
-import { useNavigate, useSearchParams } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
-import { HandCoins, PlusCircle } from 'lucide-react'
+import { FolderUp, HandCoins, PlusCircle } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import {
@@ -40,7 +40,10 @@ export default function LoansPage() {
   return (
     <div>
       <PageHeader title="Active Loans" description="Released loans with live balances, next due dates and overdue status."
-        actions={can('loans.create') && <Button onClick={newLoan.open}><PlusCircle /> New loan</Button>} />
+        actions={<>
+          {can('loans.create') && <Button onClick={newLoan.open}><PlusCircle /> New loan</Button>}
+          {can('loans.migrate') && <Button variant="outline" className="bg-white" asChild><Link to="/loans/migrate"><FolderUp /> Migrate existing</Link></Button>}
+        </>} />
       <Panel bodyClassName="p-3 sm:p-4">
         <div className="mb-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <Tabs value={tab.value} onValueChange={(v) => { setParams({ tab: v }); setPage(0) }}>
@@ -57,7 +60,7 @@ export default function LoansPage() {
               onRowClick={(l) => navigate(`/loans/${l.id}`)}
               empty={<EmptyState icon={<HandCoins />} title="No loans in this view" description="Released loans appear here once funds are disbursed." />}
               columns={[
-                { key: 'no', header: 'Loan', cell: (l) => <div><p className="font-medium">{l.loan_number}</p><p className="text-xs text-muted-foreground">{l.loan_type === 'cash_advance' ? 'Cash advance' : l.product_name ?? 'Custom'}</p></div>, mobile: 'title' },
+                { key: 'no', header: 'Loan', cell: (l) => <div><p className="font-medium">{l.loan_number}</p><p className="text-xs text-muted-foreground">{l.loan_type === 'cash_advance' ? 'Cash advance' : l.product_name ?? (l.is_migrated ? 'Installment' : 'Custom')}{l.is_migrated ? ' · Migrated' : ''}</p></div>, mobile: 'title' },
                 { key: 'b', header: 'Borrower', cell: (l) => <div><p>{l.borrower_name}</p><p className="text-xs text-muted-foreground">{l.borrower_code}</p></div>, mobile: 'subtitle' },
                 { key: 'p', header: 'Principal', align: 'right', cell: (l) => peso(l.principal) },
                 { key: 'o', header: 'Outstanding', align: 'right', cell: (l) => <span className="font-semibold">{peso(l.total_outstanding)}</span>, mobile: 'value' },

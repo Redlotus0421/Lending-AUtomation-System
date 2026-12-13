@@ -20,6 +20,7 @@ import com.lendflow.app.feature.loans.LoanDetailScreen
 import com.lendflow.app.feature.loans.LoanWizardScreen
 import com.lendflow.app.feature.loans.LoansScreen
 import com.lendflow.app.feature.loans.NewLoanScreen
+import com.lendflow.app.feature.loans.migration.MigrateLoanScreen
 import com.lendflow.app.feature.payments.DuePaymentsScreen
 import com.lendflow.app.feature.payments.OverdueLoansScreen
 import com.lendflow.app.feature.payments.PaymentDetailScreen
@@ -50,6 +51,7 @@ fun WorkspaceRoute(path: String, auth: AuthState, router: Router) {
     r.match("/applications")?.let { return guard("loans.view") { LoanApplicationsScreen(r.param("tab")) } }
     r.match("/loans")?.let { return guard("loans.view") { LoansScreen(r.param("status")) } }
     r.match("/loans/new")?.let { return guard("loans.create") { NewLoanScreen(type = r.param("type"), borrowerId = r.param("borrower"), nonce = r.param("n"), resume = r.param("resume")) } }
+    r.match("/loans/migrate")?.let { return guard(MIGRATE_LOANS) { MigrateLoanScreen(r.param("borrower")) } }
     r.match("/loans/:id/edit")?.let { return guard("loans.create") { LoanWizardScreen(editId = it.getValue("id"), borrowerId = null) } }
     r.match("/loans/:id")?.let { return guard("loans.view") { LoanDetailScreen(it.getValue("id"), r.param("tab")) } }
 

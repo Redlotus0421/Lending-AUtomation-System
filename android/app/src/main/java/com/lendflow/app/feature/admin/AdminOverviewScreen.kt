@@ -94,7 +94,7 @@ fun AdminOverviewScreen() {
         if (overview.error != null && o == null) {
             ErrorState(overview.error, overview.reload)
         } else {
-            val w = LocalConfiguration.current.screenWidthDp
+            val w = com.lendflow.app.ui.components.LocalContentWidth.current ?: LocalConfiguration.current.screenWidthDp
             val perRow = when {
                 w >= 1280 -> 6
                 widthClass() == WidthClass.Expanded -> 3

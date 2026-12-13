@@ -61,8 +61,8 @@ export function AgreementPanel({ loan }: { loan: LoanView }) {
   if (!current) {
     return (
       <Panel title="Loan agreement">
-        <EmptyState icon={<FileSignature />} title="No agreement generated yet"
-          description={canGenerateStatus ? 'Generate the agreement PDF from the selected template. Borrower details, loan terms, today’s date and the full schedule are filled in automatically.' : 'Agreements can be generated while the loan is in draft, review or approved status.'}
+        <EmptyState icon={<FileSignature />} title={loan.is_migrated ? 'Signed before LendFlow' : 'No agreement generated yet'}
+          description={canGenerateStatus ? 'Generate the agreement PDF from the selected template. Borrower details, loan terms, today’s date and the full schedule are filled in automatically.' : loan.is_migrated ? "This loan was released on paper. Keep a photo or scan of the signed agreement in the borrower's Documents." : 'Agreements can be generated while the loan is in draft, review or approved status.'}
           action={can('agreements.generate') && canGenerateStatus && (
             <Button onClick={() => generate.mutate()} disabled={generate.isPending}>{generate.isPending ? <Spinner /> : <FileSignature />} Generate agreement</Button>
           )} />

@@ -1,5 +1,16 @@
 package com.lendflow.app.ui.components
 
+import kotlinx.coroutines.delay
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -106,6 +117,33 @@ fun fieldColors() = OutlinedTextFieldDefaults.colors(
     cursorColor = LF.Blue,
 )
 
+/**
+ * Keeps the field being typed in above the keyboard, with its label and the error or hint below it.
+ * Compose only guarantees the cursor line: once the keyboard has finished opening (or when the next
+ * field gets the focus) this scrolls the nearest scrollable parent so the whole field is visible.
+ * Used by every text field of the app.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun Modifier.keepAboveKeyboard(): Modifier {
+    val requester = remember { BringIntoViewRequester() }
+    var focused by remember { mutableStateOf(false) }
+    var size by remember { mutableStateOf(IntSize.Zero) }
+    val density = LocalDensity.current
+    val keyboard = WindowInsets.ime.getBottom(density)
+    LaunchedEffect(focused, keyboard) {
+        if (!focused || keyboard <= 0) return@LaunchedEffect
+        delay(90) // restarted on every frame of the keyboard animation: runs once it has settled
+        with(density) {
+            // a tall notes box follows its own cursor
+            if (size.height <= 180.dp.toPx()) try {
+                requester.bringIntoView(Rect(0f, -30.dp.toPx(), size.width.toFloat(), size.height + 28.dp.toPx()))
+            } catch (_: IllegalStateException) { }
+        }
+    }
+    return this.onSizeChanged { size = it }.bringIntoViewRequester(requester).onFocusChanged { focused = it.isFocused }
+}
+
 /** Text input with the web styling. */
 @Composable
 fun TextInput(
@@ -129,7 +167,7 @@ fun TextInput(
     OutlinedTextField(
         value = value,
         onValueChange = onValueChange,
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth().keepAboveKeyboard(),
         enabled = enabled,
         readOnly = readOnly,
         singleLine = singleLine,
@@ -137,7 +175,7 @@ fun TextInput(
         placeholder = placeholder?.let { { Text(it, color = LF.Slate400, fontSize = 14.sp) } },
         textStyle = androidx.compose.ui.text.TextStyle(fontSize = 15.sp, color = LF.Foreground),
         keyboardOptions = KeyboardOptions(keyboardType = keyboardType, imeAction = if (singleLine) imeAction else ImeAction.Default),
-        keyboardActions = KeyboardActions(onAny = { onImeAction?.invoke() }),
+        keyboardActions = if (onImeAction != null) KeyboardActions(onAny = { onImeAction() }) else KeyboardActions.Default,
         isError = isError,
         leadingIcon = leading,
         trailingIcon = trailing,
@@ -200,7 +238,7 @@ fun MoneyInput(value: String, onValueChange: (String) -> Unit, modifier: Modifie
             tfv = TextFieldValue(g, TextRange(g.length))
             onValueChange(raw)
         },
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth().keepAboveKeyboard(),
         enabled = enabled,
         singleLine = true,
         isError = isError,
@@ -219,7 +257,7 @@ fun NumberInput(value: String, onValueChange: (String) -> Unit, modifier: Modifi
     OutlinedTextField(
         value = value,
         onValueChange = { t -> onValueChange(t.filter { it.isDigit() || (decimal && it == '.') }) },
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth().keepAboveKeyboard(),
         enabled = enabled,
         singleLine = true,
         placeholder = placeholder?.let { { Text(it, color = LF.Slate400) } },
@@ -256,7 +294,7 @@ fun SelectField(
     val label = options.firstOrNull { it.value == value }?.label
     Box(modifier.fillMaxWidth()) {
         Row(
-            Modifier.fillMaxWidth().heightIn(min = 52.dp).clip(RoundedCornerShape(8.dp))
+            Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(RoundedCornerShape(8.dp))
                 .background(if (enabled) Color.White else LF.Muted)
                 .border(1.dp, LF.Input, RoundedCornerShape(8.dp))
                 .clickable(enabled = enabled) { open = true }
@@ -298,7 +336,7 @@ fun DateField(
 ) {
     var open by remember { mutableStateOf(false) }
     Row(
-        modifier.fillMaxWidth().heightIn(min = 52.dp).clip(RoundedCornerShape(8.dp))
+        modifier.fillMaxWidth().heightIn(min = 56.dp).clip(RoundedCornerShape(8.dp))
             .background(if (enabled) Color.White else LF.Muted)
             .border(1.dp, LF.Input, RoundedCornerShape(8.dp))
             .clickable(enabled = enabled) { open = true }
@@ -349,7 +387,7 @@ fun CheckboxRow(checked: Boolean, onCheckedChange: (Boolean) -> Unit, label: Str
 
 @Composable
 fun SwitchRow(checked: Boolean, onCheckedChange: (Boolean) -> Unit, label: String, modifier: Modifier = Modifier, description: String? = null, enabled: Boolean = true) {
-    Row(modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp)).clickable(enabled = enabled) { onCheckedChange(!checked) }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f).padding(end = 12.dp)) {
             Text(label, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = LF.Foreground)
             if (description != null) Text(description, fontSize = 12.sp, color = LF.MutedForeground)
