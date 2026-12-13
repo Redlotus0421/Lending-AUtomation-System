@@ -218,7 +218,7 @@ export default function SimplifiedLoanPage() {
   const [mode, setMode] = useState<ExistingMode | null>(initial?.mode ?? (caPick && type === 'renewal' ? (caPick === 'additional' ? 'additional' : 'new') : null))
   const [quickCa, setQuickCa] = useState(initial?.quickCa ?? (!!caPick && type === 'renewal' && !!params.get('borrower')))
   const [renewIds, setRenewIds] = useState<string[]>(initial?.renewIds ?? [])
-  const [includeCoMaker, setIncludeCoMaker] = useState<boolean>(initial?.includeCoMaker ?? true)
+  const [includeCoMaker, setIncludeCoMaker] = useState<boolean>(initial?.includeCoMaker ?? false) // always the lender's choice, so never assumed
 
   // loan
   const [principal, setPrincipal] = useState(initial?.principal ?? '')
@@ -330,7 +330,7 @@ export default function SimplifiedLoanPage() {
     setMode(null)
     setQuickCa(false)
     setRenewIds([])
-    setIncludeCoMaker(true)
+    setIncludeCoMaker(false)
     setLoanTypeState('installment')
     setCollectionDate(null)
     setPrincipal('')
@@ -452,8 +452,8 @@ export default function SimplifiedLoanPage() {
     : [borrowerValues.first_name, borrowerValues.middle_name, borrowerValues.last_name].filter((x) => x?.trim()).join(' ')
 
   /** Save (or update) the draft loan and (re)generate the agreement preview. Runs once at a time. */
-  const finalize = async () => {
-    if (busyRef.current || !type || !input) return
+  const finalize = async (): Promise<boolean> => {
+    if (busyRef.current || !type || !input) return false
     busyRef.current = true
     setBusy(true)
     try {
@@ -524,7 +524,7 @@ export default function SimplifiedLoanPage() {
         } catch (e) {
           if (!errorMessage(e).includes(SIGNATURES_EXIST)) throw e
           const ok = await new Promise<boolean>((resolve) => setVoidAsk(() => resolve))
-          if (!ok) return
+          if (!ok) return false
           loan = await simplifiedService.update(loan.id, { ...body, confirm_void_signatures: true })
         }
         setCreated(loan)
@@ -538,12 +538,24 @@ export default function SimplifiedLoanPage() {
         const a = await agreementsService.generate(loan.id)
         setAgreementId(a.id)
       }
-      go('agreement')
+      if (step !== 'agreement') go('agreement')
+      return true
     } finally {
       busyRef.current = false
       setBusy(false)
     }
   }
+
+  // "Proceed without co-maker" on the agreement step: the choice is changed first, then the loan is saved
+  // and its agreement made again with the new terms. Put back if that is declined or fails.
+  const [dropCoMaker, setDropCoMaker] = useState(false)
+  const setCoMaker = (on: boolean) => (type === 'new' ? form.setValue('co_on', on) : setIncludeCoMaker(on))
+  useEffect(() => {
+    if (!dropCoMaker || borrowerHasCoMaker || !input) return
+    setDropCoMaker(false)
+    finalize().then((ok) => { if (ok) toast.success('Co-maker removed. The agreement now needs only the borrower and the lender.'); else setCoMaker(true) })
+      .catch((e) => { setCoMaker(true); toast.error(errorMessage(e)) })
+  }, [dropCoMaker, borrowerHasCoMaker, input]) // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!settings) return <PageLoader />
   if (resuming) return <PageLoader label="Opening the saved application…" />
@@ -675,6 +687,8 @@ export default function SimplifiedLoanPage() {
         agreementId
           ? <AgreementStep loan={created} agreementId={agreementId} borrowerName={borrowerName}
               onPrevious={editable ? () => back('review') : undefined}
+              busy={busy || dropCoMaker}
+              onWithoutCoMaker={editable && loanOptions && borrowerHasCoMaker ? () => { setCoMaker(false); setDropCoMaker(true) } : undefined}
               onConfirmed={(r) => setCreated((c) => (c ? { ...c, status: r.status, approved: r.approved } : c))}
               onFinished={() => { setFinished(true); clearDraft(draftKey) }} />
           : <RetryAgreement loan={created} onDone={(id) => setAgreementId(id)} onPrevious={editable ? () => back('review') : undefined} />
@@ -1187,10 +1201,17 @@ function LoanStep({ txn, quickCa, principal, setPrincipal, term, setTerm, rate, 
               </div>
             </Field>
             {coMakerName != null ? (
-              <label className="flex items-start gap-2 rounded-lg border p-3 text-sm sm:col-span-2">
-                <Checkbox checked={includeCoMaker} onCheckedChange={(c) => setIncludeCoMaker(!!c)} className="mt-0.5" />
-                <span><b>Include co-maker {coMakerName}</b> in this loan. Untick to make the loan without a co-maker: the co-maker section and signature are left out of the agreement.</span>
-              </label>
+              <Field label="Co-maker (optional)" className="sm:col-span-2">
+                <div role="radiogroup" aria-label="Co-maker" className="grid gap-2 sm:grid-cols-2">
+                  {([[false, 'Proceed without co-maker', 'Only the borrower and the lender sign'], [true, `Include ${coMakerName}`, 'The co-maker also signs the agreement']] as const).map(([v, label, sub]) => (
+                    <button key={String(v)} type="button" role="radio" aria-checked={includeCoMaker === v} onClick={() => setIncludeCoMaker(v)}
+                      className={cn('rounded-lg border-2 px-3 py-2 text-left transition', includeCoMaker === v ? 'border-[#2563EB] bg-blue-50 text-[#142B4A]' : 'border-slate-200 hover:border-slate-300')}>
+                      <span className="block text-sm font-semibold">{label}</span>
+                      <span className="block text-xs text-muted-foreground">{sub}</span>
+                    </button>
+                  ))}
+                </div>
+              </Field>
             ) : (
               <p className="text-xs text-muted-foreground sm:col-span-2">
                 {newBorrowerCoMaker ? `Co-maker: ${newBorrowerCoMaker} (signs the agreement).` : 'No co-maker — the agreement is signed by the borrower and the lender only.'}
@@ -1360,7 +1381,7 @@ function ReviewStep({ txn, isNewBorrower, preview, fresh, fetching, refetch, dra
   files: Files
   status: SimplifiedBorrowerStatus | null
   onBack: () => void
-  finalize: () => Promise<void>
+  finalize: () => Promise<unknown>
 }) {
   const { can } = useAuth()
   const photoUrl = useObjectUrl(files.photo)
@@ -1473,8 +1494,11 @@ function RetryAgreement({ loan, onDone, onPrevious }: { loan: SimplifiedLoanResu
   )
 }
 
-function AgreementStep({ loan, agreementId, borrowerName, onFinished, onPrevious, onConfirmed }: {
+function AgreementStep({ loan, agreementId, borrowerName, busy, onWithoutCoMaker, onFinished, onPrevious, onConfirmed }: {
   loan: SimplifiedLoanResult; agreementId: string; borrowerName: string; onFinished: () => void
+  busy: boolean
+  /** leave the co-maker out of this loan — only while the terms can still change */
+  onWithoutCoMaker?: () => void
   /** go back to review (and edit) — only while the terms can still change */
   onPrevious?: () => void
   onConfirmed: (r: SimplifiedLoanResult) => void
@@ -1530,6 +1554,13 @@ function AgreementStep({ loan, agreementId, borrowerName, onFinished, onPrevious
   const done = a.status === 'fully_signed'
   const isDraft = (lv?.status ?? loan.status) === 'draft'
   const openLink = (role: string) => setLinkFor(role)
+  const withoutCoMaker = onWithoutCoMaker && a.required_signers.includes('co_maker') && !signed.has('co_maker') && !done && (
+    <Panel title="Co-maker (optional)" description={`${coMakerName || 'The co-maker'} is asked to sign this agreement. You can leave the co-maker out.`}>
+      <Button variant="outline" className="h-12 w-full text-base" disabled={busy || confirm.isPending} onClick={onWithoutCoMaker}>
+        {busy ? <Spinner /> : <ArrowRight />} Proceed without co-maker
+      </Button>
+    </Panel>
+  )
 
   return (
     <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_400px]">
@@ -1552,6 +1583,8 @@ function AgreementStep({ loan, agreementId, borrowerName, onFinished, onPrevious
           ]} />
         </Panel>
 
+        {isDraft && withoutCoMaker}
+
         {isDraft && (
           <Panel title="Confirm loan & agreement" description="Nothing is signed until you confirm. You can still go back and change anything.">
             <div className="space-y-3">
@@ -1559,7 +1592,7 @@ function AgreementStep({ loan, agreementId, borrowerName, onFinished, onPrevious
                 <Checkbox checked={agree} onCheckedChange={(c) => setAgree(!!c)} className="mt-0.5" />
                 <span>The borrower reviewed the loan details and agreement {a.agreement_number} — amount, interest, total repayment{toNumber(loan.renewal_deduction) > 0 ? ', the deduction of the renewed loan balance' : ''} and the payment schedule — and agrees to the terms.</span>
               </label>
-              <Button className="h-12 w-full text-base" disabled={!agree || confirm.isPending || a.status !== 'pending_signatures'} onClick={() => confirm.mutate()}>
+              <Button className="h-12 w-full text-base" disabled={!agree || busy || confirm.isPending || a.status !== 'pending_signatures'} onClick={() => confirm.mutate()}>
                 {confirm.isPending ? <Spinner /> : <ClipboardCheck />} Confirm & start signing
               </Button>
               <p className="text-xs text-muted-foreground">The loan then becomes <b>Awaiting signature</b>{can('loans.approve') ? ' (approved now if your settings allow it)' : ' and goes for approval'}. No money moves and no schedule starts until it is fully signed, approved and released.</p>
@@ -1583,7 +1616,7 @@ function AgreementStep({ loan, agreementId, borrowerName, onFinished, onPrevious
                 consent={`I, ${coMakerName || 'the co-maker'}, have reviewed loan agreement ${a.agreement_number} of ${borrowerName}, including the loan amount, interest, total repayment and the payment schedule, and I sign it electronically as co-maker. My electronic signature has the same legal effect as a handwritten signature (R.A. 8792).`}
                 sign={(png) => agreementsService.signInApp({ agreement_id: a.id, role: 'co_maker', signature: png, in_person: true })}
                 onSigned={refresh} hint="Sign in person: hand the device to the co-maker to review the agreement and sign with a finger or stylus."
-                onLink={() => openLink('co_maker')} />
+                onSkip={onWithoutCoMaker} skipping={busy} onLink={() => openLink('co_maker')} />
             : <Panel title="Co-maker signature"><p className="text-sm text-muted-foreground">Your role cannot collect signatures.</p></Panel>
         )}
 
@@ -1634,10 +1667,13 @@ function AgreementStep({ loan, agreementId, borrowerName, onFinished, onPrevious
   )
 }
 
-function SignBox({ title, signerName, agreementNumber, consent, sign, onSigned, hint, onLink }: {
+function SignBox({ title, signerName, agreementNumber, consent, sign, onSigned, hint, onLink, onSkip, skipping }: {
   title: string
   /** offer the remote alternative: a secure signing link for the same party */
   onLink?: () => void
+  /** co-maker only: leave the co-maker out of this loan */
+  onSkip?: () => void
+  skipping?: boolean
   signerName: string
   agreementNumber: string
   consent: string
@@ -1674,6 +1710,11 @@ function SignBox({ title, signerName, agreementNumber, consent, sign, onSigned, 
         <Button className="h-12 w-full" disabled={empty || !ok || m.isPending || !signerName.trim()} onClick={() => m.mutate()}>
           {m.isPending ? <Spinner /> : <IdCard />} Sign agreement
         </Button>
+        {onSkip && (
+          <Button variant="outline" className="h-12 w-full border-[#2563EB] text-[#2563EB]" disabled={m.isPending || skipping} onClick={onSkip}>
+            {skipping ? <Spinner /> : <ArrowRight />} Proceed without co-maker
+          </Button>
+        )}
         <p className="flex items-center gap-1 text-[11px] text-muted-foreground"><CreditCard className="size-3" /> The signature, time and witnessing staff member are recorded in the audit trail.</p>
         {onLink && (
           <Button variant="outline" className="h-11 w-full" disabled={m.isPending} onClick={onLink}><Smartphone /> Send signing link instead</Button>

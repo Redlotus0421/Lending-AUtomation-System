@@ -47,6 +47,16 @@ export const borrowersService = {
     return must(await q) as Borrower[]
   },
 
+  /** Names and numbers of every borrower, to recognize the ones in an import file. */
+  async allForMatching() {
+    const out: Pick<Borrower, 'id' | 'first_name' | 'last_name' | 'full_name' | 'mobile_number' | 'status'>[] = []
+    for (let from = 0; ; from += 1000) {
+      const rows = must(await supabase.from('borrowers').select('id, first_name, last_name, full_name, mobile_number, status').order('id').range(from, from + 999)) as typeof out
+      out.push(...rows)
+      if (rows.length < 1000) return out
+    }
+  },
+
   async get(id: string): Promise<Borrower> {
     return must(await supabase.from('borrowers').select('*').eq('id', id).single()) as Borrower
   },

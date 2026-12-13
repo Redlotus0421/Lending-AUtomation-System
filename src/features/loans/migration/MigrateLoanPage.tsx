@@ -5,7 +5,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
-import { AlertTriangle, ArrowLeft, ArrowRight, CheckCircle2, ListChecks, Pencil, Plus, RotateCcw, Trash2, UserPlus } from 'lucide-react'
+import { AlertTriangle, ArrowLeft, ArrowRight, CheckCircle2, FileSpreadsheet, ListChecks, Pencil, Plus, RotateCcw, Trash2, UserPlus } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
@@ -183,6 +183,15 @@ export default function MigrateLoanPage() {
               </li>
             ))}
           </ol>
+
+          {step === 'borrower' && (
+            <Link to="/loans/migrate/import" className="mb-5 flex items-center gap-4 rounded-2xl border-2 border-slate-200 bg-white p-4 transition hover:border-[#2563EB]">
+              <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-teal-50 text-teal-700"><FileSpreadsheet className="size-6" /></span>
+              <span className="min-w-0 flex-1"><span className="block font-semibold">Many loans to add? Import them from Excel</span>
+                <span className="block text-sm text-muted-foreground">Download the template, fill in one row per loan, and import all borrowers and loans at once.</span></span>
+              <ArrowRight className="size-5 shrink-0 text-[#2563EB]" />
+            </Link>
+          )}
 
           {step === 'borrower' && <BorrowerStep onPick={(id) => { if (id !== s.borrowerId) setS(blank(id)); go('loan') }} />}
 

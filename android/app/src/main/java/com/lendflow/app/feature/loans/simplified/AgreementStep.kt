@@ -104,6 +104,9 @@ internal fun AgreementStep(
     borrowerName: String,
     /** go back to review (and edit) — only while the terms can still change */
     onPrevious: (() -> Unit)? = null,
+    busy: Boolean = false,
+    /** leave the co-maker out of this loan — only while the terms can still change */
+    onWithoutCoMaker: (() -> Unit)? = null,
     onConfirmed: () -> Unit = {},
     onFinished: () -> Unit,
 ) {
@@ -182,6 +185,12 @@ internal fun AgreementStep(
             }
         }
 
+        if (onWithoutCoMaker != null && !done && "co_maker" in required && "co_maker" !in signed && isDraft) {
+            Panel(title = "Co-maker (optional)", description = "${coMakerName.ifBlank { "The co-maker" }} is asked to sign this agreement. You can leave the co-maker out.") {
+                Btn("Proceed without co-maker", onWithoutCoMaker, Modifier.fillMaxWidth().height(48.dp), variant = BtnVariant.Outline, loading = busy, enabled = !confirmRunner.busy)
+            }
+        }
+
         if (isDraft) {
             Panel(title = "Confirm loan & agreement", description = "Nothing is signed until you confirm. You can still go back and change anything.") {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -195,7 +204,7 @@ internal fun AgreementStep(
                         "Confirm & start signing",
                         { confirmRunner.run(success = "Loan ${loan.str("loan_number")} confirmed — ready for signatures") { SimplifiedService.confirm(loanId, a.str("id")); loanView.reload(); onConfirmed() } },
                         Modifier.fillMaxWidth().height(48.dp),
-                        enabled = agree && a.str("status") == "pending_signatures", loading = confirmRunner.busy, icon = Icons.Default.Badge,
+                        enabled = agree && !busy && a.str("status") == "pending_signatures", loading = confirmRunner.busy, icon = Icons.Default.Badge,
                     )
                     Text(
                         "The loan then becomes Awaiting signature" + (if (auth.can("loans.approve")) " (approved now if your settings allow it)" else " and goes for approval") +
@@ -225,7 +234,7 @@ internal fun AgreementStep(
                     title = "Co-maker signature", signerName = coMakerName, agreementNumber = number,
                     consent = "I, ${coMakerName.ifBlank { "the co-maker" }}, have reviewed loan agreement $number of $borrowerName, including the loan amount, interest, total repayment and the payment schedule, and I sign it electronically as co-maker. My electronic signature has the same legal effect as a handwritten signature (R.A. 8792).",
                     hint = "Sign in person: hand the device to the co-maker to review the agreement and sign with a finger or stylus.",
-                    onLink = { linkFor = "co_maker" },
+                    onLink = { linkFor = "co_maker" }, onSkip = onWithoutCoMaker, skipping = busy,
                 ) { png -> AgreementsService.signInApp(a.str("id"), "co_maker", png, inPerson = true) }
             } else NoteSign("Co-maker signature", "Your role cannot collect signatures.")
         }
@@ -306,7 +315,7 @@ private fun NoteSign(title: String, text: String) {
 
 /** Signature pad, consent and Sign button for one signer (signs in person on this device). */
 @Composable
-private fun SignBox(title: String, signerName: String, agreementNumber: String, consent: String, hint: String?, onLink: (() -> Unit)? = null, sign: suspend (String) -> Unit) {
+private fun SignBox(title: String, signerName: String, agreementNumber: String, consent: String, hint: String?, onLink: (() -> Unit)? = null, /** co-maker only: leave the co-maker out of this loan */ onSkip: (() -> Unit)? = null, skipping: Boolean = false, sign: suspend (String) -> Unit) {
     val sig = rememberSignatureState()
     var ok by remember { mutableStateOf(false) }
     val runner = rememberRunner()
@@ -326,6 +335,7 @@ private fun SignBox(title: String, signerName: String, agreementNumber: String, 
                 Modifier.fillMaxWidth().height(48.dp),
                 enabled = !sig.isEmpty && ok && signerName.isNotBlank(), loading = runner.busy, icon = Icons.Default.Badge,
             )
+            if (onSkip != null) Btn("Proceed without co-maker", onSkip, Modifier.fillMaxWidth().height(48.dp), variant = BtnVariant.Outline, loading = skipping, enabled = !runner.busy)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Default.CreditCard, null, Modifier.size(12.dp), tint = LF.MutedForeground)
                 Text("The signature, time and witnessing staff member are recorded in the audit trail.", Modifier.padding(start = 4.dp), fontSize = 11.sp, color = LF.MutedForeground)
