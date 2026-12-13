@@ -113,12 +113,15 @@ import androidx.compose.ui.unit.sp
 import com.lendflow.app.data.DataBus
 import com.lendflow.app.data.NotificationsService
 import com.lendflow.app.data.Realtime
+import com.lendflow.app.data.boolOrNull
 import com.lendflow.app.data.has
 import com.lendflow.app.data.str
 import com.lendflow.app.data.strOrNull
+import com.lendflow.app.feature.loans.simplified.CashAdvancePicker
 import com.lendflow.app.feature.loans.simplified.TransactionOptions
 import com.lendflow.app.ui.components.AppDialog
 import com.lendflow.app.ui.components.Btn
+import com.lendflow.app.ui.components.BtnVariant
 import com.lendflow.app.ui.components.Toasts
 import com.lendflow.app.ui.components.WidthClass
 import com.lendflow.app.ui.components.rememberLoad
@@ -165,7 +168,11 @@ val ADMIN_NAV = listOf(NavSection("Super admin", listOf(
 )))
 
 /** "New loan" entry point (NewLoanChooser on the web): popup in Simplified Lending, the wizard otherwise. */
-class NewLoanLauncher(val open: () -> Unit)
+class NewLoanLauncher(
+    /** the popup at "Who is taking a cash advance?"; null when the business does not offer them */
+    val openCashAdvance: (() -> Unit)? = null,
+    val open: () -> Unit,
+)
 val LocalNewLoan = staticCompositionLocalOf { NewLoanLauncher {} }
 
 // ---------------------------------------------------------------------------
@@ -508,11 +515,12 @@ fun WorkspaceShell(router: Router, auth: AuthState) {
         NavItem("/loans/new", "New loan", Icons.Default.AddCircle).takeIf { auth.can("loans.create") },
         NavItem("/due", "Collect", Icons.Default.Wallet).takeIf { auth.can("payments.view") },
     )
-    var chooser by remember { mutableStateOf(false) }
+    var chooser by remember { mutableStateOf<String?>(null) } // "options" | "cash_advance"
+    val cashAdvance = auth.isSimplified && auth.setting("simplified").boolOrNull("cash_advance_enabled") == true
     var nonce by remember { mutableIntStateOf(0) }
-    val launcher = remember(auth.isSimplified) {
-        NewLoanLauncher {
-            if (auth.isSimplified) chooser = true else { nonce++; router.go("/loans/new?n=$nonce") }
+    val launcher = remember(auth.isSimplified, cashAdvance) {
+        NewLoanLauncher(openCashAdvance = if (cashAdvance) ({ chooser = "cash_advance" }) else null) {
+            if (auth.isSimplified) chooser = "options" else { nonce++; router.go("/loans/new?n=$nonce") }
         }
     }
     CompositionLocalProvider(LocalRouter provides router, LocalNewLoan provides launcher) {
@@ -520,12 +528,22 @@ fun WorkspaceShell(router: Router, auth: AuthState) {
             router, sections, auth.organization.strOrNull("name") ?: "Lending Management", "Asia/Manila · PHP · ${if (Realtime.connected.collectAsState().value) "Live sync on" else "Auto-refresh"}",
             auth, ROLE_LABEL[auth.role] ?: "", "/profile", auth.can("loans.create"), bottom,
         ) { path -> WorkspaceRoute(path, auth, router) }
-        if (chooser) {
+        if (chooser != null) {
+            fun start(query: String) { chooser = null; router.go("/loans/new?$query&n=${System.currentTimeMillis()}") }
             val canRegister = auth.can("borrowers.create") && auth.can("borrowers.view_sensitive")
-            AppDialog("Create a loan", { chooser = false }, description = "Choose the type of transaction.", maxWidth = 440.dp) {
+            if (chooser == "cash_advance") AppDialog(
+                "Cash advance", { chooser = null }, description = "Tap the person who is taking the cash advance.", maxWidth = 440.dp,
+                footer = {
+                    Btn("Back", { chooser = "options" }, variant = BtnVariant.Outline)
+                    if (canRegister) Btn("Register new", { start("type=new&ca=new") }, variant = BtnVariant.Outline)
+                },
+            ) {
+                CashAdvancePicker { id, mode -> start("type=renewal&borrower=$id&ca=$mode") }
+            } else AppDialog("Create a loan", { chooser = null }, description = "Choose the type of transaction.", maxWidth = 440.dp) {
                 TransactionOptions(
                     compact = true,
-                    onPick = { t -> chooser = false; nonce++; router.go("/loans/new?type=$t&n=$nonce") },
+                    onPick = { t -> start("type=$t") },
+                    onCashAdvance = launcher.openCashAdvance,
                     disabled = if (canRegister) emptyMap() else mapOf("new" to "Needs permission to register borrowers and handle identity documents."),
                 )
             }

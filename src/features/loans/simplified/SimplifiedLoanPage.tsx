@@ -42,6 +42,7 @@ import type { Borrower, LoanType, SimplifiedBorrowerStatus, SimplifiedPreview } 
 import { addDays, differenceInCalendarDays, format, parseISO } from 'date-fns'
 import { ScheduleTable } from '../LoanPreview'
 import { ReleaseDialog } from '../LoanActions'
+import { useNewLoan } from '../NewLoanChooser'
 import { clearDraft, draftFiles, loadDraft, saveDraft, useAutosave, useWizardSteps } from '../wizard'
 import { NetReleaseTable, paymentLabel } from './shared'
 import { TransactionOptions } from './TransactionOptions'
@@ -86,6 +87,11 @@ const hasCoMaker = (v: { co_on?: boolean; co_name?: string }) => !!v.co_on && !!
 type BorrowerDraft = z.infer<typeof borrowerSchema>
 type Files = { photo: File | null; id: File | null; atm: File | null }
 
+/** Cash advance card: the borrower was chosen in the popup, so only the loan itself is left. */
+const CASH_ADVANCE_STEPS: { key: StepKey; label: string }[] = [
+  { key: 'loan', label: 'Amount & date' }, { key: 'review', label: 'Review' }, { key: 'agreement', label: 'Agreement & signature' },
+]
+
 /** Preview URL for a picked file; created and revoked in the same effect so it survives remounts. */
 function useObjectUrl(file: File | null) {
   const [url, setUrl] = useState<string | null>(null)
@@ -108,6 +114,8 @@ type SimplifiedDraft = {
   borrower: BorrowerDraft
   borrowerId: string | null
   mode?: ExistingMode | null
+  /** started from the Cash advance card (short steps, no loan type question) */
+  quickCa?: boolean
   renewIds?: string[]
   loanType?: LoanType
   collectionDate?: string | null
@@ -148,6 +156,9 @@ export default function SimplifiedLoanPage() {
   const type = (params.get('type') as TransactionType | null) ?? null
   const draftKey = `simplified:${access?.user_id ?? 'anon'}`
   const resumeId = params.get('resume')
+  const { openCashAdvance } = useNewLoan()
+  // picked Cash advance in the New loan popup: 'new' | 'additional' = the kind of loan for that borrower
+  const [caPick] = useState(() => (params.get('step') ? null : params.get('ca')))
 
   // Restore saved entries once. A "Reloan" link for a specific borrower starts fresh unless the
   // saved draft is for that same borrower; resuming a saved application replaces the local entries.
@@ -155,6 +166,11 @@ export default function SimplifiedLoanPage() {
     const d = loadDraft<SimplifiedDraft>(draftKey)
     if (!d || d.v !== 1) return null
     if (resumeId && d.created?.id !== resumeId) {
+      clearDraft(draftKey)
+      return null
+    }
+    // a cash advance from the popup always starts clean (a saved application stays in Loan Applications)
+    if (caPick && params.get('type') === 'renewal') {
       clearDraft(draftKey)
       return null
     }
@@ -166,9 +182,13 @@ export default function SimplifiedLoanPage() {
     // Picked a transaction in the New loan popup: a draft of the other kind is discarded, unless
     // its loan was already created (that one must be finished first).
     const wanted = params.get('type')
-    if (wanted && !params.get('step') && d.type && d.type !== wanted && !d.created) {
+    if (wanted && !params.get('step') && d.type && (d.type !== wanted || d.quickCa) && !d.created) {
       clearDraft(draftKey)
       return null
+    }
+    // New loan picked after "Register" in the cash advance popup: back to the usual loan type
+    if (wanted === 'new' && !params.get('step') && !caPick && !d.created && d.principal === '') {
+      return { ...d, loanType: 'installment', rate: String(settings?.interest.default_rate ?? ''), collectionDate: null }
     }
     return d
   })
@@ -195,16 +215,18 @@ export default function SimplifiedLoanPage() {
 
   // existing borrower
   const [borrowerId, setBorrowerId] = useState<string | null>(initial?.borrowerId ?? params.get('borrower'))
-  const [mode, setMode] = useState<ExistingMode | null>(initial?.mode ?? null)
+  const [mode, setMode] = useState<ExistingMode | null>(initial?.mode ?? (caPick && type === 'renewal' ? (caPick === 'additional' ? 'additional' : 'new') : null))
+  const [quickCa, setQuickCa] = useState(initial?.quickCa ?? (!!caPick && type === 'renewal' && !!params.get('borrower')))
   const [renewIds, setRenewIds] = useState<string[]>(initial?.renewIds ?? [])
   const [includeCoMaker, setIncludeCoMaker] = useState<boolean>(initial?.includeCoMaker ?? true)
 
   // loan
   const [principal, setPrincipal] = useState(initial?.principal ?? '')
   const [term, setTerm] = useState(initial?.term ?? String(settings?.simplified?.default_term ?? 6))
-  const [loanType, setLoanTypeState] = useState<LoanType>(initial?.loanType ?? 'installment')
-  const [collectionDate, setCollectionDate] = useState<string | null>(initial?.collectionDate ?? null)
-  const [rate, setRate] = useState(initial?.rate ?? String(settings?.interest.default_rate ?? ''))
+  const startCa = !!caPick && !initial?.created && initial?.loanType !== 'cash_advance'
+  const [loanType, setLoanTypeState] = useState<LoanType>(startCa ? 'cash_advance' : initial?.loanType ?? 'installment')
+  const [collectionDate, setCollectionDate] = useState<string | null>(initial?.collectionDate ?? (startCa ? addDaysIso(settings?.simplified?.cash_advance_default_days ?? 15) : null))
+  const [rate, setRate] = useState(startCa ? String(settings?.simplified?.cash_advance_rate ?? 5) : initial?.rate ?? String(settings?.interest.default_rate ?? ''))
   // each loan type starts from its own default rate; staff may change it for this loan
   const defaultRate = (t: LoanType) => String(t === 'cash_advance' ? settings?.simplified?.cash_advance_rate ?? 5 : settings?.interest.default_rate ?? '')
   const setLoanType = (t: LoanType) => {
@@ -271,6 +293,8 @@ export default function SimplifiedLoanPage() {
     if (params.get('step') || (resumeId && !initial)) return
     if (initial && initial.step !== 'type' && initial.type) {
       go(initial.step, { replace: true, extra: { type: initial.type, resume: null } })
+    } else if (quickCa) {
+      go('loan', { replace: true, extra: { type: 'renewal', ca: null } })
     } else if (params.get('borrower')) {
       go('balance', { replace: true, extra: { type: 'renewal' } })
     } else if (type) {
@@ -288,7 +312,7 @@ export default function SimplifiedLoanPage() {
   // autosave everything typed so far (sessionStorage: this tab only, cleared on sign-out)
   const borrowerValues = useWatch({ control: form.control }) as BorrowerDraft
   const draft: SimplifiedDraft = {
-    v: 1, step, type, borrower: { ...EMPTY_BORROWER, ...borrowerValues }, borrowerId, mode, renewIds, loanType, collectionDate, includeCoMaker,
+    v: 1, step, type, borrower: { ...EMPTY_BORROWER, ...borrowerValues }, borrowerId, mode, quickCa, renewIds, loanType, collectionDate, includeCoMaker,
     principal, term, rate, frequency, payDays, firstDue,
     createdBorrowerId, uploadsDone, created, agreementId, requestKey, savedInput, savedBorrower,
   }
@@ -304,6 +328,7 @@ export default function SimplifiedLoanPage() {
     setUploadsDone(false)
     setBorrowerId(null)
     setMode(null)
+    setQuickCa(false)
     setRenewIds([])
     setIncludeCoMaker(true)
     setLoanTypeState('installment')
@@ -320,7 +345,7 @@ export default function SimplifiedLoanPage() {
     setSavedInput(null)
     setSavedBorrower(null)
     setRestored(false)
-    go('type', { replace: true, extra: { type: null, borrower: null, resume: null } })
+    go('type', { replace: true, extra: { type: null, borrower: null, resume: null, ca: null } })
   }
 
   const discard = useMutation({
@@ -333,7 +358,7 @@ export default function SimplifiedLoanPage() {
     onError: (e) => toast.error(errorMessage(e)),
   })
 
-  const steps = type ? STEPS[type] : STEPS.new.slice(0, 1)
+  const steps = quickCa && type === 'renewal' ? CASH_ADVANCE_STEPS : type ? STEPS[type] : STEPS.new.slice(0, 1)
   const stepIndex = steps.findIndex((s) => s.key === step)
 
   // the saved loan's live status decides whether earlier steps can still be changed
@@ -404,7 +429,7 @@ export default function SimplifiedLoanPage() {
     if (locked && step !== 'agreement') return fix('agreement')
     if (step === 'type') return
     if (!type) return fix('type')
-    if (!steps.some((s) => s.key === step)) return fix(type === 'new' ? 'borrower' : 'search')
+    if (!steps.some((s) => s.key === step)) return fix(quickCa ? 'loan' : type === 'new' ? 'borrower' : 'search')
     if (step === 'balance' && !borrowerId) return fix('search')
     if ((step === 'loan' || step === 'review') && type === 'renewal' && !borrowerId) return fix('search')
     if ((step === 'loan' || step === 'review') && type === 'renewal' && !mode) return fix('balance')
@@ -524,7 +549,7 @@ export default function SimplifiedLoanPage() {
   if (resuming) return <PageLoader label="Opening the saved application…" />
   if (resumeError) return <ErrorState error={resumeError} onRetry={() => window.location.reload()} />
 
-  const title = type === 'new' ? 'New loan'
+  const title = quickCa ? 'Cash advance' : type === 'new' ? 'New loan'
     : type === 'renewal' ? (mode === 'additional' ? 'Additional loan' : mode === 'new' ? 'New loan' : 'Reloan / Renew')
     : 'Create a loan'
   const prevStep = stepIndex > 0 ? steps[stepIndex - 1].key : null
@@ -533,7 +558,7 @@ export default function SimplifiedLoanPage() {
     <div className="mx-auto max-w-6xl">
       <PageHeader
         title={title}
-        description={<span className="inline-flex flex-wrap items-center gap-2">Simplified lending <Pill tone="teal" dot={false}>Rate {trimNumber(settings.interest.default_rate, 4)}% / {settings.interest.default_rate_period}</Pill> <span className="text-muted-foreground">Rates and fees are prefilled from your business settings; every figure is computed on the server.</span></span>}
+        description={<span className="inline-flex flex-wrap items-center gap-2">Simplified lending <Pill tone="teal" dot={false}>{quickCa ? `${trimNumber(settings.simplified?.cash_advance_rate ?? 5, 4)}% one-time interest` : `Rate ${trimNumber(settings.interest.default_rate, 4)}% / ${settings.interest.default_rate_period}`}</Pill> <span className="text-muted-foreground">Rates and fees are prefilled from your business settings; every figure is computed on the server.</span></span>}
         back={
           // inside the wizard, Back is the previous step (never an unexpected jump out of the page)
           <button disabled={busy} onClick={() => (prevStep && !locked ? back(prevStep) : navigate(-1))} className="mb-2 inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground disabled:opacity-50">
@@ -557,7 +582,7 @@ export default function SimplifiedLoanPage() {
       )}
 
       {type && (
-        <ol className={cn('mb-5 grid gap-2', type === 'new' ? 'grid-cols-5' : 'grid-cols-6')}>
+        <ol className={cn('mb-5 grid gap-2', { 3: 'grid-cols-3', 5: 'grid-cols-5' }[steps.length] ?? 'grid-cols-6')}>
           {steps.map((s, i) => {
             // completed steps (and the agreement once it exists) can be revisited; nothing while saving
             const reachable = i < stepIndex || (s.key === 'agreement' && !!created && !!agreementId && i !== stepIndex)
@@ -587,7 +612,7 @@ export default function SimplifiedLoanPage() {
         </div>
       )}
 
-      {step === 'type' && <TypeStep onPick={(t) => startType(t)} />}
+      {step === 'type' && <TransactionOptions onPick={(t) => startType(t)} onCashAdvance={openCashAdvance ?? undefined} />}
 
       {step === 'borrower' && type === 'new' && (
         <NewBorrowerStep form={form} files={files} setFiles={setFiles} fileErrors={fileErrors} setFileErrors={setFileErrors}
@@ -615,7 +640,7 @@ export default function SimplifiedLoanPage() {
       )}
 
       {step === 'loan' && txn && (
-        <LoanStep txn={txn} principal={principal} setPrincipal={setPrincipal} term={term} setTerm={setTerm} rate={rate} setRate={setRate}
+        <LoanStep txn={txn} quickCa={quickCa} principal={principal} setPrincipal={setPrincipal} term={term} setTerm={setTerm} rate={rate} setRate={setRate}
           frequency={frequency} setFrequency={setFrequency}
           payDays={payDays} setPayDays={setPayDays} firstDue={firstDue} setFirstDue={setFirstDue}
           loanType={loanOptions ? loanType : 'installment'} setLoanType={setLoanType} collectionDate={collectionDate} setCollectionDate={setCollectionDate}
@@ -624,7 +649,12 @@ export default function SimplifiedLoanPage() {
           newBorrowerCoMaker={type === 'new' ? (hasCoMaker(borrowerValues) ? borrowerValues.co_name.trim() : '') : undefined}
           borrowerName={borrowerName} preview={preview.data} previewError={input ? preview.error : null}
           fetching={preview.isFetching} fresh={previewFresh}
-          onBack={() => back(type === 'new' ? 'borrower' : 'balance')}
+          onBack={() => {
+            if (!quickCa) return back(type === 'new' ? 'borrower' : 'balance')
+            // back to "who is taking it?"; the borrower of a saved application can no longer change
+            if (created || !openCashAdvance) navigate('/applications')
+            else openCashAdvance()
+          }}
           onNext={() => {
             if (!input) return toast.error(loanType === 'cash_advance' ? 'Enter the amount and choose the collection date' : 'Enter the loan amount and a repayment period of 1 to 360 whole months')
             if (preview.error) return toast.error(errorMessage(preview.error))
@@ -656,11 +686,6 @@ export default function SimplifiedLoanPage() {
         onConfirm={() => { voidAsk?.(true); setVoidAsk(null) }} />
     </div>
   )
-}
-
-// ---------------------------------------------------------------------------
-function TypeStep({ onPick }: { onPick: (t: TransactionType) => void }) {
-  return <TransactionOptions onPick={onPick} />
 }
 
 // ---------------------------------------------------------------------------
@@ -1039,8 +1064,10 @@ function BalanceStep({ data, mode, renewIds, editingLoan, onChange, onBack, onNe
 }
 
 // ---------------------------------------------------------------------------
-function LoanStep({ txn, principal, setPrincipal, term, setTerm, rate, setRate, frequency, setFrequency, payDays, setPayDays, firstDue, setFirstDue, loanType, setLoanType, loanOptions, canChangeRate, collectionDate, setCollectionDate, coMakerName, includeCoMaker, setIncludeCoMaker, newBorrowerCoMaker, borrowerName, preview, previewError, fetching, fresh, onBack, onNext }: {
+function LoanStep({ txn, quickCa, principal, setPrincipal, term, setTerm, rate, setRate, frequency, setFrequency, payDays, setPayDays, firstDue, setFirstDue, loanType, setLoanType, loanOptions, canChangeRate, collectionDate, setCollectionDate, coMakerName, includeCoMaker, setIncludeCoMaker, newBorrowerCoMaker, borrowerName, preview, previewError, fetching, fresh, onBack, onNext }: {
   txn: LoanTransaction
+  /** started from the Cash advance card: the loan type is already decided */
+  quickCa: boolean
   loanType: LoanType; setLoanType: (t: LoanType) => void
   /** the backend supports cash advances, per-loan co-maker and rate permissions */
   loanOptions: boolean
@@ -1080,9 +1107,9 @@ function LoanStep({ txn, principal, setPrincipal, term, setTerm, rate, setRate, 
   return (
     <div className="grid gap-5 *:min-w-0 lg:grid-cols-[1fr_400px]">
       <form className="space-y-5" onSubmit={(e) => { e.preventDefault(); onNext() }}>
-        <Panel title={txn === 'renewal' ? 'New loan details' : txn === 'additional' ? 'Additional loan details' : 'Loan details'} description={borrowerName ? `For ${borrowerName}` : undefined}>
+        <Panel title={quickCa ? 'Cash advance details' : txn === 'renewal' ? 'New loan details' : txn === 'additional' ? 'Additional loan details' : 'Loan details'} description={borrowerName ? `For ${borrowerName}` : undefined}>
           <div className="grid gap-4 sm:grid-cols-2">
-            {caEnabled && (
+            {caEnabled && !quickCa && (
               <Field label="Loan type" className="sm:col-span-2">
                 <div role="radiogroup" aria-label="Loan type" className="grid grid-cols-2 gap-2">
                   {([['installment', 'Installment loan', 'Paid in installments over months'], ['cash_advance', 'Cash advance (CA)', 'One payment on a collection date']] as const).map(([v, label, sub]) => (
@@ -1398,7 +1425,7 @@ function ReviewStep({ txn, isNewBorrower, preview, fresh, fetching, refetch, dra
           )}
         </Panel>
 
-        <Panel title="Payment schedule" description={`${preview.schedule.length} ${(FREQUENCY_LABEL[s.repayment_frequency] ?? s.repayment_frequency)} payments`}>
+        <Panel title="Payment schedule" description={s.loan_type === 'cash_advance' ? 'One payment on the collection date' : `${preview.schedule.length} ${(FREQUENCY_LABEL[s.repayment_frequency] ?? s.repayment_frequency)} payments`}>
           <ScheduleTable rows={preview.schedule} maxHeight={360} />
         </Panel>
       </div>

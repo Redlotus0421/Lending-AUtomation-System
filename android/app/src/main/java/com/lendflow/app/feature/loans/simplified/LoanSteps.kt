@@ -153,9 +153,9 @@ internal fun LoanStep(
     MainAside(
         asideWidth = 400.dp,
         main = {
-            Panel(title = when (type) { "renewal" -> "New loan details"; "additional" -> "Additional loan details"; else -> "Loan details" }, description = if (borrowerName.isNotBlank()) "For $borrowerName" else null) {
+            Panel(title = if (s.quickCa) "Cash advance details" else when (type) { "renewal" -> "New loan details"; "additional" -> "Additional loan details"; else -> "Loan details" }, description = if (borrowerName.isNotBlank()) "For $borrowerName" else null) {
                 Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    if (caEnabled) {
+                    if (caEnabled && !s.quickCa) { // chosen already with the Cash advance card
                         LoanTypeCards(s.loanType, ::setType)
                     }
                     Cols(listOf({
@@ -596,7 +596,7 @@ internal fun ReviewStep(
             }
 
             val freq = s.str("repayment_frequency")
-            Panel(title = "Payment schedule", description = "${preview.objs("schedule").size} ${FREQUENCY_LABEL[freq] ?: freq} payments") {
+            Panel(title = "Payment schedule", description = if (s.str("loan_type") == "cash_advance") "One payment on the collection date" else "${preview.objs("schedule").size} ${FREQUENCY_LABEL[freq] ?: freq} payments") {
                 ScheduleTable(preview.objs("schedule"), 360.dp)
             }
         },

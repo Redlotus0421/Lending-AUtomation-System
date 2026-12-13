@@ -1,10 +1,10 @@
 {
-  "versionCode": 5,
-  "versionName": "1.4",
-  "url": "/downloads/LendFlow-v1.4.apk",
-  "sha256": "89f633e478e7503f967e2a3b734fed38460aeb112f7588f0e210065bfa8ca5da",
-  "size": 2700525,
+  "versionCode": 6,
+  "versionName": "1.5",
+  "url": "/downloads/LendFlow-v1.5.apk",
+  "sha256": "7a7b0b3e99649a6687eb773b4e772d57b73a2c588a6629640423d8c33604e3ea",
+  "size": 2700529,
   "minVersionCode": 1,
-  "notes": "• Migrate existing borrowers and loans: enter a loan released before LendFlow with its past payments and balance, and keep collecting on its original schedule.\n• The co-maker is your choice: a simple on/off switch, off by default.\n• Tablets: lists, forms and tables now use the whole screen correctly.\n• Keyboard: the field you are typing in stays visible on every screen and in pop-ups, and the Next key moves to the next field.",
-  "publishedAt": "2026-12-13T02:44:43.697Z"
+  "notes": "• New Cash advance card when you tap New loan: pick the borrower from the list, then enter the amount and collection date.\n• The New loan menu is shorter, so every choice fits on small phones.",
+  "publishedAt": "2026-12-13T03:26:39.447Z"
 }
