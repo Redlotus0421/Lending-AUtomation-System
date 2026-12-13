@@ -1,19 +1,19 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useForm, useWatch } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
 import { toast } from 'sonner'
 import {
-  AlertTriangle, ArrowLeft, Banknote, CheckCircle2, FileText, Info, Paperclip, Plus, Receipt, Search, X,
+  AlertTriangle, ArrowLeft, ArrowRight, Banknote, CheckCircle2, FileText, Info, Paperclip, Plus, Receipt, Search, X,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
-import { Field, LoanStatusBadge, NativeSelect, Spinner, useDebounced } from '@/components/common'
+import { Field, LoanStatusBadge, NativeSelect, Pill, Spinner, useDebounced } from '@/components/common'
 import { FileDrop } from '@/components/common/FileDrop'
 import { useAuth } from '@/features/auth/AuthProvider'
 import { loansService } from '@/services/loans'
@@ -22,16 +22,17 @@ import { usersService } from '@/services/org'
 import { newIdempotencyKey } from '@/services/api'
 import { PAYMENT_METHODS } from '@/lib/constants'
 import { errorMessage } from '@/lib/errors'
-import { fmtDate, peso, todayManila, toNumber } from '@/lib/format'
+import { fmtDate, initials, peso, todayManila, toNumber } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import type { InstallmentView, LoanView, PaymentResult } from '@/types/db'
+import { dueOf, groupPayers, nameLoans, type Due, type Payer } from './payable'
 import { useIsMobile } from './useIsMobile'
 import { ReceiptCard } from './receipt/ReceiptCard'
 
 export type RecordPaymentDialogProps = {
   open: boolean
   onOpenChange: (open: boolean) => void
-  /** Pre-selected loan. When omitted the dialog lets the user search for a loan/borrower. */
+  /** Pre-selected loan. When omitted the dialog asks who is paying, then which of their loans. */
   loanId?: string
   /** Pre-selected installment to allocate first */
   installmentId?: string
@@ -51,7 +52,7 @@ export function RecordPaymentDialog(props: RecordPaymentDialogProps) {
   }, [open])
 
   const title = 'Record payment'
-  const description = 'Payments are allocated server-side to penalties, charges, interest and principal per the loan’s allocation order.'
+  const description = props.loanId ? 'Enter the amount received.' : 'Choose the person, then the loan, then enter the amount.'
   const body = open ? <PaymentFlow key={session} {...props} /> : null
 
   if (isMobile) {
@@ -83,7 +84,10 @@ export function RecordPaymentDialog(props: RecordPaymentDialogProps) {
 // ---------------------------------------------------------------------------
 
 function PaymentFlow({ loanId: initialLoan, installmentId, defaultType, onRecorded, onOpenChange }: RecordPaymentDialogProps) {
-  const [loanId, setLoanId] = useState<string | undefined>(initialLoan)
+  const [person, setPerson] = useState<{ id: string; name: string } | null>(null)
+  const [loan, setLoan] = useState<ChosenLoan | null>(initialLoan ? { id: initialLoan, name: '' } : null)
+  // the person has a single loan, so the loan cards were skipped: going back means choosing another person
+  const [onlyLoan, setOnlyLoan] = useState(false)
   const [result, setResult] = useState<PaymentResult | null>(null)
   const [round, setRound] = useState(0)
 
@@ -91,24 +95,34 @@ function PaymentFlow({ loanId: initialLoan, installmentId, defaultType, onRecord
     return (
       <SuccessView
         result={result}
+        anotherLabel={!initialLoan && person && !onlyLoan ? `Another payment from ${person.name}` : 'Record another'}
         onClose={() => onOpenChange(false)}
         onAnother={() => {
           setResult(null)
           setRound((r) => r + 1)
-          if (!initialLoan) setLoanId(undefined)
+          if (initialLoan) return
+          setLoan(null)
+          if (onlyLoan) setPerson(null)
         }}
       />
     )
   }
-  if (!loanId) return <LoanPicker onPick={setLoanId} />
+  if (!loan && !person) return <PersonPicker onPick={(p) => setPerson({ id: p.borrowerId, name: p.name })} />
+  if (!loan && person) {
+    return (
+      <LoanCards key={`${person.id}-${round}`} borrowerId={person.id} name={person.name} onBack={() => setPerson(null)}
+        onPick={(l, only) => { setLoan(l); setOnlyLoan(only) }} />
+    )
+  }
   return (
     <PaymentForm
-      key={`${loanId}-${round}`}
-      loanId={loanId}
+      key={`${loan!.id}-${round}`}
+      loanId={loan!.id}
+      loanName={loan!.name}
       installmentId={round === 0 ? installmentId : undefined}
       defaultType={defaultType}
       canChangeLoan={!initialLoan}
-      onChangeLoan={() => setLoanId(undefined)}
+      onChangeLoan={() => { setLoan(null); if (onlyLoan) setPerson(null) }}
       onDone={(r) => {
         setResult(r)
         onRecorded?.(r)
@@ -118,59 +132,129 @@ function PaymentFlow({ loanId: initialLoan, installmentId, defaultType, onRecord
 }
 
 // ---------------------------------------------------------------------------
-// Step 1: choose loan
+// Step 1: who is paying?
 // ---------------------------------------------------------------------------
-function LoanPicker({ onPick }: { onPick: (id: string) => void }) {
+const DUE_TEXT = { overdue: 'Overdue since', today: 'Due today', upcoming: 'Upcoming', none: 'No date' } as const
+const DUE_COLOR = { overdue: 'text-red-600', today: 'text-amber-700', upcoming: 'text-slate-600', none: 'text-slate-600' } as const
+const dueLabel = (d: Due) => (d.kind === 'today' ? `Due today, ${fmtDate(d.date)}` : `${DUE_TEXT[d.kind]}${d.date ? ` ${fmtDate(d.date)}` : ''}`)
+
+const PEOPLE_LIMIT = 500
+
+function PersonPicker({ onPick }: { onPick: (p: Payer<LoanView>) => void }) {
   const [search, setSearch] = useState('')
   const term = useDebounced(search, 250)
   const q = useQuery({
     queryKey: ['loans', 'payable', term],
-    queryFn: () => loansService.list({ statuses: ['active', 'defaulted'], search: term, pageSize: 12, order: 'next_due' }),
+    queryFn: () => loansService.list({ statuses: ['active', 'defaulted'], search: term, pageSize: PEOPLE_LIMIT, order: 'next_due' }),
+    placeholderData: keepPreviousData,
   })
+  const people = useMemo(() => groupPayers(q.data?.rows ?? []), [q.data])
+  const today = todayManila()
   return (
     <div className="space-y-3">
+      <p className="text-base font-semibold">Who is paying?</p>
       <div className="relative">
         <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-        <Input autoFocus value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search borrower, loan # or borrower code"
+        <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search name or loan number" aria-label="Search borrower"
           className="h-12 pl-9 text-base sm:text-sm" />
       </div>
       {q.isLoading ? (
         <div className="flex items-center justify-center gap-2 py-10 text-sm text-muted-foreground"><Spinner /> Searching…</div>
       ) : q.error ? (
         <p className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{errorMessage(q.error)}</p>
-      ) : !q.data?.rows.length ? (
-        <p className="py-10 text-center text-sm text-muted-foreground">No active loans found{term ? ` for “${term}”` : ''}.</p>
+      ) : !people.length ? (
+        <p className="py-10 text-center text-sm text-muted-foreground">No one with an active loan{term ? ` matches “${term}”` : ''}.</p>
       ) : (
         <ul className="space-y-2">
-          {q.data.rows.map((l) => (
-            <li key={l.id}>
-              <button onClick={() => onPick(l.id)}
-                className="flex w-full items-center justify-between gap-3 rounded-xl border bg-white p-3 text-left transition hover:border-blue-300 hover:bg-blue-50/40 active:bg-blue-50">
-                <div className="min-w-0">
-                  <p className="truncate font-medium">{l.borrower_name}</p>
-                  <p className="truncate text-xs text-muted-foreground">
-                    {l.loan_number} · {l.borrower_code}
-                    {l.next_due_date && <> · next due {fmtDate(l.next_due_date)}</>}
-                  </p>
-                  {toNumber(l.overdue_amount) > 0 && (
-                    <p className="mt-0.5 text-xs font-medium text-red-600">{peso(l.overdue_amount)} overdue · {l.days_overdue} days</p>
-                  )}
-                </div>
-                <div className="shrink-0 text-right">
-                  <p className="tabular text-sm font-semibold">{peso(l.total_outstanding)}</p>
-                  <p className="text-[11px] text-muted-foreground">outstanding</p>
-                </div>
-              </button>
-            </li>
-          ))}
+          {people.map((p) => {
+            const due = dueOf(p.mostUrgent, today)
+            return (
+              <li key={p.borrowerId}>
+                <button type="button" onClick={() => onPick(p)}
+                  className="flex w-full items-center gap-3 rounded-xl border bg-white p-3 text-left transition hover:border-blue-300 hover:bg-blue-50/40 active:bg-blue-50">
+                  <span className="grid size-10 shrink-0 place-items-center rounded-full bg-slate-100 text-sm font-semibold text-slate-700">{initials(p.name)}</span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-base font-medium">{p.name}</span>
+                    <span className={cn('block text-xs font-medium', DUE_COLOR[due.kind])}>{dueLabel(due)} · {peso(due.amount)}</span>
+                  </span>
+                  {p.loans.length > 1 && <Pill tone="blue" dot={false}>{p.loans.length} loans</Pill>}
+                  <ArrowRight className="size-5 shrink-0 text-[#2563EB]" />
+                </button>
+              </li>
+            )
+          })}
         </ul>
       )}
+      {(q.data?.count ?? 0) > PEOPLE_LIMIT && <p className="text-xs text-muted-foreground">Not everyone is shown. Type a name to find others.</p>}
     </div>
   )
 }
 
 // ---------------------------------------------------------------------------
-// Step 2: payment form
+// Step 2: which of their loans?
+// ---------------------------------------------------------------------------
+type ChosenLoan = { id: string; name: string }
+
+function LoanCards({ borrowerId, name, onPick, onBack }: { borrowerId: string; name: string; onPick: (l: ChosenLoan, only: boolean) => void; onBack: () => void }) {
+  const q = useQuery({
+    queryKey: ['loans', 'payable-of', borrowerId],
+    queryFn: () => loansService.list({ statuses: ['active', 'defaulted'], borrowerId, pageSize: 100 }),
+    staleTime: 0,
+  })
+  const loans = useMemo(() => nameLoans(q.data?.rows ?? []), [q.data])
+  const today = todayManila()
+  // nothing to choose: go straight to the payment
+  const only = !q.isFetching && loans.length === 1 ? loans[0] : null
+  useEffect(() => {
+    if (only) onPick({ id: only.loan.id, name: only.name }, true)
+  }, [only]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  return (
+    <div className="space-y-3">
+      <div className="rounded-2xl border bg-slate-50/70 p-3 sm:p-4">
+        <div className="mb-3 flex items-center gap-3">
+          <span className="grid size-11 shrink-0 place-items-center rounded-full bg-[#142B4A] text-sm font-semibold text-white">{initials(name)}</span>
+          <div className="min-w-0">
+            <p className="truncate text-base font-semibold">{name}</p>
+            <p className="text-sm text-muted-foreground">{loans.length > 1 ? `${loans.length} active loans. Tap the one being paid.` : 'Tap the loan being paid.'}</p>
+          </div>
+        </div>
+        {q.isLoading || only ? (
+          <div className="flex items-center justify-center gap-2 py-10 text-sm text-muted-foreground"><Spinner /> Loading loans…</div>
+        ) : q.error ? (
+          <p className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{errorMessage(q.error)}</p>
+        ) : !loans.length ? (
+          <p className="py-8 text-center text-sm text-muted-foreground">{name} has no more loans to pay.</p>
+        ) : (
+          <ul className="space-y-2.5">
+            {loans.map(({ loan: l, name: label }) => {
+              const due = dueOf(l, today)
+              return (
+                <li key={l.id}>
+                  <button type="button" onClick={() => onPick({ id: l.id, name: label }, false)}
+                    className={cn('flex w-full items-center gap-3 rounded-xl border-2 bg-white p-4 text-left transition hover:border-[#2563EB] focus-visible:border-[#2563EB] focus-visible:outline-none active:bg-blue-50',
+                      due.kind === 'overdue' ? 'border-red-200' : 'border-slate-200')}>
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-base font-semibold">{label}</span>
+                      <span className={cn('block text-sm font-medium', DUE_COLOR[due.kind])}>{dueLabel(due)}</span>
+                      <span className="mt-1 block text-xs text-muted-foreground">{l.loan_number} · balance {peso(l.total_outstanding)}</span>
+                    </span>
+                    <span className={cn('tabular shrink-0 text-lg font-bold', due.kind === 'overdue' ? 'text-red-600' : 'text-[#142B4A]')}>{peso(due.amount)}</span>
+                    <ArrowRight className="size-5 shrink-0 text-[#2563EB]" />
+                  </button>
+                </li>
+              )
+            })}
+          </ul>
+        )}
+      </div>
+      <Button type="button" variant="outline" className="h-11" onClick={onBack}><ArrowLeft /> Choose another person</Button>
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// Step 3: payment form
 // ---------------------------------------------------------------------------
 const schema = z.object({
   payment_type: z.enum(['regular', 'settlement']),
@@ -206,8 +290,10 @@ const REF_PLACEHOLDER: Record<string, string> = {
   cash: 'Optional (e.g. collector slip no.)',
 }
 
-function PaymentForm({ loanId, installmentId, defaultType, canChangeLoan, onChangeLoan, onDone }: {
+function PaymentForm({ loanId, loanName, installmentId, defaultType, canChangeLoan, onChangeLoan, onDone }: {
   loanId: string
+  /** the name on the card that was tapped ("Loan 1", "Cash advance") */
+  loanName: string
   installmentId?: string
   defaultType?: 'regular' | 'settlement'
   canChangeLoan: boolean
@@ -339,7 +425,7 @@ function PaymentForm({ loanId, installmentId, defaultType, canChangeLoan, onChan
 
   return (
     <form onSubmit={onSubmit} className="space-y-5">
-      <LoanHeader loan={loan} projectedPenalty={projectedTotal} canChange={canChangeLoan} onChange={onChangeLoan} />
+      <LoanHeader loan={loan} name={loanName || (loan.loan_type === 'cash_advance' ? 'Cash advance' : '')} projectedPenalty={projectedTotal} canChange={canChangeLoan} onChange={onChangeLoan} />
 
       {!payable ? (
         <div className="flex gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
@@ -510,7 +596,7 @@ function PaymentForm({ loanId, installmentId, defaultType, canChangeLoan, onChan
   )
 }
 
-function LoanHeader({ loan, projectedPenalty, canChange, onChange }: { loan: LoanView; projectedPenalty: number; canChange: boolean; onChange: () => void }) {
+function LoanHeader({ loan, name, projectedPenalty, canChange, onChange }: { loan: LoanView; name: string; projectedPenalty: number; canChange: boolean; onChange: () => void }) {
   const items: [string, number][] = [
     ['Principal', toNumber(loan.outstanding_principal)],
     ['Interest', toNumber(loan.outstanding_interest)],
@@ -521,7 +607,7 @@ function LoanHeader({ loan, projectedPenalty, canChange, onChange }: { loan: Loa
     <div className="rounded-xl border bg-slate-50/70 p-3">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <p className="truncate font-semibold">{loan.borrower_name}</p>
+          <p className="truncate font-semibold">{loan.borrower_name}{name && <span className="text-[#2563EB]"> · {name}</span>}</p>
           <p className="truncate text-xs text-muted-foreground">{loan.loan_number} · {loan.borrower_code} · {loan.borrower_mobile}</p>
         </div>
         <div className="flex shrink-0 items-center gap-2">
@@ -588,9 +674,9 @@ function SettlementQuoteBox({ loading, error, quote, paymentDate }: {
 }
 
 // ---------------------------------------------------------------------------
-// Step 3: success
+// Step 4: success
 // ---------------------------------------------------------------------------
-function SuccessView({ result, onClose, onAnother }: { result: PaymentResult; onClose: () => void; onAnother: () => void }) {
+function SuccessView({ result, anotherLabel, onClose, onAnother }: { result: PaymentResult; anotherLabel: string; onClose: () => void; onAnother: () => void }) {
   const navigate = useNavigate()
   return (
     <div className="space-y-4">
@@ -606,7 +692,7 @@ function SuccessView({ result, onClose, onAnother }: { result: PaymentResult; on
       )}
       <ReceiptCard paymentId={result.payment_id} onClose={onClose} />
       <div className="flex flex-wrap justify-center gap-x-4 gap-y-1 text-sm">
-        <button type="button" className="font-medium text-[#2563EB] hover:underline" onClick={onAnother}><Plus className="mr-1 inline size-4" />Record another</button>
+        <button type="button" className="font-medium text-[#2563EB] hover:underline" onClick={onAnother}><Plus className="mr-1 inline size-4" />{anotherLabel}</button>
         <button type="button" className="font-medium text-[#2563EB] hover:underline" onClick={() => { onClose(); navigate(`/payments/${result.payment_id}`) }}>
           <Receipt className="mr-1 inline size-4" />Payment details
         </button>

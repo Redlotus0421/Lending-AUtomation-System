@@ -1,0 +1,46 @@
+// What the "Record payment" steps show: who has loans to pay, and what is due on each of their loans.
+import { toNumber } from '@/lib/format'
+import type { LoanView } from '@/types/db'
+
+export type Payable = Pick<LoanView,
+  'id' | 'borrower_id' | 'borrower_name' | 'borrower_mobile' | 'loan_number' | 'loan_type' | 'created_at' | 'total_outstanding' |
+  'next_due_date' | 'next_due_amount' | 'overdue_amount' | 'overdue_count' | 'oldest_overdue_date'>
+
+export type Due = { kind: 'overdue' | 'today' | 'upcoming' | 'none'; date: string | null; amount: number }
+
+/**
+ * The payment to collect next. For a late loan `next_due_date` is the next *future* date while
+ * `next_due_amount` still belongs to the oldest unpaid installment, so late loans show what is overdue.
+ */
+export function dueOf(l: Payable, today: string): Due {
+  if (toNumber(l.overdue_count) > 0 && l.oldest_overdue_date) return { kind: 'overdue', date: l.oldest_overdue_date, amount: toNumber(l.overdue_amount) }
+  if (!l.next_due_date) return { kind: 'none', date: null, amount: toNumber(l.total_outstanding) }
+  return { kind: l.next_due_date === today ? 'today' : 'upcoming', date: l.next_due_date, amount: toNumber(l.next_due_amount) }
+}
+
+const byUrgency = (a: Payable, b: Payable) =>
+  (a.oldest_overdue_date ?? a.next_due_date ?? '9999').localeCompare(b.oldest_overdue_date ?? b.next_due_date ?? '9999')
+
+export type Payer<T extends Payable = Payable> = { borrowerId: string; name: string; mobile: string; loans: T[]; mostUrgent: T }
+
+/** One entry per borrower, the most urgent first. */
+export function groupPayers<T extends Payable>(rows: T[]): Payer<T>[] {
+  const m = new Map<string, T[]>()
+  for (const r of rows) m.set(r.borrower_id, [...(m.get(r.borrower_id) ?? []), r])
+  return [...m.values()]
+    .map((loans) => ({ borrowerId: loans[0].borrower_id, name: loans[0].borrower_name, mobile: loans[0].borrower_mobile, loans, mostUrgent: [...loans].sort(byUrgency)[0] }))
+    .sort((a, b) => byUrgency(a.mostUrgent, b.mostUrgent) || a.name.localeCompare(b.name))
+}
+
+/**
+ * "Loan 1", "Loan 2", "Cash advance": numbered by the order the loans were made, not by due date, so a
+ * loan keeps its name from one collection to the next.
+ */
+export function nameLoans<T extends Payable>(loans: T[]): { loan: T; name: string }[] {
+  const ordered = [...loans].sort((a, b) => a.created_at.localeCompare(b.created_at) || a.loan_number.localeCompare(b.loan_number))
+  const part = (list: T[], name: string) => list.map((loan, i) => ({ loan, name: list.length > 1 ? `${name} ${i + 1}` : name }))
+  return [
+    ...part(ordered.filter((l) => l.loan_type !== 'cash_advance'), 'Loan'),
+    ...part(ordered.filter((l) => l.loan_type === 'cash_advance'), 'Cash advance'),
+  ]
+}
