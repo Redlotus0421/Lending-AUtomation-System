@@ -2,7 +2,7 @@ import { useState, type ReactNode } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
-import {
+import { FolderUp,
   Archive, ArrowLeft, Ban, Briefcase, Eye, FileSignature, FileText, HandCoins, Lock, Mail, MapPin, MoreHorizontal, Pencil, Phone,
   PlusCircle, RotateCcw, ShieldAlert, Trash2, Upload, UserPlus, Wallet,
 } from 'lucide-react'
@@ -100,6 +100,7 @@ export default function BorrowerProfilePage() {
             {can('loans.create') && b.status === 'active' && (
               <Button onClick={() => navigate(`/loans/new?borrower=${b.id}`)}><PlusCircle /> {organization?.lending_mode === 'simplified' ? 'Reloan / Renew' : 'New loan'}</Button>
             )}
+            {can('loans.migrate') && b.status !== 'archived' && <Button variant="outline" onClick={() => navigate(`/loans/migrate?borrower=${b.id}`)}><FolderUp /> Migrate existing loan</Button>}
             {can('borrowers.edit') && <Button variant="outline" onClick={() => navigate(`/borrowers/${b.id}/edit`)}><Pencil /> Edit</Button>}
             {can('borrowers.archive') && (
               <DropdownMenu>

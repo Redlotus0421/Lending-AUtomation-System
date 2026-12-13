@@ -110,6 +110,7 @@ val PERMISSIONS = listOf(
     Permission("loans.cancel", "Cancel loans", "Loans"),
     Permission("loans.manage", "Reschedule, default, close loans", "Loans"),
     Permission("loans.override_rate", "Change the interest rate per loan", "Loans"),
+    Permission("loans.migrate", "Migrate existing borrowers & loans", "Loans"),
     Permission("agreements.view", "View agreements", "Agreements"),
     Permission("agreements.generate", "Generate agreements & signing links", "Agreements"),
     Permission("agreements.sign_lender", "Sign as lender", "Agreements"),

@@ -245,6 +245,9 @@ export interface Loan {
   loan_type?: LoanType
   /** made without the borrower's co-maker (no co-maker signer in the agreement) */
   without_co_maker?: boolean
+  /** brought in from manual records (released before LendFlow) */
+  is_migrated?: boolean
+  migration_as_of?: string | null
   /** Previous-loan balance settled from this loan's proceeds at release (renewals) */
   renewal_deduction: Money
   created_at: string
@@ -384,6 +387,8 @@ export interface InstallmentView extends Installment {
 
 export interface Payment {
   id: string
+  /** paid before LendFlow: history of a migrated loan, no LendFlow receipt */
+  is_migrated?: boolean
   organization_id: string
   loan_id: string
   borrower_id: string

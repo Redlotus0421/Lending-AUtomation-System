@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import {
+import { FolderUp,
   BarChart3, Bell, CalendarClock, ClipboardList, FileSignature, FileText, HandCoins, LayoutDashboard, LogOut, Menu, Package,
   NotebookTabs, PlusCircle, ScrollText, Settings, ShieldAlert, ShieldCheck, UserCog, Users, Wallet,
 } from 'lucide-react'
@@ -31,6 +31,7 @@ export const NAV: { section: string; items: NavItem[] }[] = [
       { to: '/borrowers', label: 'Borrowers', icon: <Users />, perm: 'borrowers.view' },
       { to: '/applications', label: 'Loan Applications', icon: <ClipboardList />, perm: 'loans.view' },
       { to: '/loans', label: 'Active Loans', icon: <HandCoins />, perm: 'loans.view', end: false },
+      { to: '/loans/migrate', label: 'Migrate Existing Loans', icon: <FolderUp />, perm: 'loans.migrate' },
       { to: '/agreements', label: 'Loan Agreements', icon: <FileSignature />, perm: 'agreements.view', end: true },
       { to: '/agreements/templates', label: 'Terms Templates', icon: <FileText />, perm: 'templates.manage' },
     ],
@@ -84,6 +85,7 @@ function Brand({ compact }: { compact?: boolean }) {
 
 function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
   const nav = useNav()
+  const { pathname } = useLocation()
   return (
     <nav className="space-y-5">
       {nav.map((s) => (
@@ -98,7 +100,7 @@ function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
                   onClick={onNavigate}
                   className={({ isActive }) => cn(
                     'flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition [&_svg]:size-[18px]',
-                    isActive ? 'bg-sidebar-accent text-white shadow-inner [&_svg]:text-teal' : 'text-sidebar-foreground hover:bg-white/5 hover:text-white',
+                    isActive && !(i.to === '/loans' && pathname.startsWith('/loans/migrate')) ? 'bg-sidebar-accent text-white shadow-inner [&_svg]:text-teal' : 'text-sidebar-foreground hover:bg-white/5 hover:text-white',
                   )}
                 >
                   {i.icon}

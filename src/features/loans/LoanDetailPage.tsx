@@ -33,9 +33,10 @@ import type { LoanCalculation, LoanView } from '@/types/db'
 import { AdjustmentDialog, ApproveDialog, AssignStaffDialog, ReleaseDialog, RescheduleDialog, SettlementQuoteCard } from './LoanActions'
 import { Disclosures, rateLabel, ScheduleTable, SummaryGrid } from './LoanPreview'
 import { RenewalPanel } from './simplified/RenewalPanel'
+import { migrationService } from '@/services/migration'
 import { simplifiedService } from '@/services/simplified'
 
-type Dlg = null | 'approve' | 'reject' | 'cancel' | 'release' | 'pay' | 'settle' | 'reschedule' | 'adjust' | 'assign' | 'default' | 'reinstate' | 'close' | 'submit' | 'discard'
+type Dlg = null | 'approve' | 'reject' | 'cancel' | 'release' | 'pay' | 'settle' | 'reschedule' | 'adjust' | 'assign' | 'default' | 'reinstate' | 'close' | 'submit' | 'discard' | 'unmigrate'
 
 export default function LoanDetailPage() {
   const { id } = useParams()
@@ -92,7 +93,7 @@ export default function LoanDetailPage() {
     <div>
       <PageHeader
         back={<button onClick={() => navigate(-1)} className="mb-2 inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"><ArrowLeft className="size-3.5" /> Back</button>}
-        title={<span className="flex flex-wrap items-center gap-2">{loan.loan_number} <LoanStatusBadge status={s} />{loan.lending_mode === 'simplified' && <Pill tone="teal" dot={false}>Simplified</Pill>}{loan.loan_type === 'cash_advance' && <Pill tone="violet" dot={false}>Cash advance</Pill>}</span>}
+        title={<span className="flex flex-wrap items-center gap-2">{loan.loan_number} <LoanStatusBadge status={s} />{loan.lending_mode === 'simplified' && <Pill tone="teal" dot={false}>Simplified</Pill>}{loan.loan_type === 'cash_advance' && <Pill tone="violet" dot={false}>Cash advance</Pill>}{loan.is_migrated && <Pill tone="blue" dot={false}>Migrated</Pill>}</span>}
         description={<><Link to={`/borrowers/${loan.borrower_id}`} className="font-medium text-foreground hover:underline">{loan.borrower_name}</Link> · {loan.borrower_code} · {peso(loan.principal)} · {METHOD_LABEL[loan.interest_method]} {rateLabel(loan.interest_rate, loan.rate_period)}</>}
         actions={
           <>
@@ -116,6 +117,7 @@ export default function LoanDetailPage() {
                 {s === 'active' && can('loans.manage') && <DropdownMenuItem onClick={() => setDlg('default')} className="text-red-600"><ShieldAlert /> Mark as defaulted</DropdownMenuItem>}
                 {s === 'defaulted' && can('loans.manage') && <DropdownMenuItem onClick={() => setDlg('reinstate')}><RotateCcw /> Reinstate</DropdownMenuItem>}
                 {isOpen && can('loans.manage') && <DropdownMenuItem onClick={() => setDlg('close')} disabled={toNumber(loan.total_outstanding) > 0}><CheckCircle2 /> Close loan</DropdownMenuItem>}
+                {s === 'active' && loan.is_migrated && can('loans.migrate') && <DropdownMenuItem onClick={() => setDlg('unmigrate')} className="text-red-600"><RotateCcw /> Undo migration</DropdownMenuItem>}
                 {preActive && can('loans.approve') && s !== 'draft' && <DropdownMenuItem onClick={() => setDlg('reject')} className="text-red-600"><XCircle /> Reject</DropdownMenuItem>}
                 {preActive && !simplifiedDraft && can('loans.cancel') && <DropdownMenuItem onClick={() => setDlg('cancel')} className="text-red-600"><Ban /> Cancel loan</DropdownMenuItem>}
               </DropdownMenuContent>
@@ -124,7 +126,7 @@ export default function LoanDetailPage() {
         }
       />
 
-      <WorkflowStrip loan={loan} />
+      {loan.is_migrated && loan.status !== 'cancelled' ? <MigratedStrip loan={loan} /> : <WorkflowStrip loan={loan} />}
 
       <Tabs value={tab} onValueChange={(v) => setParams({ tab: v }, { replace: true })} className="mt-5">
         <div className="-mx-3 overflow-x-auto px-3 sm:mx-0 sm:px-0">
@@ -163,12 +165,26 @@ export default function LoanDetailPage() {
       <ConfirmDialog open={dlg === 'discard'} onOpenChange={(o) => setDlg(o ? 'discard' : null)} title={`Discard draft ${loan.loan_number}?`} destructive confirmLabel="Discard draft"
         description="The unfinished application is cancelled and kept for the audit trail. Nothing was signed or released."
         onConfirm={async () => { await simplifiedService.discard(loan.id); toast.success('Draft discarded'); refresh() }} />
+      <ConfirmDialog open={dlg === 'unmigrate'} onOpenChange={(o) => setDlg(o ? 'unmigrate' : null)} title={`Undo the migration of ${loan.loan_number}?`} destructive requireReason confirmLabel="Undo migration"
+        description="Use this when the loan was entered with wrong details. Its balance and history are removed from collections and reports (kept for the audit trail); then migrate it again. Not possible once a payment was recorded in LendFlow."
+        onConfirm={async (r) => { await migrationService.undo(loan.id, r); toast.success('Migration undone'); refresh() }} />
       <ConfirmDialog open={dlg === 'default'} onOpenChange={(o) => setDlg(o ? 'default' : null)} title="Mark loan as defaulted?" destructive requireReason confirmLabel="Mark defaulted"
         description="Payments can still be recorded on defaulted loans." onConfirm={async (r) => { await loansService.markDefault(loan.id, r); toast.success('Loan marked as defaulted'); refresh() }} />
       <ConfirmDialog open={dlg === 'reinstate'} onOpenChange={(o) => setDlg(o ? 'reinstate' : null)} title="Reinstate loan to active?" requireReason confirmLabel="Reinstate"
         onConfirm={async (r) => { await loansService.reinstate(loan.id, r); toast.success('Loan reinstated'); refresh() }} />
       <ConfirmDialog open={dlg === 'close'} onOpenChange={(o) => setDlg(o ? 'close' : null)} title="Close this loan?" confirmLabel="Close loan"
         description="Only loans with a zero balance can be closed." onConfirm={async () => { await loansService.close(loan.id); toast.success('Loan closed'); refresh() }} />
+    </div>
+  )
+}
+
+/** Where a migrated loan came from (it never went through application, signing and release in LendFlow). */
+function MigratedStrip({ loan }: { loan: LoanView }) {
+  const m = useQuery({ queryKey: ['loan', loan.id, 'migration'], queryFn: () => migrationService.get(loan.id) }).data
+  return (
+    <div className="rounded-xl border border-blue-200 bg-blue-50 p-4 text-sm">
+      <p className="font-semibold text-[#142B4A]">Existing loan migrated from manual records</p>
+      {m && <p className="text-slate-700">Balance of {peso(m.opening_balance)} brought forward as of {fmtDate(m.as_of)}; {peso(m.paid_before)} was paid before LendFlow.{m.original_reference ? ` Old reference: ${m.original_reference}.` : ''}</p>}
     </div>
   )
 }
@@ -347,9 +363,9 @@ function PaymentsTab({ loan, onChanged }: { loan: LoanView; onChanged: () => voi
             { key: 'method', header: 'Method', cell: (p) => titleCase(p.method) + (p.reference_no ? ` · ${p.reference_no}` : ''), mobile: 'meta' },
             { key: 'alloc', header: 'Principal / Interest / Other', cell: (p) => <span className="text-xs text-muted-foreground">{peso(p.principal_applied)} / {peso(p.interest_applied)} / {peso(toNumber(p.charges_applied) + toNumber(p.penalty_applied))}</span> },
             { key: 'amount', header: 'Amount', align: 'right', cell: (p) => <span className={cn('font-semibold', p.status === 'reversed' && 'text-muted-foreground line-through')}>{peso(p.amount)}</span>, mobile: 'value' },
-            { key: 'status', header: 'Status', cell: (p) => p.status === 'reversed' ? <Pill tone="red">Reversed</Pill> : p.payment_type === 'settlement' ? <Pill tone="teal">Settlement</Pill> : <Pill tone="green">Posted</Pill>, mobile: 'meta' },
+            { key: 'status', header: 'Status', cell: (p) => p.status === 'reversed' ? <Pill tone="red">Reversed</Pill> : p.is_migrated ? <Pill tone="slate">Before LendFlow</Pill> : p.payment_type === 'settlement' ? <Pill tone="teal">Settlement</Pill> : <Pill tone="green">Posted</Pill>, mobile: 'meta' },
             {
-              key: 'act', header: '', align: 'right', cell: (p) => (
+              key: 'act', header: '', align: 'right', cell: (p) => p.is_migrated ? null : (
                 <div className="flex justify-end gap-1" onClick={(e) => e.stopPropagation()}>
                   <Button size="sm" variant="ghost" disabled={busyReceipt === p.id} onClick={async () => {
                     setBusyReceipt(p.id)

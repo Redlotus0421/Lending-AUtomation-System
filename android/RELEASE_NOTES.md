@@ -3,6 +3,12 @@
 Each section is shown in the in-app update prompt (scripts/publish-android.mjs reads the section
 matching versionName in app/build.gradle.kts). Keep it short and in plain language.
 
+## 1.4
+• Migrate existing borrowers and loans: enter a loan released before LendFlow with its past payments and balance, and keep collecting on its original schedule.
+• The co-maker is your choice: a simple on/off switch, off by default.
+• Tablets: lists, forms and tables now use the whole screen correctly.
+• Keyboard: the field you are typing in stays visible on every screen and in pop-ups, and the Next key moves to the next field.
+
 ## 1.3
 • Clearer loan computation: loan amount, processing fee, net amount released, interest and total repayment are shown before you save.
 • Updated wording: the co-maker is optional and the interest rate is prefilled from Settings and can be changed per loan.

@@ -117,43 +117,50 @@ internal data class BorrowerDraft(
     val first_name: String = "", val middle_name: String = "", val last_name: String = "", val address: String = "",
     val mobile: String = "", val employer: String = "", val id_type: String = "", val id_number: String = "",
     val co_name: String = "", val co_relationship: String = "", val co_mobile: String = "", val co_address: String = "",
+    /** the lender's choice: this borrower has a co-maker (off by default) */
+    val co_on: Boolean = false,
 ) {
     fun toJson(): JsonObject = jsonOf(
         "first_name" to first_name, "middle_name" to middle_name, "last_name" to last_name, "address" to address, "mobile" to mobile,
         "employer" to employer, "id_type" to id_type, "id_number" to id_number, "co_name" to co_name, "co_relationship" to co_relationship,
-        "co_mobile" to co_mobile, "co_address" to co_address,
+        "co_mobile" to co_mobile, "co_address" to co_address, "co_on" to co_on,
     )
     fun anyEntered(): Boolean = listOf(
         first_name, middle_name, last_name, address, mobile, employer, id_type, id_number, co_name, co_relationship, co_mobile, co_address,
     ).any { it.isNotBlank() }
     val fullName: String get() = listOf(first_name, middle_name, last_name).filter { it.isNotBlank() }.joinToString(" ")
-    val hasCoMaker: Boolean get() = co_name.isNotBlank()
+    val hasCoMaker: Boolean get() = co_on && co_name.isNotBlank()
 
     companion object {
         fun from(j: JsonObject?): BorrowerDraft = if (j == null) BorrowerDraft() else BorrowerDraft(
             j.str("first_name"), j.str("middle_name"), j.str("last_name"), j.str("address"), j.str("mobile"), j.str("employer"),
             j.str("id_type"), j.str("id_number"), j.str("co_name"), j.str("co_relationship"), j.str("co_mobile"), j.str("co_address"),
+            j.boolOrNull("co_on") ?: j.str("co_name").isNotBlank(), // drafts saved before the switch existed
         )
     }
 }
 
 private val PH_MOBILE = Regex("^\\+639\\d{9}$")
 
-/** Same rules and messages as the web borrowerSchema. */
-internal fun validateBorrower(v: BorrowerDraft): Map<String, String> {
+/**
+ * Same rules and messages as the web borrowerSchema. [migrating]: an existing borrower taken from manual
+ * records — only the name and mobile number are needed, the rest can be completed later.
+ */
+internal fun validateBorrower(v: BorrowerDraft, migrating: Boolean = false): Map<String, String> {
     val e = linkedMapOf<String, String>()
     if (v.first_name.trim().isEmpty()) e["first_name"] = "Enter the first name"
     if (v.last_name.trim().isEmpty()) e["last_name"] = "Enter the last name"
-    if (v.address.trim().length < 8) e["address"] = "Enter the complete address"
+    if (!migrating && v.address.trim().length < 8) e["address"] = "Enter the complete address"
     if (!PH_MOBILE.matches(normalizePhMobile(v.mobile.trim()))) e["mobile"] = "Use a PH mobile number, e.g. 0917 123 4567"
-    if (v.employer.trim().length < 2) e["employer"] = "Enter the company or employer"
-    if (v.id_type.isEmpty()) e["id_type"] = "Select the ID type"
-    if (v.id_number.trim().length < 3) e["id_number"] = "Enter the ID number"
-    // the co-maker is optional; once any co-maker detail is entered, name, relationship and mobile are needed
-    if (v.hasCoMaker || v.co_relationship.isNotBlank() || v.co_mobile.isNotBlank() || v.co_address.isNotBlank()) {
-        if (v.co_name.trim().length < 3) e["co_name"] = "Enter the co-maker's full name"
-        if (v.co_relationship.isEmpty()) e["co_relationship"] = "Select the relationship"
-        if (!PH_MOBILE.matches(normalizePhMobile(v.co_mobile.trim()))) e["co_mobile"] = "Enter the co-maker's PH mobile number"
+    if (!migrating && v.employer.trim().length < 2) e["employer"] = "Enter the company or employer"
+    val idNeeded = !migrating || v.id_type.isNotEmpty() || v.id_number.isNotBlank()
+    if (idNeeded && v.id_type.isEmpty()) e["id_type"] = "Select the ID type"
+    if (idNeeded && v.id_number.trim().length < 3) e["id_number"] = "Enter the ID number"
+    // the co-maker is optional: checked only when the lender turned it on for this borrower
+    if (v.co_on) {
+        if (v.co_name.trim().length < 3) e["co_name"] = "Enter the co-maker's full name, or turn the co-maker off"
+        if (!migrating && v.co_relationship.isEmpty()) e["co_relationship"] = "Select the relationship"
+        if (!(migrating && v.co_mobile.isBlank()) && !PH_MOBILE.matches(normalizePhMobile(v.co_mobile.trim()))) e["co_mobile"] = "Enter the co-maker's PH mobile number"
     }
     return e
 }
@@ -473,54 +480,13 @@ fun SimplifiedLoanScreen(type: String?, borrowerId: String?, resume: String? = n
                 throw IllegalStateException("Re-attach the borrower photo, ID and ATM card before saving.")
             }
             // 1. register the borrower once (retries reuse the record), then the documents
-            var bid = if (t == "renewal") s.borrowerId else s.createdBorrowerId
+            val bid: String?
             var borrowerChanged = false
             if (t == "new") {
-                val v = s.borrower
-                val vJson = v.toJson().toString()
-                val core = mapOf(
-                    "first_name" to v.first_name.trim(), "middle_name" to v.middle_name.trim().ifEmpty { null }, "last_name" to v.last_name.trim(),
-                    "mobile_number" to normalizePhMobile(v.mobile), "address_line" to v.address.trim(), "employer_name" to v.employer.trim(),
-                )
-                val identity = mapOf("id_type" to v.id_type, "id_number" to v.id_number.trim())
-                val coMaker = if (v.hasCoMaker) mapOf(
-                    "full_name" to v.co_name.trim(), "relationship" to v.co_relationship,
-                    "mobile_number" to normalizePhMobile(v.co_mobile), "address" to v.co_address.trim().ifEmpty { null },
-                ) else null
-                if (bid == null) {
-                    val b = BorrowersService.create(core, identity, coMaker)
-                    bid = b.str("id")
-                    s.createdBorrowerId = bid
-                    s.savedBorrower = vJson
-                } else if (s.savedBorrower != null && vJson != s.savedBorrower) {
-                    // details corrected after going back: update the borrower record (no duplicate profile)
-                    BorrowersService.update(bid, core)
-                    BorrowersService.saveIdentity(bid, identity)
-                    // a removed co-maker stays on the borrower record but is left out of this loan (include_co_maker = false)
-                    if (coMaker != null) {
-                        val g = BorrowersService.guarantors(bid).lastOrNull()
-                        BorrowersService.saveGuarantor(bid, (if (g != null) mapOf("id" to g.str("id")) else emptyMap()) + coMaker)
-                    }
-                    s.savedBorrower = vJson
-                    borrowerChanged = true
-                } else if (s.savedBorrower == null) {
-                    s.savedBorrower = vJson
-                }
-                val id = bid!!
-                if (!s.uploadsDone) {
-                    val org = BorrowersService.get(id).str("organization_id")
-                    f.photo?.let { photo ->
-                        val path = BorrowersService.uploadBorrowerFile(org, id, "profile", photo)
-                        BorrowersService.update(id, mapOf("profile_photo_path" to path))
-                    }
-                    f.id?.let { idFile ->
-                        val path = BorrowersService.uploadBorrowerFile(org, id, "identity", idFile)
-                        BorrowersService.saveIdentity(id, mapOf("id_front_path" to path))
-                    }
-                    f.atm?.let { BorrowersService.addDocument(org, id, it, "atm_card", "ATM card", "identity") }
-                    s.uploadsDone = true
-                }
-            }
+                val r = saveBorrower(s)
+                bid = r.first
+                borrowerChanged = r.second
+            } else bid = s.borrowerId
             // 2. save the loan as a draft (server computes everything; nothing is signed or settled yet)
             var loan: Row? = s.created
             var regenerate = false
@@ -710,6 +676,65 @@ fun SimplifiedLoanScreen(type: String?, borrowerId: String?, resume: String? = n
             },
         ) {}
     }
+}
+
+/**
+ * Registers the borrower entered in the wizard once — retries reuse the record — and uploads the photo
+ * and documents that were added. Shared by the new-loan wizard and the loan migration.
+ * Returns the borrower id and whether an already saved record was changed.
+ */
+internal suspend fun saveBorrower(s: SimplifiedState): Pair<String, Boolean> {
+    var bid = s.createdBorrowerId
+    var changed = false
+    val f = s.files
+    val v = s.borrower
+    val vJson = v.toJson().toString()
+    val core = mapOf(
+        "first_name" to v.first_name.trim(), "middle_name" to v.middle_name.trim().ifEmpty { null }, "last_name" to v.last_name.trim(),
+        "mobile_number" to normalizePhMobile(v.mobile), "address_line" to v.address.trim().ifEmpty { null }, "employer_name" to v.employer.trim().ifEmpty { null },
+    )
+    val identity = if (v.id_type.isNotEmpty() && v.id_number.isNotBlank()) mapOf("id_type" to v.id_type, "id_number" to v.id_number.trim()) else null
+    val coMaker = if (v.hasCoMaker) mapOf(
+        "full_name" to v.co_name.trim(), "relationship" to v.co_relationship.ifEmpty { null },
+        "mobile_number" to v.co_mobile.trim().ifEmpty { null }?.let { normalizePhMobile(it) }, "address" to v.co_address.trim().ifEmpty { null },
+    ) else null
+    if (bid == null) {
+        val b = BorrowersService.create(core, identity, coMaker)
+        bid = b.str("id")
+        s.createdBorrowerId = bid
+        s.savedBorrower = vJson
+    } else if (s.savedBorrower != null && vJson != s.savedBorrower) {
+        // details corrected after going back: update the borrower record (no duplicate profile)
+        BorrowersService.update(bid, core)
+        if (identity != null) BorrowersService.saveIdentity(bid, identity)
+        // a removed co-maker stays on the borrower record but is left out of this loan (include_co_maker = false)
+        if (coMaker != null) {
+            val g = BorrowersService.guarantors(bid).lastOrNull()
+            BorrowersService.saveGuarantor(bid, (if (g != null) mapOf("id" to g.str("id")) else emptyMap()) + coMaker)
+        }
+        s.savedBorrower = vJson
+        changed = true
+    } else if (s.savedBorrower == null) {
+        s.savedBorrower = vJson
+    }
+    if (!s.uploadsDone) {
+        if (f.photo != null || f.id != null || f.atm != null) {
+            val org = BorrowersService.get(bid).str("organization_id")
+            f.photo?.let { photo ->
+                val path = BorrowersService.uploadBorrowerFile(org, bid, "profile", photo)
+                BorrowersService.update(bid, mapOf("profile_photo_path" to path))
+            }
+            f.id?.let { idFile ->
+                if (identity != null) {
+                    val path = BorrowersService.uploadBorrowerFile(org, bid, "identity", idFile)
+                    BorrowersService.saveIdentity(bid, mapOf("id_front_path" to path))
+                } else BorrowersService.addDocument(org, bid, idFile, "valid_id", "Valid ID", "identity")
+            }
+            f.atm?.let { BorrowersService.addDocument(org, bid, it, "atm_card", "ATM card", "identity") }
+        }
+        s.uploadsDone = true
+    }
+    return bid to changed
 }
 
 /** PageHeader with the rich description (rate pill) of the web page. */

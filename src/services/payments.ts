@@ -44,6 +44,8 @@ export const paymentsService = {
     let q = supabase.from('loan_payments')
       .select('*, loans(loan_number), borrowers(full_name, borrower_code), payment_receipts(receipt_number, is_void), receiver:user_profiles!loan_payments_received_by_fkey(full_name)', { count: 'exact' })
       .order('payment_date', { ascending: false }).order('created_at', { ascending: false })
+      // money collected in LendFlow, the same as the totals and reports; earlier payments are on the loan page
+      .eq('is_migrated', false)
     if (f.from) q = q.gte('payment_date', f.from)
     if (f.to) q = q.lte('payment_date', f.to)
     if (f.method && f.method !== 'all') q = q.eq('method', f.method)

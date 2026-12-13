@@ -88,7 +88,7 @@ fun StatGrid(columns: Int, cells: List<Pair<Int, @Composable (Modifier) -> Unit>
 
 /** Screen width in dp (for the web's md / lg / xl breakpoints). */
 @Composable
-fun screenWidthDp(): Int = LocalConfiguration.current.screenWidthDp
+fun screenWidthDp(): Int = com.lendflow.app.ui.components.LocalContentWidth.current ?: LocalConfiguration.current.screenWidthDp
 
 /** Phone number with call (and optional SMS reminder) buttons. */
 @Composable

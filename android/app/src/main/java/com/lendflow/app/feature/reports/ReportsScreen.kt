@@ -1,5 +1,6 @@
 package com.lendflow.app.feature.reports
 
+import androidx.compose.material.icons.filled.DriveFolderUpload
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -120,6 +121,7 @@ private val CATALOGUE = listOf(
         ReportDef("loans_released", "Loans released", Icons.Default.Payments, true, "Loans disbursed within the period with principal, net proceeds and contractual interest."),
         ReportDef("principal_outstanding", "Principal outstanding", Icons.Default.AccountBalance, false, "Open loans with original principal, principal repaid and principal still outstanding — as of today.", pointInTime = true),
         ReportDef("outstanding_receivables", "Outstanding receivables", Icons.Default.Savings, false, "Everything still owed on open loans, split into principal, interest, charges and penalties, with the overdue portion.", pointInTime = true),
+        ReportDef("migrated_loans", "Migrated loans", Icons.Default.DriveFolderUpload, false, "Existing loans brought in from manual records: what was paid before LendFlow, the balance brought forward, collected since, and the balance now. Payments made before LendFlow are not part of the collection, income and cash reports.", pointInTime = true),
         ReportDef("completed_loans", "Completed loans", Icons.Default.AssignmentTurnedIn, true, "Loans fully paid (including early settlements) within the period."),
         ReportDef("defaulted_loans", "Defaulted loans", Icons.Default.ReportProblem, false, "Loans currently marked as defaulted, with amounts collected and still outstanding.", pointInTime = true),
     )),

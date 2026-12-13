@@ -202,7 +202,8 @@ fun DashboardScreen() {
                 GridRows(if (bp.lg) 4 else 2, 4) { i, m ->
                     when (i) {
                         0 -> StatCard("Capital released", peso(fin.num("capital_released")), m, icon = Icons.Default.Payments, tone = StatTone.blue,
-                            hint = "In period · ${peso(fin.num("capital_released_all_time"), compact = true)} all time")
+                            hint = "In period · ${peso(fin.num("capital_released_all_time"), compact = true)} all time" +
+                                if (fin.int("migrated_loans") > 0) " · excludes ${plural(fin.int("migrated_loans"), "migrated loan")}" else "")
                         1 -> StatCard("Outstanding principal", peso(fin.num("outstanding_principal")), m, icon = Icons.Default.AccountBalance, tone = StatTone.navy,
                             hint = "Unpaid principal on open loans")
                         2 -> StatCard("Remaining receivables", peso(fin.num("remaining_receivables")), m, icon = Icons.Default.Savings, tone = StatTone.teal,

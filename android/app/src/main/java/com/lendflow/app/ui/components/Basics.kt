@@ -1,5 +1,6 @@
 package com.lendflow.app.ui.components
 
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -68,11 +69,26 @@ import com.lendflow.app.util.titleCase
 // ---------------------------------------------------------------------------
 enum class WidthClass { Compact, Medium, Expanded }
 
+/** A phone held sideways: wide enough for a tablet layout, but with very little height. */
+const val SHORT_SCREEN_DP = 480
+
+/** Width left for the page next to the sidebar (set by the app shell); null = the whole window. */
+val LocalContentWidth = compositionLocalOf<Int?> { null }
+
+/** The permanent sidebar needs a real tablet width and height; elsewhere the menu is a drawer. */
+@Composable
+fun showsSidebar(): Boolean = LocalConfiguration.current.let { it.screenWidthDp >= 960 && it.screenHeightDp >= SHORT_SCREEN_DP }
+
+/**
+ * Size class of the space a screen really has: the window minus the sidebar. Two-column pages were
+ * squeezed on 8–11" tablets when only the window width was considered.
+ */
 @Composable
 fun widthClass(): WidthClass {
-    val w = LocalConfiguration.current.screenWidthDp
+    val c = LocalConfiguration.current
+    val w = LocalContentWidth.current ?: c.screenWidthDp
     return when {
-        w >= 840 -> WidthClass.Expanded
+        w >= 840 && c.screenHeightDp >= SHORT_SCREEN_DP -> WidthClass.Expanded
         w >= 600 -> WidthClass.Medium
         else -> WidthClass.Compact
     }

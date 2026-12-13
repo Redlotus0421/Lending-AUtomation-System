@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -154,21 +156,7 @@ internal fun LoanStep(
             Panel(title = when (type) { "renewal" -> "New loan details"; "additional" -> "Additional loan details"; else -> "Loan details" }, description = if (borrowerName.isNotBlank()) "For $borrowerName" else null) {
                 Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     if (caEnabled) {
-                        Field("Loan type") {
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                listOf(Triple("installment", "Installment loan", "Paid in installments over months"), Triple("cash_advance", "Cash advance (CA)", "One payment on a collection date")).forEach { (v, label, sub) ->
-                                    val on = s.loanType == v
-                                    val shape = RoundedCornerShape(8.dp)
-                                    Column(
-                                        Modifier.weight(1f).clip(shape).background(if (on) LF.Blue50 else Color.White)
-                                            .border(2.dp, if (on) LF.Blue else LF.Slate200, shape).clickable { setType(v) }.padding(horizontal = 12.dp, vertical = 8.dp),
-                                    ) {
-                                        Text(label, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = if (on) LF.Navy else LF.Foreground)
-                                        Text(sub, fontSize = 12.sp, color = LF.MutedForeground)
-                                    }
-                                }
-                            }
-                        }
+                        LoanTypeCards(s.loanType, ::setType)
                     }
                     Cols(listOf({
                         Field(if (ca) "Cash advance amount (₱)" else if (type == "renewal") "New loan amount (₱)" else "Loan amount (₱)", required = true) {
@@ -328,6 +316,27 @@ internal fun LoanStep(
             }
         },
     )
+}
+
+/** Installment loan or cash advance, as two selectable cards (new loans and migrated loans). */
+@Composable
+internal fun LoanTypeCards(value: String, onChange: (String) -> Unit) {
+    Field("Loan type") {
+        // both cards keep the same height, whatever the width or font size
+        Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(Triple("installment", "Installment loan", "Paid in installments over months"), Triple("cash_advance", "Cash advance (CA)", "One payment on a collection date")).forEach { (v, label, sub) ->
+                val on = value == v
+                val shape = RoundedCornerShape(8.dp)
+                Column(
+                    Modifier.weight(1f).fillMaxHeight().clip(shape).background(if (on) LF.Blue50 else Color.White)
+                        .border(2.dp, if (on) LF.Blue else LF.Slate200, shape).clickable { onChange(v) }.padding(horizontal = 12.dp, vertical = 8.dp),
+                ) {
+                    Text(label, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = if (on) LF.Navy else LF.Foreground)
+                    Text(sub, fontSize = 12.sp, color = LF.MutedForeground)
+                }
+            }
+        }
+    }
 }
 
 /** Hint under the months field: how many collections the period produces (from the server preview when available). */

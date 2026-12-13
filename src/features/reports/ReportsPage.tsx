@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import {
+import { FolderUp,
   BarChart3, Banknote, CalendarDays, CircleDollarSign, ClipboardCheck, Coins, FileWarning, HandCoins, Landmark,
   PiggyBank, RefreshCw, TrendingUp, UserCheck, Users, Wallet,
 } from 'lucide-react'
@@ -25,6 +25,7 @@ const CATALOGUE: { group: string; reports: ReportDef[] }[] = [
       { key: 'loans_released', label: 'Loans released', icon: <HandCoins />, usesRange: true, description: 'Loans disbursed within the period with principal, net proceeds and contractual interest.' },
       { key: 'principal_outstanding', label: 'Principal outstanding', icon: <Landmark />, usesRange: false, pointInTime: true, description: 'Open loans with original principal, principal repaid and principal still outstanding — as of today.' },
       { key: 'outstanding_receivables', label: 'Outstanding receivables', icon: <PiggyBank />, usesRange: false, pointInTime: true, description: 'Everything still owed on open loans, split into principal, interest, charges and penalties, with the overdue portion.' },
+      { key: 'migrated_loans', label: 'Migrated loans', icon: <FolderUp />, usesRange: false, pointInTime: true, description: 'Existing loans brought in from manual records: what was paid before LendFlow, the balance brought forward, collected since, and the balance now. Payments made before LendFlow are not part of the collection, income and cash reports.' },
       { key: 'completed_loans', label: 'Completed loans', icon: <ClipboardCheck />, usesRange: true, description: 'Loans fully paid (including early settlements) within the period.' },
       { key: 'defaulted_loans', label: 'Defaulted loans', icon: <FileWarning />, usesRange: false, pointInTime: true, description: 'Loans currently marked as defaulted, with amounts collected and still outstanding.' },
     ],

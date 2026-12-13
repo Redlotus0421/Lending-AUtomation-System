@@ -1,5 +1,15 @@
 package com.lendflow.app.app
 
+import com.lendflow.app.ui.components.showsSidebar
+import com.lendflow.app.ui.components.SHORT_SCREEN_DP
+import com.lendflow.app.ui.components.LocalContentWidth
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -41,6 +51,7 @@ import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Draw
+import androidx.compose.material.icons.filled.DriveFolderUpload
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.ManageAccounts
@@ -128,6 +139,7 @@ val NAV = listOf(
         NavItem("/borrowers", "Borrowers", Icons.Default.People, listOf("borrowers.view")),
         NavItem("/applications", "Loan Applications", Icons.Default.Assignment, listOf("loans.view")),
         NavItem("/loans", "Active Loans", Icons.Default.AccountBalance, listOf("loans.view")),
+        NavItem("/loans/migrate", "Migrate Existing Loans", Icons.Default.DriveFolderUpload, listOf(MIGRATE_LOANS)),
         NavItem("/agreements", "Loan Agreements", Icons.Default.Draw, listOf("agreements.view"), end = true),
         NavItem("/agreements/templates", "Terms Templates", Icons.Default.Description, listOf("templates.manage")),
     )),
@@ -201,7 +213,7 @@ private fun SidebarContent(sections: List<NavSection>, current: Route, subtitle:
                     Text(s.section.uppercase(), Modifier.padding(start = 12.dp, bottom = 6.dp), fontSize = 10.sp, fontWeight = FontWeight.SemiBold,
                         color = LF.SidebarForeground.copy(alpha = 0.5f), letterSpacing = 1.2.sp)
                     s.items.forEach { i ->
-                        val active = current.isUnder(i.to, i.end) && !(i.to == "/agreements" && current.isUnder("/agreements/templates"))
+                        val active = current.isUnder(i.to, i.end) && !(i.to == "/agreements" && current.isUnder("/agreements/templates")) && !(i.to == "/loans" && current.isUnder("/loans/migrate"))
                         Row(
                             Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
                                 .background(if (active) LF.SidebarAccent else Color.Transparent)
@@ -352,7 +364,11 @@ private fun ShellFrame(
     bottomItems: List<NavItem>,
     content: @Composable (String) -> Unit,
 ) {
-    val wc = widthClass()
+    val sidebar = showsSidebar()
+    val config = LocalConfiguration.current
+    // typing on a phone held sideways: the header gives its space to the form
+    val keyboardOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    val hideHeader = keyboardOpen && config.screenHeightDp < SHORT_SCREEN_DP
     val route = Route(router.current)
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
@@ -365,15 +381,17 @@ private fun ShellFrame(
     val navigate: (String) -> Unit = { to -> scope.launch { drawer.close() }; router.root(to) }
 
     val body: @Composable () -> Unit = {
+        val wc = widthClass()
         Scaffold(
             containerColor = LF.Background,
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             topBar = {
-                Row(
+                if (hideHeader) Spacer(Modifier.fillMaxWidth().background(Color.White).statusBarsPadding())
+                else Row(
                     Modifier.fillMaxWidth().background(Color.White).statusBarsPadding().height(60.dp).padding(horizontal = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (wc != WidthClass.Expanded) {
+                    if (!sidebar) {
                         IconButton(onClick = { scope.launch { drawer.open() } }) { Icon(Icons.Default.Menu, "Open menu", tint = LF.Foreground) }
                         Text("LendFlow", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = LF.Navy)
                     }
@@ -388,7 +406,7 @@ private fun ShellFrame(
                 }
             },
             bottomBar = {
-                if (wc != WidthClass.Expanded && bottomItems.isNotEmpty()) BottomNav(bottomItems, route, showNewLoan, newLoan, onMenu = { scope.launch { drawer.open() } }, onGo = navigate)
+                if (!sidebar && bottomItems.isNotEmpty()) BottomNav(bottomItems, route, showNewLoan, newLoan, onMenu = { scope.launch { drawer.open() } }, onGo = navigate)
             },
         ) { pad ->
             var refreshing by remember { mutableStateOf(false) }
@@ -415,13 +433,18 @@ private fun ShellFrame(
         }
     }
 
-    if (wc == WidthClass.Expanded) {
-        Row(Modifier.fillMaxSize()) {
-            Box(Modifier.width(256.dp).fillMaxHeight()) { SidebarContent(sections, route, subtitle, footer, navigate) }
-            Box(Modifier.weight(1f)) { body() }
+    // beside the camera cutout and the side navigation bar (phone held sideways)
+    val sides = Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+    if (sidebar) {
+        Row(Modifier.fillMaxSize().background(LF.Sidebar).then(sides)) {
+            Box(Modifier.width(SIDEBAR_WIDTH.dp).fillMaxHeight()) { SidebarContent(sections, route, subtitle, footer, navigate) }
+            Box(Modifier.weight(1f)) {
+                CompositionLocalProvider(LocalContentWidth provides config.screenWidthDp - SIDEBAR_WIDTH - 48) { body() }
+            }
         }
     } else {
         ModalNavigationDrawer(
+            modifier = Modifier.background(Color.White).then(sides),
             drawerState = drawer,
             drawerContent = {
                 ModalDrawerSheet(Modifier.width(288.dp), drawerContainerColor = LF.Sidebar, drawerShape = RoundedCornerShape(0.dp), windowInsets = WindowInsets(0, 0, 0, 0)) {
@@ -473,6 +496,7 @@ private fun BottomNav(items: List<NavItem>, route: Route, showNewLoan: Boolean, 
 }
 
 private val BOTTOM_BAR_HEIGHT = 64.dp
+private const val SIDEBAR_WIDTH = 256
 
 /** Lender workspace: sidebar / drawer, header, bottom navigation and the routed screen. */
 @Composable

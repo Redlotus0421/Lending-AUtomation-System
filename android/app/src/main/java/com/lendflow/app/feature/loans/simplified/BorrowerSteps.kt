@@ -101,6 +101,7 @@ import com.lendflow.app.ui.components.Panel
 import com.lendflow.app.ui.components.Pill
 import com.lendflow.app.ui.components.SearchField
 import com.lendflow.app.ui.components.SelectText
+import com.lendflow.app.ui.components.SwitchRow
 import com.lendflow.app.ui.components.TextInput
 import com.lendflow.app.ui.components.Toasts
 import com.lendflow.app.ui.components.isCompact
@@ -171,10 +172,12 @@ internal fun NewBorrowerStep(
     onBack: () -> Unit,
     onNext: () -> Unit,
     onRenewInstead: (String) -> Unit,
+    /** an existing borrower taken from manual records: only the name and mobile number are required */
+    migrating: Boolean = false,
 ) {
     val scope = rememberCoroutineScope()
     val v = s.borrower
-    val errors = validateBorrower(v)
+    val errors = validateBorrower(v, migrating)
     fun err(k: String) = if (s.submitted || k in s.touched) errors[k] else null
     fun touch(k: String) { s.touched = s.touched + k }
     @Suppress("UNUSED_PARAMETER") fun upd(k: String, f: (BorrowerDraft) -> BorrowerDraft) { s.borrower = f(s.borrower) }
@@ -198,7 +201,7 @@ internal fun NewBorrowerStep(
     fun next() {
         s.submitted = true
         val fe = linkedMapOf<String, String>()
-        if (!s.uploadsDone) {
+        if (!s.uploadsDone && !migrating) {
             if (s.files.photo == null) fe["photo"] = "Add the borrower's photo"
             if (s.files.id == null) fe["id"] = "Upload the ID"
             if (s.files.atm == null) fe["atm"] = "Upload the ATM card"
@@ -223,12 +226,12 @@ internal fun NewBorrowerStep(
 
     val compact = isCompact()
     Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
-        Panel(title = "Borrower information", description = "Registered once and reused for every future renewal.") {
+        Panel(title = "Borrower information", description = if (migrating) "Only the name and contact number are required; the rest can be completed later in the borrower's profile." else "Registered once and reused for every future renewal.") {
             val photo: @Composable () -> Unit = {
                 Column(Modifier.widthIn(max = 180.dp)) {
                     Row {
                         Text("Borrower's photo", fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                        Text(" *", fontSize = 14.sp, color = LF.Red500)
+                        if (!migrating) Text(" *", fontSize = 14.sp, color = LF.Red500)
                     }
                     var menu by remember { mutableStateOf(false) }
                     val thumb = rememberThumb(s.files.photo)
@@ -261,13 +264,13 @@ internal fun NewBorrowerStep(
                         { Field("Last name", required = true, error = err("last_name")) { TouchedInput(v.last_name, { x -> upd("last_name") { it.copy(last_name = x) } }, { touch("last_name") }, isError = err("last_name") != null) } },
                     )
                     Cols(name)
-                    Field("Complete address", required = true, error = err("address")) {
+                    Field("Complete address", required = !migrating, error = err("address")) {
                         TouchedInput(v.address, { x -> upd("address") { it.copy(address = x) } }, { touch("address") }, placeholder = "House no., street, barangay, city / municipality, province", singleLine = false, isError = err("address") != null)
                     }
                     Cols(
                         listOf(
                             { Field("Contact number", required = true, error = err("mobile")) { TouchedInput(v.mobile, { x -> upd("mobile") { it.copy(mobile = x) } }, { touch("mobile") }, placeholder = "0917 123 4567", keyboardType = KeyboardType.Phone, isError = err("mobile") != null) } },
-                            { Field("Company / employer", required = true, error = err("employer")) { TouchedInput(v.employer, { x -> upd("employer") { it.copy(employer = x) } }, { touch("employer") }, isError = err("employer") != null) } },
+                            { Field("Company / employer", required = !migrating, error = err("employer")) { TouchedInput(v.employer, { x -> upd("employer") { it.copy(employer = x) } }, { touch("employer") }, isError = err("employer") != null) } },
                         ),
                         weights = listOf(1f, 2f),
                     )
@@ -288,11 +291,11 @@ internal fun NewBorrowerStep(
                 Cols(
                     listOf(
                         {
-                            Field("ID type", required = true, error = err("id_type")) {
+                            Field("ID type", required = !migrating, error = err("id_type")) {
                                 SelectText(v.id_type.ifEmpty { null }, PH_ID_TYPES, { x -> touch("id_type"); upd("id_type") { it.copy(id_type = x) } }, placeholder = "Select ID…")
                             }
                         },
-                        { Field("ID number", required = true, error = err("id_number")) { TouchedInput(v.id_number, { x -> upd("id_number") { it.copy(id_number = x) } }, { touch("id_number") }, isError = err("id_number") != null) } },
+                        { Field("ID number", required = !migrating, error = err("id_number")) { TouchedInput(v.id_number, { x -> upd("id_number") { it.copy(id_number = x) } }, { touch("id_number") }, isError = err("id_number") != null) } },
                     ),
                 )
                 Cols(
@@ -304,13 +307,21 @@ internal fun NewBorrowerStep(
             }
         }
 
-        Panel(title = "Co-maker (optional)", description = "Leave blank when the loan has no co-maker: the co-maker section and signature are then left out of the agreement.") {
-            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Panel(title = "Co-maker (optional)") {
+            SwitchRow(
+                v.co_on, { on -> upd("co_on") { it.copy(co_on = on) } }, "This borrower has a co-maker",
+                description = when {
+                    migrating -> "You decide. Leave off when the existing loan has no co-maker."
+                    v.co_on -> "The co-maker is added to the agreement and signs it."
+                    else -> "You decide. Leave off to make the loan without a co-maker: the agreement then has no co-maker section or signature."
+                },
+            )
+            if (v.co_on) Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 Cols(
                     listOf(
-                        { Field("Co-maker full name", error = err("co_name")) { TouchedInput(v.co_name, { x -> upd("co_name") { it.copy(co_name = x) } }, { touch("co_name") }, isError = err("co_name") != null) } },
+                        { Field("Co-maker full name", required = true, error = err("co_name")) { TouchedInput(v.co_name, { x -> upd("co_name") { it.copy(co_name = x) } }, { touch("co_name") }, isError = err("co_name") != null) } },
                         {
-                            Field("Relationship to borrower", error = err("co_relationship")) {
+                            Field("Relationship to borrower", required = !migrating, error = err("co_relationship")) {
                                 SelectText(v.co_relationship.ifEmpty { null }, RELATIONSHIPS, { x -> touch("co_relationship"); upd("co_relationship") { it.copy(co_relationship = x) } })
                             }
                         },
@@ -318,7 +329,7 @@ internal fun NewBorrowerStep(
                 )
                 Cols(
                     listOf(
-                        { Field("Co-maker contact number", error = err("co_mobile")) { TouchedInput(v.co_mobile, { x -> upd("co_mobile") { it.copy(co_mobile = x) } }, { touch("co_mobile") }, placeholder = "0918 765 4321", keyboardType = KeyboardType.Phone, isError = err("co_mobile") != null) } },
+                        { Field("Co-maker contact number", required = !migrating, error = err("co_mobile")) { TouchedInput(v.co_mobile, { x -> upd("co_mobile") { it.copy(co_mobile = x) } }, { touch("co_mobile") }, placeholder = "0918 765 4321", keyboardType = KeyboardType.Phone, isError = err("co_mobile") != null) } },
                         { Field("Co-maker address") { TouchedInput(v.co_address, { x -> upd("co_address") { it.copy(co_address = x) } }, { touch("co_address") }) } },
                     ),
                 )
@@ -335,7 +346,7 @@ internal fun NewBorrowerStep(
     if (found != null) {
         AppDialog(
             "Possible existing borrower", { dups = null },
-            description = "Borrower records must not be duplicated. If this person is already registered, use Reloan / Renew instead.",
+            description = "Borrower records must not be duplicated. If this person is already registered, " + (if (migrating) "use the existing record." else "use Reloan / Renew instead."),
             footer = {
                 Btn("Edit details", { dups = null }, variant = BtnVariant.Outline)
                 if (found.none { Regex("id", RegexOption.IGNORE_CASE).containsMatchIn(it.str("match_reason")) }) {
@@ -359,7 +370,7 @@ internal fun NewBorrowerStep(
                                 fontSize = 12.sp, color = LF.MutedForeground,
                             )
                         }
-                        Btn("Reloan", { dups = null; onRenewInstead(d.str("borrower_id")) }, small = true, icon = Icons.Default.Refresh)
+                        Btn(if (migrating) "Use this" else "Reloan", { dups = null; onRenewInstead(d.str("borrower_id")) }, small = true, icon = Icons.Default.Refresh)
                     }
                 }
             }
@@ -408,7 +419,7 @@ private fun FileDrop(file: PickedFile?, label: String, hint: String, error: Stri
 
 // ---------------------------------------------------------------------------
 @Composable
-internal fun SearchStep(selected: String?, onBack: () -> Unit, locked: Boolean = false, onSelect: (Row) -> Unit) {
+internal fun SearchStep(selected: String?, onBack: () -> Unit, locked: Boolean = false, emptyHint: String = "Check the spelling, or go back and choose New loan for a first-time borrower.", onSelect: (Row) -> Unit) {
     var term by remember { mutableStateOf("") }
     val debounced = rememberDebounced(term, 250)
     val results = rememberLoad(debounced) { BorrowersService.search(debounced, 12) }
@@ -422,7 +433,7 @@ internal fun SearchStep(selected: String?, onBack: () -> Unit, locked: Boolean =
         SearchField(term, { term = it }, Modifier.padding(bottom = 12.dp).focusRequester(focus), placeholder = "e.g. Dela Cruz")
         when {
             list == null -> PageLoader()
-            list.isEmpty() -> EmptyState("No matching borrowers", description = "Check the spelling, or go back and choose New loan for a first-time borrower.", icon = Icons.Default.People)
+            list.isEmpty() -> EmptyState("No matching borrowers", description = emptyHint, icon = Icons.Default.People)
             else -> {
                 val shape = RoundedCornerShape(8.dp)
                 Column(Modifier.fillMaxWidth().clip(shape).border(1.dp, LF.Border, shape)) {

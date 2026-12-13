@@ -16,6 +16,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { Checkbox } from '@/components/ui/checkbox'
+import { Switch } from '@/components/ui/switch'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import {
   EmptyState, ErrorState, Field, KeyValue, LoanStatusBadge, NativeSelect, PageHeader, PageLoader, Panel, Pill, Spinner, useDebounced,
@@ -69,18 +70,19 @@ const borrowerSchema = z.object({
   employer: z.string().trim().min(2, 'Enter the company or employer'),
   id_type: z.string().min(1, 'Select the ID type'),
   id_number: z.string().trim().min(3, 'Enter the ID number'),
-  // the co-maker is optional; once any co-maker detail is entered, name, relationship and mobile are needed
+  // the co-maker is optional: checked only when the lender turned it on for this borrower
+  co_on: z.boolean(),
   co_name: z.string().trim(),
   co_relationship: z.string(),
   co_mobile: z.string().trim(),
   co_address: z.string().trim(),
 }).superRefine((v, ctx) => {
-  if (![v.co_name, v.co_relationship, v.co_mobile, v.co_address].some((x) => x.trim())) return
-  if (v.co_name.trim().length < 3) ctx.addIssue({ code: 'custom', path: ['co_name'], message: "Enter the co-maker's full name" })
+  if (!v.co_on) return
+  if (v.co_name.trim().length < 3) ctx.addIssue({ code: 'custom', path: ['co_name'], message: "Enter the co-maker's full name, or turn the co-maker off" })
   if (!v.co_relationship) ctx.addIssue({ code: 'custom', path: ['co_relationship'], message: 'Select the relationship' })
   if (!/^\+639\d{9}$/.test(normalizePhMobile(v.co_mobile))) ctx.addIssue({ code: 'custom', path: ['co_mobile'], message: "Enter the co-maker's PH mobile number" })
 })
-const hasCoMaker = (v: { co_name?: string }) => !!v.co_name?.trim()
+const hasCoMaker = (v: { co_on?: boolean; co_name?: string }) => !!v.co_on && !!v.co_name?.trim()
 type BorrowerDraft = z.infer<typeof borrowerSchema>
 type Files = { photo: File | null; id: File | null; atm: File | null }
 
@@ -128,7 +130,7 @@ type SimplifiedDraft = {
 }
 const EMPTY_BORROWER: BorrowerDraft = {
   first_name: '', middle_name: '', last_name: '', address: '', mobile: '', employer: '', id_type: '', id_number: '',
-  co_name: '', co_relationship: '', co_mobile: '', co_address: '',
+  co_on: false, co_name: '', co_relationship: '', co_mobile: '', co_address: '',
 }
 const NO_FILES: Files = { photo: null, id: null, atm: null }
 /** Loan statuses in which the wizard may still change the terms (a new agreement version is then signed). */
@@ -172,14 +174,14 @@ export default function SimplifiedLoanPage() {
   })
   // only announce a restore when something was actually entered
   const [restored, setRestored] = useState(!!initial && initial.step !== 'type' && (
-    !!initial.created || !!initial.borrowerId || initial.principal !== '' || Object.values(initial.borrower).some((v) => v.trim() !== '')
+    !!initial.created || !!initial.borrowerId || initial.principal !== '' || Object.values(initial.borrower).some((v) => typeof v === 'string' && v.trim() !== '')
   ))
 
   // new borrower
   const form = useForm<BorrowerDraft>({
     resolver: zodResolver(borrowerSchema),
     mode: 'onTouched',
-    defaultValues: initial?.borrower ?? EMPTY_BORROWER,
+    defaultValues: initial ? { ...initial.borrower, co_on: initial.borrower.co_on ?? !!initial.borrower.co_name?.trim() } : EMPTY_BORROWER,
   })
   const [files, setFilesState] = useState<Files>(() => draftFiles.get<Files>(draftKey) ?? NO_FILES)
   const setFiles: React.Dispatch<React.SetStateAction<Files>> = (u) => setFilesState((prev) => {
@@ -677,6 +679,7 @@ function NewBorrowerStep({ form, files, setFiles, fileErrors, setFileErrors, onB
   onRenewInstead: (borrowerId: string) => void
 }) {
   const { register, formState: { errors } } = form
+  const coOn = useWatch({ control: form.control, name: 'co_on' })
   const photoUrl = useObjectUrl(files.photo)
   const idUrl = useObjectUrl(files.id?.type.startsWith('image') ? files.id : null)
   const atmUrl = useObjectUrl(files.atm?.type.startsWith('image') ? files.atm : null)
@@ -765,18 +768,23 @@ function NewBorrowerStep({ form, files, setFiles, fileErrors, setFileErrors, onB
         </div>
       </Panel>
 
-      <Panel title="Co-maker (optional)" description="Leave blank when the loan has no co-maker: the co-maker section and signature are then left out of the agreement.">
-        <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Co-maker full name" error={errors.co_name?.message}><Input className="h-11" autoComplete="off" {...register('co_name')} /></Field>
-          <Field label="Relationship to borrower" error={errors.co_relationship?.message}>
+      <Panel title="Co-maker (optional)">
+        <label className="flex items-start gap-3 text-sm">
+          <Switch checked={coOn} onCheckedChange={(v) => form.setValue('co_on', v, { shouldDirty: true })} className="mt-0.5" />
+          <span><span className="block font-medium">This borrower has a co-maker</span>
+            <span className="block text-xs text-muted-foreground">{coOn ? 'The co-maker is added to the agreement and signs it.' : 'You decide. Leave off to make the loan without a co-maker: the agreement then has no co-maker section or signature.'}</span></span>
+        </label>
+        {coOn && <div className="mt-4 grid gap-4 sm:grid-cols-2">
+          <Field label="Co-maker full name" required error={errors.co_name?.message}><Input className="h-11" autoComplete="off" {...register('co_name')} /></Field>
+          <Field label="Relationship to borrower" required error={errors.co_relationship?.message}>
             <NativeSelect {...register('co_relationship')}>
               <option value="">Select…</option>
               {RELATIONSHIPS.map((r) => <option key={r} value={r}>{r}</option>)}
             </NativeSelect>
           </Field>
-          <Field label="Co-maker contact number" error={errors.co_mobile?.message}><Input className="h-11" inputMode="tel" placeholder="0918 765 4321" {...register('co_mobile')} /></Field>
+          <Field label="Co-maker contact number" required error={errors.co_mobile?.message}><Input className="h-11" inputMode="tel" placeholder="0918 765 4321" {...register('co_mobile')} /></Field>
           <Field label="Co-maker address"><Input className="h-11" {...register('co_address')} /></Field>
-        </div>
+        </div>}
       </Panel>
 
       <div className="flex gap-2 rounded-xl border bg-white p-3">

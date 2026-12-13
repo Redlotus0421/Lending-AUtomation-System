@@ -1,5 +1,7 @@
 package com.lendflow.app.feature.borrowers
 
+import com.lendflow.app.app.MIGRATE_LOANS
+import androidx.compose.material.icons.filled.DriveFolderUpload
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -173,6 +175,7 @@ fun BorrowerProfileScreen(id: String) {
                     if (auth.can("loans.create") && status == "active") {
                         Btn(if (auth.isSimplified) "Reloan / Renew" else "New loan", { router.go("/loans/new?borrower=$bid") }, icon = Icons.Default.AddCircle)
                     }
+                    if (auth.can(MIGRATE_LOANS) && status != "archived") Btn("Migrate existing loan", { router.go("/loans/migrate?borrower=$bid") }, variant = BtnVariant.Outline, icon = Icons.Default.DriveFolderUpload)
                     if (auth.can("borrowers.edit")) Btn("Edit", { router.go("/borrowers/$bid/edit") }, variant = BtnVariant.Outline, icon = Icons.Default.Edit)
                     if (auth.can("borrowers.archive")) {
                         Box {

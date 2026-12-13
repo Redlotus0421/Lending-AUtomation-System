@@ -1,5 +1,23 @@
 package com.lendflow.app.ui.components
 
+import androidx.compose.foundation.layout.BoxWithConstraints
+import kotlinx.coroutines.delay
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.LaunchedEffect
+import kotlin.math.roundToInt
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.layout.positionOnScreen
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.geometry.isSpecified
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.runtime.SideEffect
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.ime
+import android.os.Build
+import android.view.WindowManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -18,7 +36,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.padding
@@ -75,19 +92,59 @@ fun AppDialog(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val bars = rememberSystemBarPadding()
+    val screen = LocalView.current.rootView // the activity's window
+    val screenTop = IntArray(2).also { screen.getLocationOnScreen(it) }[1]
+    val screenHeight = screen.height
     Dialog(
         onDismissRequest = { if (dismissible) onDismiss() },
         properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = dismissible, dismissOnBackPress = dismissible, decorFitsSystemWindows = false),
     ) {
-        // Dialog windows are edge-to-edge (enforced from Android 15) but do not receive the system-bar
-        // insets, so the footer buttons ended up under the navigation bar. Pad by the bar sizes read
-        // from the activity (captured outside the dialog), plus the keyboard where it is reported.
-        Box(Modifier.fillMaxSize().padding(top = bars.top, bottom = bars.bottom).imePadding().padding(12.dp), contentAlignment = Alignment.Center) {
+        // Android 11+ reports the keyboard to the dialog by itself. Older versions do it only for a window
+        // that asks to be resized: without this the fields and buttons stayed hidden behind the keyboard.
+        val view = LocalView.current
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) SideEffect {
+            @Suppress("DEPRECATION")
+            (view.parent as? DialogWindowProvider)?.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        }
+        // Where Android puts a dialog window differs per version (behind the system bars, or below the status
+        // bar with its end cut off), and neither the system bars nor changes of the keyboard's height are
+        // reported to it reliably. So the free area is worked out from the dialog's real position on the
+        // screen and the part of the screen Android reports as visible: below the status bar, above the
+        // navigation bar or the open keyboard.
+        val density = LocalDensity.current
+        val keyboard = WindowInsets.ime.getBottom(density)
+        var visibleEnd by remember { mutableIntStateOf(Int.MAX_VALUE) }
+        LaunchedEffect(view) {
+            val r = android.graphics.Rect()
+            while (true) {
+                view.getWindowVisibleDisplayFrame(r)
+                if (r.bottom > 0) visibleEnd = r.bottom
+                delay(100)
+            }
+        }
+        var place by remember { mutableStateOf(IntOffset.Zero) } // x = top of the content on the screen, y = its height
+        val topPad: Dp
+        val bottomPad: Dp
+        with(density) {
+            topPad = (screenTop + bars.top.roundToPx() - place.x).coerceAtLeast(0).toDp()
+            val free = minOf(screenTop + screenHeight - bars.bottom.roundToPx(), visibleEnd)
+            bottomPad = (if (place.y > 0) place.x + place.y - free else bars.bottom.roundToPx()).coerceAtLeast(0).toDp()
+        }
+        // little height left (landscape phone with the keyboard open): the field being typed in comes first,
+        // the title and buttons return when the keyboard closes
+        val tight = keyboard > 0 && LocalConfiguration.current.screenHeightDp < SHORT_SCREEN_DP
+        Box(
+            Modifier.fillMaxSize().onGloballyPositioned { c ->
+                val at = c.positionOnScreen()
+                if (at.isSpecified) IntOffset(at.y.roundToInt(), c.size.height).let { if (it != place) place = it }
+            }.padding(start = bars.start, end = bars.end, top = topPad, bottom = bottomPad).padding(if (tight) 4.dp else 12.dp),
+            contentAlignment = Alignment.Center,
+        ) {
             Column(
                 Modifier.widthIn(max = maxWidth).fillMaxWidth().heightIn(max = 900.dp)
                     .clip(RoundedCornerShape(14.dp)).background(Color.White),
             ) {
-                Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 14.dp), verticalAlignment = Alignment.Top) {
+                if (!tight) Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 14.dp), verticalAlignment = Alignment.Top) {
                     Column(Modifier.weight(1f).padding(top = 6.dp)) {
                         Text(title, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = LF.Foreground)
                         if (description != null) Text(description, fontSize = 13.sp, color = LF.MutedForeground, modifier = Modifier.padding(top = 4.dp))
@@ -99,7 +156,7 @@ fun AppDialog(
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                     content = content,
                 )
-                if (footer != null) {
+                if (footer != null && !tight) {
                     HorizontalDivider(color = LF.Border)
                     FlowRow(
                         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
@@ -196,20 +253,34 @@ fun <T> DataTable(
 ) {
     if (loading && rows == null) { SkeletonRows(); return }
     if (rows.isNullOrEmpty()) { if (empty != null) empty() else EmptyState("Nothing here yet"); return }
-    if (forceCards || widthClass() == WidthClass.Compact) {
+    val totalMin = max(columns.sumOf { it.minWidth.value.toDouble() }.toFloat(), 600f).dp
+    @Composable
+    fun cards(perRow: Int, m: Modifier) {
         val title = columns.firstOrNull { it.mobile == CellRole.Title }
         val subtitle = columns.firstOrNull { it.mobile == CellRole.Subtitle }
         val value = columns.firstOrNull { it.mobile == CellRole.Value }
         val metas = columns.filter { it.mobile == CellRole.Meta }
-        Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            rows.forEach { r -> MobileRowCard(r, title, subtitle, value, metas, onRowClick) }
+        Column(m, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            rows.chunked(perRow).forEach { chunk ->
+                if (perRow == 1) MobileRowCard(chunk[0], title, subtitle, value, metas, onRowClick)
+                else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    chunk.forEach { r -> Box(Modifier.weight(1f)) { MobileRowCard(r, title, subtitle, value, metas, onRowClick) } }
+                    repeat(perRow - chunk.size) { Spacer(Modifier.weight(1f)) }
+                }
+            }
             footer?.invoke()
         }
-    } else {
+    }
+    if (forceCards || widthClass() == WidthClass.Compact) cards(1, modifier)
+    else BoxWithConstraints(modifier.fillMaxWidth()) {
+        val available = maxWidth
+        // small tablets: rather than hiding columns behind a sideways scroll, use the phone's cards
+        if (totalMin > available * 1.2f && columns.any { it.mobile == CellRole.Title }) return@BoxWithConstraints cards(if (available >= 520.dp) 2 else 1, Modifier)
         val scroll = rememberScrollState()
-        Column(modifier.horizontalScroll(scroll)) {
-            val totalMin = columns.sumOf { it.minWidth.value.toDouble() }.toFloat()
-            Column(Modifier.widthIn(min = max(totalMin, 600f).dp)) {
+        // The table needs a definite width: inside a horizontal scroller the space is unlimited, weighted
+        // columns then measure to nothing and the whole list looked empty on tablets.
+        run {
+            Column(Modifier.horizontalScroll(scroll).width(maxOf(available, totalMin))) {
                 Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     columns.forEach { c ->
                         Text(c.header.uppercase(), Modifier.weight(c.weight).widthIn(min = c.minWidth).padding(horizontal = 10.dp),
@@ -286,12 +357,15 @@ fun Pagination(page: Int, pageSize: Int, count: Int, onPage: (Int) -> Unit, modi
 
 
 /** Status / navigation bar sizes of the activity window (for edge-to-edge dialog windows). */
-class BarPadding(val top: Dp, val bottom: Dp)
+class BarPadding(val top: Dp, val bottom: Dp, val start: Dp, val end: Dp)
 
 @Composable
 fun rememberSystemBarPadding(): BarPadding {
     val d = androidx.compose.ui.platform.LocalDensity.current
     val top = with(d) { WindowInsets.statusBars.getTop(d).toDp() }
     val bottom = with(d) { WindowInsets.navigationBars.getBottom(d).toDp() }
-    return BarPadding(top, bottom)
+    // camera cutout and the side navigation bar of a phone held sideways
+    val sides = WindowInsets.safeDrawing
+    val dir = androidx.compose.ui.platform.LocalLayoutDirection.current
+    return BarPadding(top, bottom, with(d) { sides.getLeft(d, dir).toDp() }, with(d) { sides.getRight(d, dir).toDp() })
 }

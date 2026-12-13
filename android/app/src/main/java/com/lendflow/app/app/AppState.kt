@@ -24,6 +24,12 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
+/**
+ * Moving existing loans into LendFlow. The server lists it among the owner's permissions once the feature
+ * is installed (migration 025), so it is never offered before the database supports it.
+ */
+const val MIGRATE_LOANS = "loans.migrate"
+
 /** Everything the AuthProvider holds on the web: session, access (role + permissions), organization, settings. */
 @Immutable
 data class AuthState(
@@ -45,7 +51,7 @@ data class AuthState(
     val isSimplified: Boolean get() = lendingMode == "simplified"
 
     /** Owners can do everything; everyone else needs the permission (same as the web `can`). */
-    fun can(p: String): Boolean = role == "owner" || p in perms
+    fun can(p: String): Boolean = p in perms || (role == "owner" && p != MIGRATE_LOANS)
     fun canAny(vararg ps: String): Boolean = ps.any { can(it) }
 
     /** settings.<section>.<key> */

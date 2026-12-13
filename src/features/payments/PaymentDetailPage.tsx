@@ -73,7 +73,7 @@ export default function PaymentDetailPage() {
             </button>
           }
           title={<span className="flex flex-wrap items-center gap-2">{p.payment_number} {reversed ? <Pill tone="red">Reversed</Pill> : <Pill tone="green">Posted</Pill>}</span>}
-          description={<>Receipt {receipt?.receipt_number ?? '—'} · {p.borrowers?.full_name} · <Link className="text-blue-600 hover:underline" to={`/loans/${p.loan_id}`}>{p.loans?.loan_number}</Link></>}
+          description={<>{p.is_migrated ? 'Paid before LendFlow' : <>Receipt {receipt?.receipt_number ?? '—'}</>} · {p.borrowers?.full_name} · <Link className="text-blue-600 hover:underline" to={`/loans/${p.loan_id}`}>{p.loans?.loan_number}</Link></>}
           actions={
             <>
               <Button variant="outline" className="bg-white" onClick={() => printElement(receiptRef.current, `Receipt ${receipt?.receipt_number ?? ''}`)} disabled={!receipt}>
@@ -82,7 +82,7 @@ export default function PaymentDetailPage() {
               <Button variant="outline" className="bg-white" onClick={() => void downloadPdf()} disabled={!receipt || pdfBusy}>
                 {pdfBusy ? <Spinner /> : <Download />} Download PDF
               </Button>
-              {can('payments.reverse') && !reversed && (
+              {can('payments.reverse') && !reversed && !p.is_migrated && (
                 <Button variant="outline" className="border-red-200 bg-white text-red-700 hover:bg-red-50 hover:text-red-800" onClick={() => setReverseOpen(true)}>
                   <RotateCcw /> Reverse
                 </Button>

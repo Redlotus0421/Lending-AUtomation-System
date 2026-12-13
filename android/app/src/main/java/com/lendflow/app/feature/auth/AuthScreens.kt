@@ -1,5 +1,8 @@
 package com.lendflow.app.feature.auth
 
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -11,7 +14,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -101,7 +103,7 @@ fun AuthLayout(title: String, subtitle: String? = null, content: @Composable () 
                 Text("Built for Philippine lenders · PHP · Asia/Manila", color = Color.White.copy(alpha = 0.4f), fontSize = 12.sp)
             }
         }
-        Box(Modifier.weight(1f).fillMaxHeight().imePadding().verticalScroll(rememberScrollState()).statusBarsPadding().padding(20.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.weight(1f).fillMaxHeight().windowInsetsPadding(WindowInsets.safeDrawing).verticalScroll(rememberScrollState()).padding(20.dp), contentAlignment = Alignment.Center) {
             Column(Modifier.widthIn(max = 400.dp).fillMaxWidth().padding(vertical = 24.dp)) {
                 if (!wide) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
