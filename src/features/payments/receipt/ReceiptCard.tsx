@@ -10,10 +10,11 @@ import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { ErrorState, Spinner } from '@/components/common'
+import { loansService } from '@/services/loans'
 import { paymentsService } from '@/services/payments'
 import { errorMessage } from '@/lib/errors'
 import { cn } from '@/lib/utils'
-import { buildCollectionReceiptModel, buildReceiptModel, type PaperWidth } from './model'
+import { buildCollectionReceiptModel, buildReceiptModel, paymentSlip, releaseSlip, type PaperWidth, type Slip } from './model'
 import { receiptBodyHtml, RECEIPT_CSS } from './html'
 import { bluetoothSupported, connectedPrinterName, printReceipt, printReceiptBluetooth, savedPaper, savePaper } from './print'
 
@@ -24,13 +25,40 @@ export function ReceiptCard({ paymentId, reprint = false, onClose, className }: 
   className?: string
 }) {
   const q = useQuery({ queryKey: ['payments', 'receipt', paymentId], queryFn: () => paymentsService.receipt(paymentId) })
-  const [paper, setPaper] = useState<PaperWidth>(savedPaper)
-  const [btBusy, setBtBusy] = useState(false)
-  const model = useMemo(() => {
+  const slip = useMemo(() => {
     if (!q.data) return null
     const c = q.data.collection
-    return c ? buildCollectionReceiptModel(c.data, { voided: c.voided, reprint }) : buildReceiptModel(q.data.data, { isVoid: q.data.is_void, reprint })
+    return paymentSlip(c ? buildCollectionReceiptModel(c.data, { voided: c.voided, reprint }) : buildReceiptModel(q.data.data, { isVoid: q.data.is_void, reprint }))
   }, [q.data, reprint])
+  return <SlipCard slip={slip} loading={q.isLoading} error={q.error} onRetry={() => void q.refetch()} onClose={onClose} className={className}
+    empty="No receipt was issued for this payment." />
+}
+
+/** The receipt for the money released to the borrower when a loan (new, renewal, cash advance) is released. */
+export function ReleaseReceiptCard({ loanId, reprint = false, onClose, className }: {
+  loanId: string
+  reprint?: boolean
+  onClose: () => void
+  className?: string
+}) {
+  const q = useQuery({ queryKey: ['loan', loanId, 'release-receipt'], queryFn: () => loansService.releaseReceipt(loanId), staleTime: Infinity })
+  const slip = useMemo(() => (q.data ? releaseSlip(q.data.data, { reprint }) : null), [q.data, reprint])
+  return <SlipCard slip={slip} loading={q.isLoading} error={q.error} onRetry={() => void q.refetch()} onClose={onClose} className={className}
+    empty="No release receipt is available for this loan." />
+}
+
+/** Preview of a receipt with the paper width and the print buttons. */
+function SlipCard({ slip: model, loading, error, onRetry, onClose, className, empty }: {
+  slip: Slip | null
+  loading: boolean
+  error: unknown
+  onRetry: () => void
+  onClose: () => void
+  className?: string
+  empty: string
+}) {
+  const [paper, setPaper] = useState<PaperWidth>(savedPaper)
+  const [btBusy, setBtBusy] = useState(false)
   const bt = bluetoothSupported()
 
   const choosePaper = (w: PaperWidth) => { setPaper(w); savePaper(w) }
@@ -57,11 +85,11 @@ export function ReceiptCard({ paymentId, reprint = false, onClose, className }: 
     <div className={cn('space-y-4', className)}>
       <style>{RECEIPT_CSS}</style>
       <div className="max-h-[52dvh] overflow-y-auto rounded-xl bg-slate-100 p-3 sm:p-4">
-        {q.isLoading ? <div className="grid place-items-center py-16"><Spinner /></div>
-          : q.error ? <ErrorState error={q.error} onRetry={() => void q.refetch()} />
-          : !model ? <p className="py-10 text-center text-sm text-muted-foreground">No receipt was issued for this payment.</p>
+        {loading ? <div className="grid place-items-center py-16"><Spinner /></div>
+          : error ? <ErrorState error={error} onRetry={onRetry} />
+          : !model ? <p className="py-10 text-center text-sm text-muted-foreground">{empty}</p>
           : (
-            <div className={cn('mx-auto bg-white px-3 py-4 text-[11.5px] shadow-sm ring-1 ring-black/5 transition-[width]', paper === 58 ? 'w-[230px]' : 'w-[320px]')}
+            <div className={cn('mx-auto bg-white px-3 py-4 text-[11.5px] shadow-sm ring-1 ring-black/5 transition-[width]', paper === 58 ? 'w-[250px]' : 'w-[340px]')}
               // receiptBodyHtml escapes every value it inserts
               dangerouslySetInnerHTML={{ __html: receiptBodyHtml(model) }} />
           )}

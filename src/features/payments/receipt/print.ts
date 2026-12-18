@@ -3,7 +3,7 @@
 //     the OS print dialog — AirPrint, Android's print service, or a printer app such as RawBT.
 //  2. Bluetooth (Chrome / Edge on Android, Windows, macOS, ChromeOS): ESC/POS bytes written straight
 //     to a BLE thermal printer through Web Bluetooth. Safari on iOS does not offer Web Bluetooth.
-import { ascii, receiptLines, type PaperWidth, type ReceiptModel } from './model'
+import { ascii, receiptLines, type PaperWidth, type Slip } from './model'
 import { receiptHtml } from './html'
 
 const PAPER_KEY = 'lendflow.receipt.paper'
@@ -14,7 +14,7 @@ export const savePaper = (w: PaperWidth) => localStorage.setItem(PAPER_KEY, Stri
 // 1. System print
 // ---------------------------------------------------------------------------
 /** Must run inside the tap handler: the print window is opened synchronously (pop-up rules). */
-export function printReceipt(m: ReceiptModel, paper: PaperWidth) {
+export function printReceipt(m: Slip, paper: PaperWidth) {
   const w = window.open('', '_blank')
   if (!w) throw new Error('The print window was blocked. Allow pop-ups for this site and try again.')
   w.document.write(receiptHtml(m, paper, { autoPrint: true }))
@@ -82,7 +82,7 @@ async function getPrinter(forcePick: boolean) {
 const ESC = 0x1b, GS = 0x1d
 const cmd = (...b: number[]) => b
 
-export function escposBytes(m: ReceiptModel, paper: PaperWidth): Uint8Array {
+export function escposBytes(m: Slip, paper: PaperWidth): Uint8Array {
   const enc = new TextEncoder()
   const out: number[] = [...cmd(ESC, 0x40)] // initialise
   for (const l of receiptLines(m, paper)) {
@@ -100,7 +100,7 @@ export function escposBytes(m: ReceiptModel, paper: PaperWidth): Uint8Array {
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 /** Prints over Bluetooth; `choose` opens the device picker even when a printer is already connected. */
-export async function printReceiptBluetooth(m: ReceiptModel, paper: PaperWidth, choose = false): Promise<string> {
+export async function printReceiptBluetooth(m: Slip, paper: PaperWidth, choose = false): Promise<string> {
   const p = await getPrinter(choose)
   const data = escposBytes(m, paper)
   // small chunks: many printers have a 20-byte BLE MTU and drop data on larger writes

@@ -304,7 +304,7 @@ object ThermalPrinter {
 private const val PT_PER_MM = 72f / 25.4f
 
 /** One page as wide as the roll, as tall as the receipt, in a monospace face like the thermal printout. */
-fun receiptPdfBytes(m: ReceiptModel, paper: Int): Pair<ByteArray, Float> {
+fun receiptPdfBytes(m: Slip, paper: Int): Pair<ByteArray, Float> {
     val lines = receiptLines(m, paper)
     val cols = columnsFor(paper)
     val pageW = paper * PT_PER_MM
@@ -340,7 +340,7 @@ fun receiptPdfBytes(m: ReceiptModel, paper: Int): Pair<ByteArray, Float> {
 }
 
 /** Opens Android's print dialog with the receipt on a roll-sized page. */
-fun printReceiptSystem(ctx: Context, m: ReceiptModel, paper: Int) {
+fun printReceiptSystem(ctx: Context, m: Slip, paper: Int) {
     val (bytes, heightPt) = receiptPdfBytes(m, paper)
     val pm = ctx.getSystemService(Context.PRINT_SERVICE) as? PrintManager ?: throw PrintError("Printing is not available on this device.")
     val widthMils = (paper / 25.4 * 1000).toInt()
@@ -350,6 +350,6 @@ fun printReceiptSystem(ctx: Context, m: ReceiptModel, paper: Int) {
         .setMinMargins(PrintAttributes.Margins.NO_MARGINS)
         .setColorMode(PrintAttributes.COLOR_MODE_MONOCHROME)
         .build()
-    val name = "Receipt ${m.receiptNo}"
+    val name = "Receipt ${m.docNo}"
     pm.print(name, PdfBytesPrintAdapter(bytes, name), attrs)
 }

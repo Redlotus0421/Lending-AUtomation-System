@@ -212,6 +212,8 @@ object LoansService {
     suspend fun cancel(id: String, reason: String) = Supa.rpc("cancel_loan", mapOf("p_loan_id" to id, "p_reason" to reason))
     suspend fun release(id: String, releaseDate: String, method: String, reference: String?): Row =
         Supa.rpcObj("release_loan", mapOf("p_loan_id" to id, "p" to mapOf("release_date" to releaseDate, "method" to method, "reference" to reference)))
+    /** The receipt for the money released to the borrower: { id, loan_id, receipt_number, issued_at, data }. Issued the first time it is asked for. */
+    suspend fun releaseReceipt(id: String): Row = Supa.rpcObj("get_release_receipt", mapOf("p_loan_id" to id))
     suspend fun markDefault(id: String, reason: String) = Supa.rpc("mark_loan_default", mapOf("p_loan_id" to id, "p_reason" to reason))
     suspend fun reinstate(id: String, reason: String) = Supa.rpc("reinstate_loan", mapOf("p_loan_id" to id, "p_reason" to reason))
     suspend fun close(id: String) = Supa.rpc("close_loan", mapOf("p_loan_id" to id))

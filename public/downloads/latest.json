@@ -1,10 +1,10 @@
 {
-  "versionCode": 9,
-  "versionName": "1.8",
-  "url": "/downloads/LendFlow-v1.8.apk",
-  "sha256": "8bf5c93fd56fef0297e6f9006f78f9d4d80ddc54eaf19763b7a6b6ca45ca2104",
-  "size": 2716909,
+  "versionCode": 10,
+  "versionName": "1.9",
+  "url": "/downloads/LendFlow-v1.9.apk",
+  "sha256": "c3854ae25909ff982bad1b8ed9342af8e60fd3ff0bc5e1ce43110f987b91519b",
+  "size": 2716913,
   "minVersionCode": 1,
-  "notes": "• Collect all of a borrower's loans at once: every active loan and cash advance is ticked when you record a payment. Untick any that is not being paid.\n• One ATM withdrawal covers them all: the total of the ticked loans is deducted and the remaining amount to return is shown.\n• One receipt lists each loan (Loan 1, Loan 2, Cash advance) with the amount deducted and its balance, then the total deducted and the remaining amount.\n• New agreement: the Personal Loan Agreement Form. Signatures are placed on the form's own signature lines, followed by the loan details and repayment schedule.\n• New loan fields for the form: Collateral and Place where loan is made.",
-  "publishedAt": "2026-12-18T11:44:24.833Z"
+  "notes": "• New payment receipt layout: Transaction Summary (ATM withdrawal, loan payment deduction, cash returned to borrower), then the Loan Payment Breakdown with the payment deducted and outstanding balance of each loan, and the totals.\n• Release receipt: when you release a new loan, a renewal or a cash advance, a receipt shows the loan amount, what was deducted and the cash released, with a line for the borrower to sign.\n• Print a release receipt again any time from the loan's Actions menu.",
+  "publishedAt": "2026-12-18T12:51:39.788Z"
 }
