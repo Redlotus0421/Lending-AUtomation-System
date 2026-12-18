@@ -27,7 +27,7 @@ export default function PaymentDetailPage() {
   const qc = useQueryClient()
   const { can } = useAuth()
   // the same receipt as on Record payment and in Records, for printing and for the PDF
-  const receiptSlip = usePaymentSlip(id, true)
+  const receiptSlip = usePaymentSlip(id)
   const [reverseOpen, setReverseOpen] = useState(false)
   const [pdfBusy, setPdfBusy] = useState(false)
   const [proofBusy, setProofBusy] = useState(false)
@@ -182,7 +182,7 @@ export default function PaymentDetailPage() {
         <div>
           {receipt ? (
             <div className="rounded-xl border bg-white p-4 shadow-card">
-              <ReceiptCard paymentId={p.id} reprint />
+              <ReceiptCard paymentId={p.id} />
             </div>
           ) : (
             <Panel title="Receipt"><p className="text-sm text-muted-foreground">No receipt was issued for this payment.</p></Panel>

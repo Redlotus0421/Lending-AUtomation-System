@@ -93,7 +93,7 @@ class CollectionReceiptTest {
             lines.filter { it.bold }.map { it.text.trim().replace(Regex("\\s{2,}.*"), "") })
         assertTrue(lines.first().center && lines.first().big)
         val all = text(paymentSlip(m), 80)
-        listOf("Thank you", "Payment No.", "Status", "system-generated", "Due date").forEach { assertFalse(it, all.contains(it)) }
+        listOf("Thank you", "Payment No.", "Status", "system-generated", "Due date", "REPRINT").forEach { assertFalse(it, all.contains(it)) }
         assertEquals(listOf("Receipt No.: OR-2026-000009 to", "             OR-2026-000010"), fieldLines("Receipt No.", m.receiptNo, 32))
         fits(paymentSlip(m))
     }
@@ -194,7 +194,7 @@ class CollectionReceiptTest {
             "first_due_date" to "2027-01-02", "last_due_date" to "2027-01-02", "borrower_name" to "Mike Santos",
             "company" to jsonOf("name" to "Crisanto nang Tondo"),
         )
-        val c = text(releaseSlip(ca, reprint = true), 80)
+        val c = text(releaseSlip(ca), 80)
         assertTrue(c.contains("CASH ADVANCE RECEIPT"))
         assertTrue(c.contains("Type: Cash advance"))
         assertTrue(Regex("Interest \\(5%, one time\\)\\s+P250\\.00").containsMatchIn(c))
@@ -202,7 +202,7 @@ class CollectionReceiptTest {
         assertFalse(c.contains("Frequency"))
         assertFalse(c.contains("Method:"))
         assertFalse(c.contains("Released by"))
-        assertTrue(c.contains("REPRINT"))
+        assertFalse(c.contains("REPRINT"))
         fits(releaseSlip(ca))
     }
 }

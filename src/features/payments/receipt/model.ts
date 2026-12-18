@@ -1,6 +1,6 @@
 // Thermal receipt content, built from frozen receipt snapshots (payment_receipts.data,
 // payment_collections.data, loan_release_receipts.data). Printing or reprinting only reads them:
-// no payment or receipt is ever created here.
+// no payment or receipt is ever created here, and a reprint is the same receipt as the first print.
 //
 // Every receipt is a Slip: a title, the business, "Label: value" fields, sections of rows between
 // dashed rules, and who received / released the money. The payment receipt follows the lender's
@@ -32,14 +32,11 @@ export type ReceiptModel = {
   remaining: number
   receivedBy: string | null
   isVoid: boolean
-  /** set when the receipt is printed again later */
-  reprintedAt: string | null
 }
 
 const METHOD: Record<string, string> = { cash: 'Cash', bank_transfer: 'Bank transfer', e_wallet: 'E-wallet', check: 'Check', other: 'Other', renewal: 'Renewal offset' }
 
 const timeManila = (iso: string) => new Date(iso).toLocaleTimeString('en-PH', { timeZone: 'Asia/Manila', hour: 'numeric', minute: '2-digit' })
-const dateTimeManila = (iso: string) => new Date(iso).toLocaleString('en-PH', { timeZone: 'Asia/Manila', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' })
 const round2 = (n: number) => Math.round(n * 100) / 100
 const company = (c: Record<string, any>) => ({ name: c.legal_name || c.name || '', address: c.address || null, phone: c.phone || null, tin: c.tin || null })
 
@@ -50,7 +47,7 @@ export function receiptRange(numbers: string[]): string {
 }
 
 /** A single payment (payment_receipts.data). */
-export function buildReceiptModel(d: Record<string, any>, opts: { isVoid?: boolean; reprint?: boolean } = {}): ReceiptModel {
+export function buildReceiptModel(d: Record<string, any>, opts: { isVoid?: boolean } = {}): ReceiptModel {
   const isVoid = !!opts.isVoid
   const amount = toNumber(d.amount)
   const atmW = d.atm_withdrawal == null ? null : toNumber(d.atm_withdrawal)
@@ -72,15 +69,14 @@ export function buildReceiptModel(d: Record<string, any>, opts: { isVoid?: boole
     remaining: toNumber(d.remaining_balance),
     receivedBy: d.collector_name || d.recorded_by || null,
     isVoid,
-    reprintedAt: opts.reprint ? dateTimeManila(new Date().toISOString()) : null,
   }
 }
 
 /**
  * Several loans collected together (payment_collections.data). `voided` lists payments reversed since:
- * their lines are marked and left out of the totals, so a reprint shows where the money stands now.
+ * their lines are marked and left out of the totals, so the receipt shows where the money stands now.
  */
-export function buildCollectionReceiptModel(d: Record<string, any>, opts: { voided?: string[]; reprint?: boolean } = {}): ReceiptModel {
+export function buildCollectionReceiptModel(d: Record<string, any>, opts: { voided?: string[] } = {}): ReceiptModel {
   const voided = new Set(opts.voided ?? [])
   const lines = (d.lines ?? []) as Record<string, any>[]
   const loans: ReceiptLoan[] = lines.map((l) => ({
@@ -111,7 +107,6 @@ export function buildCollectionReceiptModel(d: Record<string, any>, opts: { void
     remaining: round2(live.reduce((a, l) => a + l.remaining, 0)),
     receivedBy: d.collector_name || d.recorded_by || null,
     isVoid: loans.length > 0 && !live.length,
-    reprintedAt: opts.reprint ? dateTimeManila(new Date().toISOString()) : null,
   }
 }
 
@@ -131,7 +126,6 @@ export type Slip = {
   title: string
   company: { name: string; address: string | null; phone: string | null; tin: string | null }
   isVoid: boolean
-  reprintedAt: string | null
   /** "Receipt No.: OR-..." lines under the header */
   fields: { label: string; value: string }[]
   /** blocks between dashed rules; a block may start with a heading */
@@ -159,7 +153,6 @@ export function paymentSlip(m: ReceiptModel): Slip {
     title: 'PAYMENT RECEIPT',
     company: m.company,
     isVoid: m.isVoid,
-    reprintedAt: m.reprintedAt,
     fields: [
       { label: 'Receipt No.', value: m.receiptNo },
       { label: 'Date', value: `${fmtDate(m.date)}${m.time ? ` ${m.time}` : ''}` },
@@ -194,7 +187,7 @@ const ordinal = (n: number) => n + ([11, 12, 13].includes(n % 100) ? 'th' : n % 
  * The receipt for a released loan (loan_release_receipts.data): the loan amount, what was deducted
  * from it (fees, and for a renewal the previous loan's balance), the cash released, and the terms.
  */
-export function releaseSlip(d: Record<string, any>, opts: { reprint?: boolean } = {}): Slip {
+export function releaseSlip(d: Record<string, any>): Slip {
   const kind = RELEASE_TITLE[d.transaction] ? String(d.transaction) : 'new'
   const ca = d.loan_type === 'cash_advance'
   const fees = toNumber(d.charges_deducted)
@@ -243,7 +236,6 @@ export function releaseSlip(d: Record<string, any>, opts: { reprint?: boolean } 
     title: RELEASE_TITLE[kind],
     company: company(d.company ?? {}),
     isVoid: false,
-    reprintedAt: opts.reprint ? dateTimeManila(new Date().toISOString()) : null,
     fields: [
       { label: 'Receipt No.', value: d.receipt_number ?? '' },
       { label: 'Date', value: `${fmtDate(d.release_date)}${time}` },
@@ -316,7 +308,6 @@ export function receiptLines(s: Slip, paper: PaperWidth): ReceiptLine[] {
   if (s.company.phone) center(s.company.phone)
   if (s.company.tin) center(`TIN ${s.company.tin}`)
   if (s.isVoid) center('*** VOID ***', { bold: true, big: true })
-  if (s.reprintedAt) center(`REPRINT ${s.reprintedAt}`)
   out.push({ text: rule })
   for (const f of s.fields) fieldLines(f.label, f.value, W).forEach((x) => out.push({ text: x }))
   for (const sec of s.sections) {

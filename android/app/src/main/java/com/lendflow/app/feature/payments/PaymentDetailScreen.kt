@@ -126,7 +126,7 @@ private fun PaymentDetail(p: Row) {
     val pn = p.str("payment_number")
 
     // the same receipt as on Record payment and in Records, for printing and for the PDF
-    val slip = rememberPaymentSlip(id, reprint = true)
+    val slip = rememberPaymentSlip(id)
     fun savePdf() {
         val m = slip ?: return
         try {
@@ -238,7 +238,7 @@ private fun PaymentDetail(p: Row) {
         val receiptBox: @Composable () -> Unit = {
             if (receipt != null) {
                 // the receipt as it was issued: the same one as on Record payment and in Records
-                Column(Modifier.fillMaxWidth().card().padding(16.dp)) { ReceiptCard(id, reprint = true, onClose = null) }
+                Column(Modifier.fillMaxWidth().card().padding(16.dp)) { ReceiptCard(id, onClose = null) }
             } else {
                 Panel(title = "Receipt") { Text("No receipt was issued for this payment.", fontSize = 14.sp, color = LF.MutedForeground) }
             }

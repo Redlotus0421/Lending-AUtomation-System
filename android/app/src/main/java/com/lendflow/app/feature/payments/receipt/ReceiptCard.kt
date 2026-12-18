@@ -100,21 +100,21 @@ import kotlinx.coroutines.launch
 // reads the stored receipt, so printing any number of times never creates a payment or a receipt.
 
 /** The slip of a payment receipt row (with its collection, when it was collected with the borrower's other loans). */
-private fun paymentReceiptSlip(r: Row?, reprint: Boolean): Slip? {
+private fun paymentReceiptSlip(r: Row?): Slip? {
     if (r == null) return null
     val c = r.obj("collection")
     return paymentSlip(
-        if (c != null) buildCollectionReceiptModel(c.obj("data") ?: EmptyRow, c.strings("voided"), reprint)
-        else buildReceiptModel(r.obj("data") ?: EmptyRow, r.bool("is_void"), reprint),
+        if (c != null) buildCollectionReceiptModel(c.obj("data") ?: EmptyRow, c.strings("voided"))
+        else buildReceiptModel(r.obj("data") ?: EmptyRow, r.bool("is_void")),
     )
 }
 
-/** Receipt preview with print (system / Bluetooth thermal) and PDF actions, shown as a dialog. */
+/** Receipt preview with print (system / Bluetooth thermal), shown as a dialog. `reprint` only changes the dialog's title: the receipt itself is the same. */
 @Composable
 fun ReceiptDialog(paymentId: String, reprint: Boolean = false, onClose: () -> Unit) {
     val q = rememberLoad(paymentId) { PaymentsService.receipt(paymentId) }
     val d = q.data?.obj("data")
-    val slip = remember(q.data, reprint) { paymentReceiptSlip(q.data, reprint) }
+    val slip = remember(q.data) { paymentReceiptSlip(q.data) }
     AppDialog(
         title = if (reprint) "Reprint receipt" else "Receipt",
         onDismiss = onClose,
@@ -127,16 +127,16 @@ fun ReceiptDialog(paymentId: String, reprint: Boolean = false, onClose: () -> Un
 
 /** The slip of a payment's receipt, for screens that print or save it themselves (null while loading or when there is none). */
 @Composable
-fun rememberPaymentSlip(paymentId: String, reprint: Boolean = false): Slip? {
+fun rememberPaymentSlip(paymentId: String): Slip? {
     val q = rememberLoad(paymentId) { PaymentsService.receipt(paymentId) }
-    return remember(q.data, reprint) { paymentReceiptSlip(q.data, reprint) }
+    return remember(q.data) { paymentReceiptSlip(q.data) }
 }
 
 /** The receipt preview and print buttons (embed inside a dialog or panel). onClose adds a Close button; pass null on a page. */
 @Composable
-fun ReceiptCard(paymentId: String, reprint: Boolean = false, onClose: (() -> Unit)?) {
+fun ReceiptCard(paymentId: String, onClose: (() -> Unit)?) {
     val q = rememberLoad(paymentId) { PaymentsService.receipt(paymentId) }
-    val slip = remember(q.data, reprint) { paymentReceiptSlip(q.data, reprint) }
+    val slip = remember(q.data) { paymentReceiptSlip(q.data) }
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         ReceiptCardBody(slip, q.initialLoading, q.error, q.reload, "No receipt was issued for this payment.", onClose)
     }
@@ -144,9 +144,9 @@ fun ReceiptCard(paymentId: String, reprint: Boolean = false, onClose: (() -> Uni
 
 /** The receipt for the money released to the borrower when a loan (new, renewal, cash advance) is released. */
 @Composable
-fun ReleaseReceiptDialog(loanId: String, title: String = "Release receipt", description: String? = null, reprint: Boolean = false, onClose: () -> Unit) {
+fun ReleaseReceiptDialog(loanId: String, title: String = "Release receipt", description: String? = null, onClose: () -> Unit) {
     val q = rememberLoad(loanId, live = false) { LoansService.releaseReceipt(loanId) }
-    val slip = remember(q.data, reprint) { q.data?.obj("data")?.let { releaseSlip(it, reprint) } }
+    val slip = remember(q.data) { q.data?.obj("data")?.let { releaseSlip(it) } }
     AppDialog(title = title, onDismiss = onClose, description = description, maxWidth = 448.dp) {
         ReceiptCardBody(slip, q.initialLoading, q.error, q.reload, "No release receipt is available for this loan.", onClose)
     }
@@ -275,7 +275,6 @@ fun ReceiptPreview(m: Slip, paper: Int) {
             c.phone?.let { RCenter(it) }
             c.tin?.let { RCenter("TIN $it", small = true) }
             if (m.isVoid) RCenter("*** VOID ***", bold = true, scale = 1.4f)
-            m.reprintedAt?.let { RCenter("REPRINT $it", small = true) }
             RRule()
             m.fields.forEach { RField(it.label, it.value) }
             m.sections.forEach { sec ->

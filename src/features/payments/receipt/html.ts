@@ -18,7 +18,6 @@ export function receiptBodyHtml(s: Slip): string {
     ${c.phone ? `<div class="c">${esc(c.phone)}</div>` : ''}
     ${c.tin ? `<div class="c s">TIN ${esc(c.tin)}</div>` : ''}
     ${s.isVoid ? '<div class="c b big">*** VOID ***</div>' : ''}
-    ${s.reprintedAt ? `<div class="c s">REPRINT ${esc(s.reprintedAt)}</div>` : ''}
     <hr>
     ${s.fields.map((f) => `<div class="f"><span>${esc(f.label)}:</span><span>${esc(f.value)}</span></div>`).join('')}
     ${s.sections.map((sec) => `<hr>${sec.heading ? `<div class="b h">${esc(sec.heading)}</div>` : ''}${rows(sec)}`).join('')}
