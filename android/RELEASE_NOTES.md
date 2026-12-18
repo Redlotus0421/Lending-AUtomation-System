@@ -3,6 +3,11 @@
 Each section is shown in the in-app update prompt (scripts/publish-android.mjs reads the section
 matching versionName in app/build.gradle.kts). Keep it short and in plain language.
 
+## 1.9
+• New payment receipt layout: Transaction Summary (ATM withdrawal, loan payment deduction, cash returned to borrower), then the Loan Payment Breakdown with the payment deducted and outstanding balance of each loan, and the totals.
+• Release receipt: when you release a new loan, a renewal or a cash advance, a receipt shows the loan amount, what was deducted and the cash released, with a line for the borrower to sign.
+• Print a release receipt again any time from the loan's Actions menu.
+
 ## 1.8
 • Collect all of a borrower's loans at once: every active loan and cash advance is ticked when you record a payment. Untick any that is not being paid.
 • One ATM withdrawal covers them all: the total of the ticked loans is deducted and the remaining amount to return is shown.

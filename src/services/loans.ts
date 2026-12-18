@@ -57,6 +57,8 @@ export const loansService = {
   close: (id: string) => rpc('close_loan', { p_loan_id: id }),
   assignStaff: (id: string, officer: string | null, collector: string | null) =>
     rpc('assign_loan_staff', { p_loan_id: id, p_loan_officer: officer, p_collector: collector }),
+  /** The receipt for the money released to the borrower; issued the first time it is asked for. */
+  releaseReceipt: (id: string) => rpc<{ id: string; loan_id: string; receipt_number: string; issued_at: string; data: Record<string, any> }>('get_release_receipt', { p_loan_id: id }),
   settlementQuote: (id: string, asOf?: string) => rpc<SettlementQuote>('get_settlement_quote', { p_loan_id: id, p_as_of: asOf || null }),
   reschedule: (id: string, p: Record<string, unknown>) => rpc<{ version: number; summary: LoanCalculation['summary'] }>('reschedule_loan', { p_loan_id: id, p }),
   adjust: (p: { loan_id: string; installment_id: string; type: string; amount: number; reason: string }) => rpc('apply_loan_adjustment', { p }),

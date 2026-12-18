@@ -14,6 +14,7 @@ import { errorMessage } from '@/lib/errors'
 import { fmtDate, peso, todayManila, toNumber } from '@/lib/format'
 import { FREQUENCIES, PAYMENT_METHODS, RATE_PERIODS } from '@/lib/constants'
 import type { LoanView } from '@/types/db'
+import { ReleaseReceiptCard } from '@/features/payments/receipt/ReceiptCard'
 import { HeadlineFigures, ScheduleTable } from './LoanPreview'
 import { useLoanRenewals } from './simplified/RenewalPanel'
 
@@ -60,19 +61,35 @@ export function ReleaseDialog({ loan, open, onOpenChange, onDone }: Props) {
   const [date, setDate] = useState(todayManila())
   const [method, setMethod] = useState('cash')
   const [reference, setReference] = useState('')
+  // once released, the same dialog shows the receipt to print for the borrower
+  const [released, setReleased] = useState(false)
   const m = useMutation({
     mutationFn: () => loansService.release(loan.id, { release_date: date, method, reference }),
     onSuccess: (r) => {
       toast.success(toNumber(r.renewal_deduction) > 0
         ? `Released ${peso(r.net_release)} after settling ${peso(r.renewal_deduction)} of previous balance — ${r.installments} installments scheduled`
         : `Loan released and activated — ${r.installments} installments scheduled`)
-      onOpenChange(false)
+      setReleased(true)
       onDone()
     },
     onError: (e) => toast.error(errorMessage(e)),
   })
+  const close = (o: boolean) => { if (!o) setReleased(false); onOpenChange(o) }
+  if (released) {
+    return (
+      <Dialog open={open} onOpenChange={close}>
+        <DialogContent className="max-h-[92dvh] overflow-y-auto sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Loan released</DialogTitle>
+            <DialogDescription>Print the receipt for the borrower. It can be printed again later from the loan's Actions menu.</DialogDescription>
+          </DialogHeader>
+          <ReleaseReceiptCard loanId={loan.id} onClose={() => close(false)} />
+        </DialogContent>
+      </Dialog>
+    )
+  }
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={close}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>Release funds</DialogTitle>
@@ -285,5 +302,20 @@ export function SettlementQuoteCard({ loan }: { loan: LoanView }) {
         </div>
       )}
     </div>
+  )
+}
+
+/** The release receipt of a loan that is already released, to print again. */
+export function ReleaseReceiptDialog({ loan, open, onOpenChange }: Pick<Props, 'loan' | 'open' | 'onOpenChange'>) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-h-[92dvh] overflow-y-auto sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>Release receipt</DialogTitle>
+          <DialogDescription>{loan.loan_number} · the money released to {loan.borrower_name}.</DialogDescription>
+        </DialogHeader>
+        {open && <ReleaseReceiptCard loanId={loan.id} reprint onClose={() => onOpenChange(false)} />}
+      </DialogContent>
+    </Dialog>
   )
 }

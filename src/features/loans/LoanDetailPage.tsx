@@ -30,13 +30,13 @@ import { openInNewTab } from '@/lib/open'
 import { fmtDate, fmtDateTime, METHOD_LABEL, peso, phMobile, timeAgo, titleCase, toNumber } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import type { LoanCalculation, LoanView } from '@/types/db'
-import { AdjustmentDialog, ApproveDialog, AssignStaffDialog, ReleaseDialog, RescheduleDialog, SettlementQuoteCard } from './LoanActions'
+import { AdjustmentDialog, ApproveDialog, AssignStaffDialog, ReleaseDialog, ReleaseReceiptDialog, RescheduleDialog, SettlementQuoteCard } from './LoanActions'
 import { Disclosures, rateLabel, ScheduleTable, SummaryGrid } from './LoanPreview'
 import { RenewalPanel } from './simplified/RenewalPanel'
 import { migrationService } from '@/services/migration'
 import { simplifiedService } from '@/services/simplified'
 
-type Dlg = null | 'approve' | 'reject' | 'cancel' | 'release' | 'pay' | 'settle' | 'reschedule' | 'adjust' | 'assign' | 'default' | 'reinstate' | 'close' | 'submit' | 'discard' | 'unmigrate'
+type Dlg = null | 'approve' | 'reject' | 'cancel' | 'release' | 'releaseReceipt' | 'pay' | 'settle' | 'reschedule' | 'adjust' | 'assign' | 'default' | 'reinstate' | 'close' | 'submit' | 'discard' | 'unmigrate'
 
 export default function LoanDetailPage() {
   const { id } = useParams()
@@ -104,6 +104,7 @@ export default function LoanDetailPage() {
                 {isOpen && can('payments.record') && <DropdownMenuItem onClick={() => { setPayInstallment(undefined); setDlg('pay') }}><Wallet /> Record payment</DropdownMenuItem>}
                 {isOpen && can('payments.record') && <DropdownMenuItem onClick={() => setDlg('settle')}><HandCoins /> Early settlement</DropdownMenuItem>}
                 <DropdownMenuItem onClick={() => setParams({ tab: 'agreement' })}><FileSignature /> View agreement</DropdownMenuItem>
+                {loan.released_at && !loan.is_migrated && <DropdownMenuItem onClick={() => setDlg('releaseReceipt')}><Receipt /> Release receipt</DropdownMenuItem>}
                 {editable && can('loans.create') && <DropdownMenuItem onClick={() => navigate(`/loans/${loan.id}/edit`)}><Pencil /> Edit loan terms</DropdownMenuItem>}
                 {s === 'draft' && !simplifiedDraft && can('loans.create') && <DropdownMenuItem onClick={() => submit.mutate()}><Send /> Submit for review</DropdownMenuItem>}
                 {simplifiedDraft && can('loans.create') && <DropdownMenuItem onClick={() => navigate(`/loans/new?resume=${loan.id}`)}><Pencil /> Continue application</DropdownMenuItem>}
@@ -153,6 +154,7 @@ export default function LoanDetailPage() {
 
       <ApproveDialog loan={loan} open={dlg === 'approve'} onOpenChange={(o) => setDlg(o ? 'approve' : null)} onDone={refresh} />
       <ReleaseDialog loan={loan} open={dlg === 'release'} onOpenChange={(o) => setDlg(o ? 'release' : null)} onDone={refresh} />
+      <ReleaseReceiptDialog loan={loan} open={dlg === 'releaseReceipt'} onOpenChange={(o) => setDlg(o ? 'releaseReceipt' : null)} />
       <AssignStaffDialog loan={loan} open={dlg === 'assign'} onOpenChange={(o) => setDlg(o ? 'assign' : null)} onDone={refresh} />
       {dlg === 'adjust' && <AdjustmentDialog loan={loan} open onOpenChange={(o) => setDlg(o ? 'adjust' : null)} onDone={refresh} />}
       {dlg === 'reschedule' && <RescheduleDialog loan={loan} open onOpenChange={(o) => setDlg(o ? 'reschedule' : null)} onDone={refresh} />}

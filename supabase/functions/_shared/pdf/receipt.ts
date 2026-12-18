@@ -110,14 +110,10 @@ export async function renderReceiptPdf(r: Record<string, any>, opts: { isVoid: b
   return await w.save()
 }
 
-/** Receipt numbers of one collection: "OR-2026-000012 to 000014". */
+/** Receipt numbers of one collection: "OR-2026-000012 to OR-2026-000014". */
 export function receiptRange(numbers: string[]): string {
   const list = numbers.filter(Boolean)
-  if (list.length < 2) return list[0] ?? ''
-  const first = list[0], last = list[list.length - 1]
-  // same series: "OR-2026-000012 to 000014"
-  const cut = first.lastIndexOf('-') + 1
-  return cut > 0 && last.startsWith(first.slice(0, cut)) ? `${first} to ${last.slice(cut)}` : `${first} to ${last}`
+  return list.length > 1 ? `${list[0]} to ${list[list.length - 1]}` : list[0] ?? ''
 }
 
 /**

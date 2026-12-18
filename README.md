@@ -124,6 +124,12 @@ Business logic is **not** in React components:
   with what is due; `record_collection` posts one payment per chosen loan in one transaction through the same payment engine
   and keeps what belongs to the whole collection (`payment_collections`: ATM withdrawal, total deducted, cash returned, one
   receipt snapshot that lists each loan). All or nothing; idempotent; reversing one payment leaves the others posted.
+- **Receipts:** every thermal receipt is a `Slip` (`src/features/payments/receipt/model.ts`, mirrored in the Android
+  `ReceiptModel.kt`): title, business, "Label: value" fields, sections between dashed rules, sign-off. The payment receipt
+  follows the lender's reference layout (Transaction Summary, Loan Payment Breakdown per loan, totals, Received by) and is
+  asserted line by line in the tests of both apps. Releasing a loan (new, renewal, cash advance) has its own receipt:
+  `get_release_receipt` issues a frozen snapshot (`loan_release_receipts`, numbered RL-…) the first time it is asked for,
+  with the loan amount, the deductions, the cash released and the new loan's terms.
 - **Amendments:** a signed agreement can never be overwritten; rescheduling creates an amendment snapshot and a new
   agreement version with its own signing process.
 

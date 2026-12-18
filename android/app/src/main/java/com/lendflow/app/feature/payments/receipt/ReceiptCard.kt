@@ -69,6 +69,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lendflow.app.data.EmptyRow
+import com.lendflow.app.data.LoansService
 import com.lendflow.app.data.PaymentsService
 import com.lendflow.app.data.strings
 import com.lendflow.app.data.Row
@@ -98,18 +99,29 @@ import kotlinx.coroutines.launch
 // for reprints from Records. It only reads the stored receipt, so printing any number of times never
 // creates a payment or a receipt.
 
+/** The slip of a payment receipt row (with its collection, when it was collected with the borrower's other loans). */
+private fun paymentReceiptSlip(r: Row?, reprint: Boolean): Slip? {
+    if (r == null) return null
+    val c = r.obj("collection")
+    return paymentSlip(
+        if (c != null) buildCollectionReceiptModel(c.obj("data") ?: EmptyRow, c.strings("voided"), reprint)
+        else buildReceiptModel(r.obj("data") ?: EmptyRow, r.bool("is_void"), reprint),
+    )
+}
+
 /** Receipt preview with print (system / Bluetooth thermal) and PDF actions, shown as a dialog. */
 @Composable
 fun ReceiptDialog(paymentId: String, reprint: Boolean = false, onClose: () -> Unit) {
     val q = rememberLoad(paymentId) { PaymentsService.receipt(paymentId) }
     val d = q.data?.obj("data")
+    val slip = remember(q.data, reprint) { paymentReceiptSlip(q.data, reprint) }
     AppDialog(
         title = if (reprint) "Reprint receipt" else "Receipt",
         onDismiss = onClose,
         description = d?.let { "${q.data.str("receipt_number")} · ${it.str("payment_number")} · ${peso(it.str("amount"))}" },
         maxWidth = 448.dp,
     ) {
-        ReceiptCardBody(q, reprint, onClose)
+        ReceiptCardBody(slip, q.initialLoading, q.error, q.reload, "No receipt was issued for this payment.", onClose)
     }
 }
 
@@ -117,11 +129,24 @@ fun ReceiptDialog(paymentId: String, reprint: Boolean = false, onClose: () -> Un
 @Composable
 fun ReceiptCard(paymentId: String, reprint: Boolean = false, onClose: () -> Unit) {
     val q = rememberLoad(paymentId) { PaymentsService.receipt(paymentId) }
-    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) { ReceiptCardBody(q, reprint, onClose) }
+    val slip = remember(q.data, reprint) { paymentReceiptSlip(q.data, reprint) }
+    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        ReceiptCardBody(slip, q.initialLoading, q.error, q.reload, "No receipt was issued for this payment.", onClose)
+    }
+}
+
+/** The receipt for the money released to the borrower when a loan (new, renewal, cash advance) is released. */
+@Composable
+fun ReleaseReceiptDialog(loanId: String, title: String = "Release receipt", description: String? = null, reprint: Boolean = false, onClose: () -> Unit) {
+    val q = rememberLoad(loanId, live = false) { LoansService.releaseReceipt(loanId) }
+    val slip = remember(q.data, reprint) { q.data?.obj("data")?.let { releaseSlip(it, reprint) } }
+    AppDialog(title = title, onDismiss = onClose, description = description, maxWidth = 448.dp) {
+        ReceiptCardBody(slip, q.initialLoading, q.error, q.reload, "No release receipt is available for this loan.", onClose)
+    }
 }
 
 @Composable
-private fun ColumnScope.ReceiptCardBody(q: Loadable<Row?>, reprint: Boolean, onClose: () -> Unit) {
+private fun ColumnScope.ReceiptCardBody(model: Slip?, loading: Boolean, error: String?, reload: () -> Unit, empty: String, onClose: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var paper by remember { mutableIntStateOf(ReceiptPrefs.paper(ctx)) }
@@ -129,15 +154,6 @@ private fun ColumnScope.ReceiptCardBody(q: Loadable<Row?>, reprint: Boolean, onC
     var menuOpen by remember { mutableStateOf(false) }
     var pickerOpen by remember { mutableStateOf(false) }
     var saved by remember { mutableStateOf(ReceiptPrefs.printer(ctx)) }
-    val receipt = q.data
-    val model = remember(receipt, reprint) {
-        receipt?.let { r ->
-            // collected together with the borrower's other loans: the receipt is the one that lists them all
-            val c = r.obj("collection")
-            if (c != null) buildCollectionReceiptModel(c.obj("data") ?: EmptyRow, c.strings("voided"), reprint)
-            else buildReceiptModel(r.obj("data") ?: EmptyRow, r.bool("is_void"), reprint)
-        }
-    }
     val bt = remember { Bt.adapter(ctx) != null }
     val gate = rememberBluetoothGate()
 
@@ -169,9 +185,9 @@ private fun ColumnScope.ReceiptCardBody(q: Loadable<Row?>, reprint: Boolean, onC
 
     Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(LF.Slate100).padding(12.dp), contentAlignment = Alignment.TopCenter) {
         when {
-            q.initialLoading -> Box(Modifier.fillMaxWidth().padding(vertical = 56.dp), contentAlignment = Alignment.Center) { Spinner(24.dp) }
-            q.error != null -> ErrorState(q.error, onRetry = q.reload)
-            model == null -> Text("No receipt was issued for this payment.", Modifier.fillMaxWidth().padding(vertical = 36.dp),
+            loading -> Box(Modifier.fillMaxWidth().padding(vertical = 56.dp), contentAlignment = Alignment.Center) { Spinner(24.dp) }
+            error != null -> ErrorState(error, onRetry = reload)
+            model == null -> Text(empty, Modifier.fillMaxWidth().padding(vertical = 36.dp),
                 fontSize = 14.sp, color = LF.MutedForeground, textAlign = TextAlign.Center)
             else -> ReceiptPreview(model, paper)
         }
@@ -239,69 +255,54 @@ private fun ColumnScope.ReceiptCardBody(q: Loadable<Row?>, reprint: Boolean, onC
 // On-screen preview (receiptBodyHtml + RECEIPT_CSS)
 // ---------------------------------------------------------------------------
 @Composable
-fun ReceiptPreview(m: ReceiptModel, paper: Int) {
+fun ReceiptPreview(m: Slip, paper: Int) {
     Column(
-        Modifier.widthIn(max = if (paper == 58) 230.dp else 320.dp).fillMaxWidth()
+        Modifier.widthIn(max = if (paper == 58) 250.dp else 340.dp).fillMaxWidth()
             .shadow(1.dp).background(Color.White).padding(horizontal = 12.dp, vertical = 16.dp),
     ) {
-        ProvideTextStyle(TextStyle(fontFamily = FontFamily.Monospace, fontSize = 11.5.sp, lineHeight = 15.5.sp, color = Color.Black)) {
+        ProvideTextStyle(TextStyle(fontFamily = FontFamily.Monospace, fontSize = 11.5.sp, lineHeight = 16.sp, color = Color.Black)) {
             val c = m.company
-            if (c.name.isNotEmpty()) RCenter(c.name, bold = true)
+            RCenter(m.title, bold = true, scale = 1.5f)
+            if (c.name.isNotEmpty()) RCenter(c.name)
             c.address?.let { RCenter(it, small = true) }
-            c.phone?.let { RCenter(it, small = true) }
+            c.phone?.let { RCenter(it) }
             c.tin?.let { RCenter("TIN $it", small = true) }
-            RRule()
-            RCenter("PAYMENT RECEIPT", bold = true)
             if (m.isVoid) RCenter("*** VOID ***", bold = true, scale = 1.4f)
             m.reprintedAt?.let { RCenter("REPRINT $it", small = true) }
             RRule()
-            RRow("Receipt No.", m.receiptNo, bold = true)
-            if (m.paymentNo.isNotEmpty()) RRow("Payment No.", m.paymentNo)
-            RRow("Date", "${fmtDate(m.date)}${m.time?.let { " $it" } ?: ""}")
-            RRow("Borrower", m.borrower, bold = true)
-            m.borrowerCode?.let { RRow("Borrower code", it) }
-            if (m.loanNo.isNotEmpty()) RRow("Loan", m.loanNo)
-            m.dueDates.forEach { RRow("Due date #${it.no}", fmtDate(it.date)) }
-            RRow("Method", m.method)
-            m.reference?.let { RRow("Reference", it) }
-            RRule()
-            val atm = m.atm
-            val loans = m.loans
-            if (loans != null) {
-                // several loans collected at once: the withdrawal, each loan, the total deducted, the amount handed back
-                if (atm != null) { RRow("ATM Withdrawal", peso(atm.withdrawal)); RRule() }
-                loans.forEach { l ->
-                    RRow(l.label, if (l.isVoid) "VOID" else peso(l.amount), bold = true)
-                    if (l.loanNo.isNotEmpty()) RSub(l.loanNo)
-                    when {
-                        l.isVoid -> RSub("Payment reversed")
-                        l.remaining <= 0 -> RSub("Fully paid")
-                        else -> RSub("Balance", peso(l.remaining))
+            m.fields.forEach { RField(it.label, it.value) }
+            m.sections.forEach { sec ->
+                RRule()
+                sec.heading?.let { Text(it, Modifier.fillMaxWidth().padding(bottom = 2.dp), fontWeight = FontWeight.Bold) }
+                sec.rows.forEach { r ->
+                    when (r) {
+                        is SlipRow.Gap -> Spacer(Modifier.height(8.dp))
+                        is SlipRow.Text -> Text(r.text, Modifier.fillMaxWidth(), fontWeight = if (r.bold) FontWeight.Bold else FontWeight.Normal)
+                        is SlipRow.Pair -> RRow(r.label, r.value, bold = r.bold, scale = if (r.large) 1.15f else 1f)
                     }
                 }
-                RRule()
-                RRow(if (atm != null) "Total Deducted" else "Total Paid", peso(m.amount), bold = true, scale = 1.15f)
-                if (atm != null) RRow("Remaining Amount", peso(atm.cashReturned), bold = true, scale = 1.15f)
-                RRule()
-                if (m.status.isNotEmpty()) RRow("Status", m.status)
-            } else {
-                if (atm != null) {
-                    RRow("ATM Withdrawal", peso(atm.withdrawal))
-                    RRow("Loan Payment", peso(atm.payment))
-                    RRule()
-                    RRow("Cash Returned", peso(atm.cashReturned), bold = true, scale = 1.15f)
-                } else {
-                    RRow("Amount Paid", peso(m.amount), bold = true, scale = 1.15f)
-                }
-                RRule()
-                RRow("Remaining Balance", peso(m.remaining), bold = true)
-                RRow("Status", m.status)
             }
-            m.receivedBy?.let { RRow("Received by", it) }
-            m.footer?.let { Spacer(Modifier.height(7.dp)); RCenter(it, small = true) }
-            Spacer(Modifier.height(7.dp))
-            RCenter("Thank you!", small = true)
+            RRule()
+            m.signoff.forEachIndexed { i, g ->
+                if (i > 0) Spacer(Modifier.height(10.dp))
+                RCenter(g.label, bold = true)
+                if (g.sign) {
+                    Spacer(Modifier.height(26.dp))
+                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { Box(Modifier.fillMaxWidth(0.7f).height(1.dp).background(Color.Black)) }
+                    Spacer(Modifier.height(2.dp))
+                }
+                if (g.name.isNotEmpty()) RCenter(g.name)
+            }
         }
+    }
+}
+
+/** "Label: value"; a long value wraps under where the value started. */
+@Composable
+private fun RField(label: String, value: String) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("$label:", softWrap = false)
+        Text(value, Modifier.weight(1f))
     }
 }
 
@@ -316,18 +317,8 @@ private fun RRow(label: String, value: String, bold: Boolean = false, scale: Flo
     val w = if (bold) FontWeight.Bold else FontWeight.Normal
     val size = (11.5f * scale).sp
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-        Text(label, fontWeight = w, fontSize = size, softWrap = false)
-        Text(value, Modifier.weight(1f), fontWeight = w, fontSize = size, textAlign = TextAlign.End)
-    }
-}
-
-/** A smaller, indented line under a loan on a collection receipt. */
-@Composable
-private fun RSub(label: String, value: String? = null) {
-    val size = (11.5f * 0.9f).sp
-    Row(Modifier.fillMaxWidth().padding(start = 8.dp), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-        Text(label, fontSize = size, softWrap = false)
-        if (value != null) Text(value, Modifier.weight(1f), fontSize = size, textAlign = TextAlign.End)
+        Text(label, Modifier.weight(1f), fontWeight = w, fontSize = size)
+        Text(value, fontWeight = w, fontSize = size, textAlign = TextAlign.End, softWrap = false, maxLines = 1)
     }
 }
 

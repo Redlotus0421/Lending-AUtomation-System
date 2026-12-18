@@ -92,6 +92,7 @@ import com.lendflow.app.data.strOrNull
 import com.lendflow.app.data.strings
 import com.lendflow.app.feature.agreements.AgreementPanel
 import com.lendflow.app.feature.payments.RecordPaymentDialog
+import com.lendflow.app.feature.payments.receipt.ReleaseReceiptDialog
 import com.lendflow.app.ui.components.Align
 import com.lendflow.app.ui.components.Btn
 import com.lendflow.app.ui.components.BtnVariant
@@ -196,6 +197,7 @@ fun LoanDetailScreen(id: String, tab: String?) {
                     if (isOpen && auth.can("payments.record")) add(MenuAction("Record payment", Icons.Default.AccountBalanceWallet) { openPay() })
                     if (isOpen && auth.can("payments.record")) add(MenuAction("Early settlement", Icons.Default.VolunteerActivism) { dlg = "settle" })
                     add(MenuAction("View agreement", Icons.Default.Draw) { currentTab = "agreement" })
+                    if (loan.strOrNull("released_at") != null && !loan.bool("is_migrated")) add(MenuAction("Release receipt", Icons.Default.Receipt) { dlg = "releaseReceipt" })
                     if (editable && auth.can("loans.create")) add(MenuAction("Edit loan terms", Icons.Default.Edit) { router.go("/loans/$id/edit") })
                     if (s == "draft" && !simplifiedDraft && auth.can("loans.create")) add(MenuAction("Submit for review", Icons.AutoMirrored.Filled.Send) { submit() })
                     if (simplifiedDraft && auth.can("loans.create")) add(MenuAction("Continue application", Icons.Default.Edit) { resume() })
@@ -237,6 +239,7 @@ fun LoanDetailScreen(id: String, tab: String?) {
     when (dlg) {
         "approve" -> ApproveDialog(loan, close, refresh)
         "release" -> ReleaseDialog(loan, close, refresh)
+        "releaseReceipt" -> ReleaseReceiptDialog(loan.str("id"), description = "${loan.str("loan_number")} · the money released to ${loan.str("borrower_name")}.", reprint = true, onClose = close)
         "assign" -> AssignStaffDialog(loan, close, refresh)
         "adjust" -> AdjustmentDialog(loan, close, refresh)
         "reschedule" -> RescheduleDialog(loan, close, refresh)

@@ -32,6 +32,7 @@ import com.lendflow.app.data.objOrFirst
 import com.lendflow.app.data.str
 import com.lendflow.app.data.strOrNull
 import com.lendflow.app.data.toNum
+import com.lendflow.app.feature.payments.receipt.ReleaseReceiptDialog
 import com.lendflow.app.ui.components.AppDialog
 import com.lendflow.app.ui.components.Btn
 import com.lendflow.app.ui.components.BtnVariant
@@ -121,6 +122,12 @@ fun ReleaseDialog(loan: Row, onDismiss: () -> Unit, onDone: () -> Unit) {
     var reference by remember { mutableStateOf("") }
     val runner = rememberRunner()
     val deducted = loan.num("total_charges") - loan.num("financed_charges")
+    // once released, the receipt to print for the borrower takes the dialog's place
+    var released by remember { mutableStateOf(false) }
+    if (released) {
+        ReleaseReceiptDialog(id, title = "Loan released", description = "Print the receipt for the borrower. It can be printed again later from the loan's Actions menu.", onClose = onDismiss)
+        return
+    }
     AppDialog(
         title = "Release funds",
         onDismiss = { if (!runner.busy) onDismiss() },
@@ -136,7 +143,7 @@ fun ReleaseDialog(loan: Row, onDismiss: () -> Unit, onDone: () -> Unit) {
                             "Released ${peso(r.num("net_release"))} after settling ${peso(r.num("renewal_deduction"))} of previous balance — ${r.int("installments")} installments scheduled"
                         else "Loan released and activated — ${r.int("installments")} installments scheduled",
                     )
-                    onDismiss()
+                    released = true
                     onDone()
                 }
             }, loading = runner.busy)
