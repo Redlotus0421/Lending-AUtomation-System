@@ -25,8 +25,8 @@ import { RecordPaymentDialog } from '@/features/payments/RecordPaymentDialog'
 import { loansService } from '@/services/loans'
 import { borrowersService } from '@/services/borrowers'
 import { paymentsService } from '@/services/payments'
+import { ReceiptReprintDialog } from '@/features/payments/receipt/ReceiptCard'
 import { errorMessage } from '@/lib/errors'
-import { openInNewTab } from '@/lib/open'
 import { fmtDate, fmtDateTime, METHOD_LABEL, peso, phMobile, timeAgo, titleCase, toNumber } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import type { LoanCalculation, LoanView } from '@/types/db'
@@ -349,7 +349,8 @@ function PaymentsTab({ loan, onChanged }: { loan: LoanView; onChanged: () => voi
   const pays = useQuery({ queryKey: ['payments', 'loan', loan.id], queryFn: () => loansService.payments(loan.id) })
   const ledger = useQuery({ queryKey: ['loan', loan.id, 'ledger'], queryFn: () => loansService.ledger(loan.id) })
   const [reverse, setReverse] = useState<string | null>(null)
-  const [busyReceipt, setBusyReceipt] = useState<string | null>(null)
+  // reprint of a payment's receipt (the same receipt as when it was recorded)
+  const [receiptFor, setReceiptFor] = useState<{ id: string; label: string } | null>(null)
   return (
     <div className="space-y-5">
       <Panel title="Payments" description="Posted payments are permanent; corrections are made through reversals.">
@@ -369,10 +370,7 @@ function PaymentsTab({ loan, onChanged }: { loan: LoanView; onChanged: () => voi
             {
               key: 'act', header: '', align: 'right', cell: (p) => p.is_migrated ? null : (
                 <div className="flex justify-end gap-1" onClick={(e) => e.stopPropagation()}>
-                  <Button size="sm" variant="ghost" disabled={busyReceipt === p.id} onClick={async () => {
-                    setBusyReceipt(p.id)
-                    try { await openInNewTab(async () => (await paymentsService.receiptPdf(p.id)).url) } catch (e) { toast.error(errorMessage(e)) } finally { setBusyReceipt(null) }
-                  }}>{busyReceipt === p.id ? <Spinner /> : <Receipt />} Receipt</Button>
+                  <Button size="sm" variant="ghost" onClick={() => setReceiptFor({ id: p.id, label: `${p.payment_number} · ${peso(p.amount)}` })}><Receipt /> Receipt</Button>
                   {p.status === 'posted' && can('payments.reverse') && <Button size="sm" variant="ghost" className="text-red-600" onClick={() => setReverse(p.id)}><Undo2 /> Reverse</Button>}
                 </div>
               ),
@@ -405,6 +403,7 @@ function PaymentsTab({ loan, onChanged }: { loan: LoanView; onChanged: () => voi
           </div>
         )}
       </Panel>
+      <ReceiptReprintDialog paymentId={receiptFor?.id ?? null} description={receiptFor?.label} onClose={() => setReceiptFor(null)} />
       <ConfirmDialog open={!!reverse} onOpenChange={(o) => !o && setReverse(null)} title="Reverse this payment?" destructive requireReason confirmLabel="Reverse payment"
         description="A reversal entry restores the balances and voids the receipt. Only the most recent payment on a loan can be reversed."
         onConfirm={async (r) => { await paymentsService.reverse(reverse!, r); toast.success('Payment reversed'); onChanged() }} />

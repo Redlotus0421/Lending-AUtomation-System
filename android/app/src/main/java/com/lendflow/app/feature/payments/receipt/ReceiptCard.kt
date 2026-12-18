@@ -95,9 +95,9 @@ import com.lendflow.app.util.peso
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-// Receipt preview with Print receipt / Close (ReceiptCard.tsx). Used right after a payment is posted and
-// for reprints from Records. It only reads the stored receipt, so printing any number of times never
-// creates a payment or a receipt.
+// Receipt preview with Print receipt / Close (ReceiptCard.tsx). The ONE receipt of the app: shown right after
+// a payment is posted, and for every reprint (Records, the payment's page, a loan's payment history). It only
+// reads the stored receipt, so printing any number of times never creates a payment or a receipt.
 
 /** The slip of a payment receipt row (with its collection, when it was collected with the borrower's other loans). */
 private fun paymentReceiptSlip(r: Row?, reprint: Boolean): Slip? {
@@ -125,9 +125,16 @@ fun ReceiptDialog(paymentId: String, reprint: Boolean = false, onClose: () -> Un
     }
 }
 
-/** The receipt preview and print buttons (embed inside a dialog or panel). */
+/** The slip of a payment's receipt, for screens that print or save it themselves (null while loading or when there is none). */
 @Composable
-fun ReceiptCard(paymentId: String, reprint: Boolean = false, onClose: () -> Unit) {
+fun rememberPaymentSlip(paymentId: String, reprint: Boolean = false): Slip? {
+    val q = rememberLoad(paymentId) { PaymentsService.receipt(paymentId) }
+    return remember(q.data, reprint) { paymentReceiptSlip(q.data, reprint) }
+}
+
+/** The receipt preview and print buttons (embed inside a dialog or panel). onClose adds a Close button; pass null on a page. */
+@Composable
+fun ReceiptCard(paymentId: String, reprint: Boolean = false, onClose: (() -> Unit)?) {
     val q = rememberLoad(paymentId) { PaymentsService.receipt(paymentId) }
     val slip = remember(q.data, reprint) { paymentReceiptSlip(q.data, reprint) }
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -146,7 +153,7 @@ fun ReleaseReceiptDialog(loanId: String, title: String = "Release receipt", desc
 }
 
 @Composable
-private fun ColumnScope.ReceiptCardBody(model: Slip?, loading: Boolean, error: String?, reload: () -> Unit, empty: String, onClose: () -> Unit) {
+private fun ColumnScope.ReceiptCardBody(model: Slip?, loading: Boolean, error: String?, reload: () -> Unit, empty: String, onClose: (() -> Unit)?) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var paper by remember { mutableIntStateOf(ReceiptPrefs.paper(ctx)) }
@@ -208,7 +215,7 @@ private fun ColumnScope.ReceiptCardBody(model: Slip?, loading: Boolean, error: S
     }
 
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Btn("Close", onClose, Modifier.weight(1f).height(48.dp), variant = BtnVariant.Outline)
+        if (onClose != null) Btn("Close", onClose, Modifier.weight(1f).height(48.dp), variant = BtnVariant.Outline)
         Box(Modifier.weight(1f)) {
             if (bt) {
                 Btn("Print receipt", { menuOpen = true }, Modifier.fillMaxWidth().height(48.dp), icon = Icons.Default.Print, loading = btBusy, enabled = model != null)

@@ -105,7 +105,7 @@ export function LoginPage() {
 }
 
 /** Released Android app (native, same accounts and data as this site). Bump with each new APK. */
-export const ANDROID_APP = { version: '1.9', href: '/downloads/LendFlow-v1.9.apk', file: 'LendFlow-v1.9.apk', minAndroid: '8.0' }
+export const ANDROID_APP = { version: '1.10', href: '/downloads/LendFlow-v1.10.apk', file: 'LendFlow-v1.10.apk', minAndroid: '8.0' }
 
 function AndroidAppDownload() {
   return (

@@ -92,6 +92,7 @@ import com.lendflow.app.data.strOrNull
 import com.lendflow.app.data.strings
 import com.lendflow.app.feature.agreements.AgreementPanel
 import com.lendflow.app.feature.payments.RecordPaymentDialog
+import com.lendflow.app.feature.payments.receipt.ReceiptDialog
 import com.lendflow.app.feature.payments.receipt.ReleaseReceiptDialog
 import com.lendflow.app.ui.components.Align
 import com.lendflow.app.ui.components.Btn
@@ -612,7 +613,8 @@ private fun PaymentsTab(loan: Row, auth: AuthState) {
     val pays = rememberLoad(id, "payments") { LoansService.payments(id) }
     val ledger = rememberLoad(id, "ledger") { LoansService.ledger(id) }
     var reverse by remember { mutableStateOf<String?>(null) }
-    val pdf = rememberPdfViewer()
+    // reprint of a payment's receipt (the same receipt as when it was recorded)
+    var receiptFor by remember { mutableStateOf<String?>(null) }
     Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
         Panel(title = "Payments", description = "Posted payments are permanent; corrections are made through reversals.") {
             if (pays.data == null && pays.error != null) ErrorState(pays.error, pays.reload)
@@ -647,11 +649,7 @@ private fun PaymentsTab(loan: Row, auth: AuthState) {
                     Col("", 1.3f, Align.End, mobile = CellRole.Meta, minWidth = 190.dp) { p ->
                         // payments made before LendFlow have no LendFlow receipt and are corrected by undoing the migration
                         if (!p.bool("is_migrated")) Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Btn("Receipt", {
-                                pdf.openUrl("Receipt ${p.str("payment_number")}", "receipt-${p.str("payment_number")}.pdf") {
-                                    PaymentsService.receiptPdf(p.str("id")).str("url")
-                                }
-                            }, variant = BtnVariant.Ghost, icon = Icons.Default.Receipt, small = true)
+                            Btn("Receipt", { receiptFor = p.str("id") }, variant = BtnVariant.Ghost, icon = Icons.Default.Receipt, small = true)
                             if (p.str("status") == "posted" && auth.can("payments.reverse")) {
                                 ReverseButton { reverse = p.str("id") }
                             }
@@ -708,6 +706,7 @@ private fun PaymentsTab(loan: Row, auth: AuthState) {
             }
         }
     }
+    receiptFor?.let { pid -> ReceiptDialog(pid, reprint = true, onClose = { receiptFor = null }) }
     reverse?.let { pid ->
         ConfirmDialog(
             "Reverse this payment?", { reverse = null }, { r -> PaymentsService.reverse(pid, r) },

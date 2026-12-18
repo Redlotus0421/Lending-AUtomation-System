@@ -26,7 +26,6 @@ import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.GppMaybe
 import androidx.compose.material.icons.filled.Print
-import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Undo
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -36,24 +35,21 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lendflow.app.app.AppState
 import com.lendflow.app.app.LocalRouter
 import com.lendflow.app.data.PaymentsService
 import com.lendflow.app.data.Row
-import com.lendflow.app.data.Supa
 import com.lendflow.app.data.bool
 import com.lendflow.app.data.has
 import com.lendflow.app.data.int
@@ -64,7 +60,11 @@ import com.lendflow.app.data.objs
 import com.lendflow.app.data.readable
 import com.lendflow.app.data.str
 import com.lendflow.app.data.strOrNull
+import com.lendflow.app.feature.payments.receipt.ReceiptCard
 import com.lendflow.app.feature.payments.receipt.ReceiptDialog
+import com.lendflow.app.feature.payments.receipt.ReceiptPrefs
+import com.lendflow.app.feature.payments.receipt.receiptPdfBytes
+import com.lendflow.app.feature.payments.receipt.rememberPaymentSlip
 import com.lendflow.app.ui.components.Btn
 import com.lendflow.app.ui.components.BtnVariant
 import com.lendflow.app.ui.components.ConfirmDialog
@@ -81,15 +81,13 @@ import com.lendflow.app.ui.components.card
 import com.lendflow.app.ui.components.isCompact
 import com.lendflow.app.ui.components.rememberDownloader
 import com.lendflow.app.ui.components.rememberLoad
-import com.lendflow.app.ui.components.rememberPdfViewer
+import com.lendflow.app.ui.components.saveToDownloads
 import com.lendflow.app.ui.components.widthClass
 import com.lendflow.app.ui.theme.LF
 import com.lendflow.app.util.Tone
 import com.lendflow.app.util.fmtDate
 import com.lendflow.app.util.fmtDateTime
-import com.lendflow.app.util.longDate
 import com.lendflow.app.util.peso
-import com.lendflow.app.util.printPdf
 import com.lendflow.app.util.titleCase
 import kotlinx.coroutines.launch
 
@@ -113,11 +111,9 @@ private fun PaymentDetail(p: Row) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val auth by AppState.state.collectAsState()
-    val pdf = rememberPdfViewer()
     val download = rememberDownloader()
     var reverseOpen by remember { mutableStateOf(false) }
     var thermalOpen by remember { mutableStateOf(false) }
-    var printBusy by remember { mutableStateOf(false) }
 
     val id = p.str("id")
     val receipt = p.receiptOf()
@@ -129,18 +125,14 @@ private fun PaymentDetail(p: Row) {
     val loanNo = p.obj("loans").str("loan_number")
     val pn = p.str("payment_number")
 
-    fun printReceipt() {
-        printBusy = true
-        scope.launch {
-            try {
-                val url = PaymentsService.receiptPdf(id, false).str("url")
-                val bytes = Supa.download(url)
-                printPdf(ctx, "Receipt ${receipt.str("receipt_number")}", bytes)
-            } catch (e: Exception) {
-                Toasts.error(e.readable())
-            } finally {
-                printBusy = false
-            }
+    // the same receipt as on Record payment and in Records, for printing and for the PDF
+    val slip = rememberPaymentSlip(id, reprint = true)
+    fun savePdf() {
+        val m = slip ?: return
+        try {
+            saveToDownloads(ctx, "Receipt ${m.docNo.ifBlank { pn }}.pdf", receiptPdfBytes(m, ReceiptPrefs.paper(ctx)).first, "application/pdf")
+        } catch (e: Exception) {
+            Toasts.error(e.readable())
         }
     }
     fun openProof() {
@@ -177,13 +169,8 @@ private fun PaymentDetail(p: Row) {
             }
             Spacer(Modifier.height(12.dp))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Btn("Print receipt", { printReceipt() }, variant = BtnVariant.Outline, icon = Icons.Default.Print, loading = printBusy, enabled = receipt != null)
-                Btn("Thermal receipt", { thermalOpen = true }, variant = BtnVariant.Outline, icon = Icons.Default.ReceiptLong, enabled = receipt != null)
-                Btn("Download PDF", {
-                    pdf.openUrl("Receipt ${receipt.str("receipt_number")}", "receipt-${receipt.str("receipt_number").ifBlank { pn }}.pdf") {
-                        PaymentsService.receiptPdf(id, true).str("url")
-                    }
-                }, variant = BtnVariant.Outline, icon = Icons.Default.Download, enabled = receipt != null)
+                Btn("Print receipt", { thermalOpen = true }, variant = BtnVariant.Outline, icon = Icons.Default.Print, enabled = receipt != null)
+                Btn("Download PDF", { savePdf() }, variant = BtnVariant.Outline, icon = Icons.Default.Download, enabled = slip != null)
                 if (auth.can("payments.reverse") && !reversed && !p.bool("is_migrated")) {
                     Btn("Reverse", { reverseOpen = true }, variant = BtnVariant.Outline, icon = Icons.Default.Undo)
                 }
@@ -250,7 +237,8 @@ private fun PaymentDetail(p: Row) {
         }
         val receiptBox: @Composable () -> Unit = {
             if (receipt != null) {
-                Box(Modifier.fillMaxWidth().card().padding(24.dp)) { ReceiptView(r, receipt.bool("is_void")) }
+                // the receipt as it was issued: the same one as on Record payment and in Records
+                Column(Modifier.fillMaxWidth().card().padding(16.dp)) { ReceiptCard(id, reprint = true, onClose = null) }
             } else {
                 Panel(title = "Receipt") { Text("No receipt was issued for this payment.", fontSize = 14.sp, color = LF.MutedForeground) }
             }
@@ -330,84 +318,6 @@ private fun AllocationTable(p: Row, allocations: List<Row>) {
                 LF.Slate50,
             )
         }
-    }
-}
-
-/** The formal receipt shown beside the payment (ReceiptView on the web). */
-@Composable
-private fun ReceiptView(r: Row, isVoid: Boolean) {
-    val c = r.obj("company")
-    Box {
-        Column {
-            Box(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(50)).background(LF.Navy))
-            Column(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalAlignment = Alignment.End) {
-                Text(c.strOrNull("legal_name")?.ifBlank { null } ?: c.str("name"), fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = LF.Navy, textAlign = TextAlign.End)
-                c.strOrNull("address")?.ifBlank { null }?.let { Text(it, fontSize = 12.sp, color = LF.Slate500, textAlign = TextAlign.End) }
-                listOfNotNull(c.strOrNull("phone")?.ifBlank { null }, c.strOrNull("email")?.ifBlank { null }).takeIf { it.isNotEmpty() }?.let {
-                    Text(it.joinToString(" · "), fontSize = 12.sp, color = LF.Slate500, textAlign = TextAlign.End)
-                }
-                c.strOrNull("tin")?.ifBlank { null }?.let { Text("TIN $it", fontSize = 12.sp, color = LF.Slate500) }
-            }
-            Row(Modifier.fillMaxWidth().padding(top = 20.dp), verticalAlignment = Alignment.Bottom) {
-                Column(Modifier.weight(1f)) {
-                    Text("PAYMENT RECEIPT", fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                    Text("Issued ${fmtDateTime(r.strOrNull("issued_at"))}", fontSize = 12.sp, color = LF.Slate500)
-                }
-                Text("No. ${r.str("receipt_number")}", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = LF.Red600)
-            }
-            HorizontalDivider(Modifier.padding(top = 12.dp), color = LF.Border)
-            val inst = r.objs("installments")
-            val lines = listOf(
-                Triple("Received from", r.strOrNull("borrower_name"), true),
-                Triple("Borrower code", r.strOrNull("borrower_code"), false),
-                Triple("Loan reference", r.strOrNull("loan_number"), false),
-                Triple("Payment date", longDate(r.strOrNull("payment_date")), false),
-                Triple("Method", titleCase(r.strOrNull("method")), false),
-                Triple("Reference", r.strOrNull("reference_no"), false),
-                Triple("Installment(s)", if (inst.isNotEmpty()) inst.joinToString(", ") { "#${it.str("installment_no")}" } else null, false),
-                Triple("Payment type", if (r.str("payment_type") == "settlement") "Early full settlement" else null, true),
-            ).filter { !it.second.isNullOrBlank() }
-            Column(Modifier.padding(top = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                lines.forEach { (l, v, b) -> RLine(l, v!!, bold = b) }
-            }
-            Row(Modifier.fillMaxWidth().padding(top = 16.dp).clip(RoundedCornerShape(8.dp)).background(LF.Slate100).padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("AMOUNT RECEIVED", Modifier.weight(1f), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = LF.Navy, letterSpacing = 0.5.sp)
-                Text(peso(r.num("amount")), fontSize = 20.sp, fontWeight = FontWeight.Bold)
-            }
-            Text("ALLOCATION", Modifier.padding(top = 16.dp), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = LF.Navy, letterSpacing = 0.5.sp)
-            Column(Modifier.padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                RLine("Principal", peso(r.num("principal_paid")))
-                RLine("Interest", peso(r.num("interest_paid")))
-                RLine("Charges", peso(r.num("charges_paid")))
-                RLine("Penalties", peso(r.num("penalty_paid")))
-                if (r.num("interest_rebated") > 0) RLine("Unearned interest rebated", peso(r.num("interest_rebated")))
-                HorizontalDivider(color = LF.Border)
-                RLine("Remaining loan balance", peso(r.num("remaining_balance")), bold = true, strongLabel = true)
-                RLine("Outstanding principal", peso(r.num("outstanding_principal")))
-            }
-            Row(Modifier.fillMaxWidth().padding(top = 32.dp), horizontalArrangement = Arrangement.End) {
-                Column(Modifier.width(192.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    HorizontalDivider(color = LF.Foreground)
-                    Text(r.strOrNull("collector_name")?.ifBlank { null } ?: r.str("recorded_by"), Modifier.padding(top = 4.dp), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
-                    Text("Received by", fontSize = 11.sp, color = LF.Slate500)
-                }
-            }
-            r.strOrNull("footer_note")?.ifBlank { null }?.let { Text(it, Modifier.padding(top = 24.dp), fontSize = 11.sp, color = LF.Slate500, lineHeight = 16.sp) }
-            Text("Payment ${r.str("payment_number")}", Modifier.padding(top = 8.dp), fontSize = 10.sp, color = LF.Slate400)
-        }
-        if (isVoid) {
-            Box(Modifier.matchParentSize(), contentAlignment = Alignment.Center) {
-                Text("VOID", Modifier.rotate(-25f), fontSize = 96.sp, fontWeight = FontWeight.Black, color = LF.Red500.copy(alpha = 0.15f), letterSpacing = 8.sp)
-            }
-        }
-    }
-}
-
-@Composable
-private fun RLine(label: String, value: String, bold: Boolean = false, strongLabel: Boolean = false) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-        Text(label, fontSize = 13.sp, color = if (strongLabel) LF.Foreground else LF.Slate500, fontWeight = if (strongLabel) FontWeight.SemiBold else FontWeight.Normal)
-        Text(value, Modifier.weight(1f), fontSize = 13.sp, fontWeight = if (bold) FontWeight.SemiBold else FontWeight.Normal, textAlign = TextAlign.End)
     }
 }
 

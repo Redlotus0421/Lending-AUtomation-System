@@ -3,7 +3,7 @@
 //     the OS print dialog — AirPrint, Android's print service, or a printer app such as RawBT.
 //  2. Bluetooth (Chrome / Edge on Android, Windows, macOS, ChromeOS): ESC/POS bytes written straight
 //     to a BLE thermal printer through Web Bluetooth. Safari on iOS does not offer Web Bluetooth.
-import { ascii, receiptLines, type PaperWidth, type Slip } from './model'
+import { ascii, columnsFor, receiptLines, type PaperWidth, type Slip } from './model'
 import { receiptHtml } from './html'
 
 const PAPER_KEY = 'lendflow.receipt.paper'
@@ -20,6 +20,40 @@ export function printReceipt(m: Slip, paper: PaperWidth) {
   w.document.write(receiptHtml(m, paper, { autoPrint: true }))
   w.document.close()
   w.focus()
+}
+
+/**
+ * The same receipt as a PDF file: one page as wide as the roll, the same lines as the thermal printout
+ * in a monospace face. Used wherever a receipt is downloaded, so a saved copy looks like the printed one.
+ */
+export async function downloadReceiptPdf(s: Slip, paper: PaperWidth) {
+  (await receiptPdf(s, paper)).save(`Receipt ${s.docNo || 'copy'}.pdf`)
+}
+
+/** The PDF document behind downloadReceiptPdf. */
+export async function receiptPdf(s: Slip, paper: PaperWidth) {
+  const { jsPDF } = await import('jspdf')
+  const lines = receiptLines(s, paper)
+  // printable width: ~48mm on 58mm rolls, ~72mm on 80mm rolls
+  const bodyMm = paper === 58 ? 48 : 72
+  const left = (paper - bodyMm) / 2
+  const MM_PER_PT = 25.4 / 72
+  // Courier: every character is 0.6 of the font size wide
+  const size = bodyMm / columnsFor(paper) / 0.6 / MM_PER_PT
+  const lineMm = size * 1.35 * MM_PER_PT
+  const heightOf = (big?: boolean) => (big ? lineMm * 1.9 : lineMm)
+  const height = Math.max(8 + lines.reduce((a, l) => a + heightOf(l.big), 0), paper + 1)
+  const doc = new jsPDF({ unit: 'mm', format: [paper, height], orientation: 'portrait' })
+  let y = 3
+  for (const l of lines) {
+    y += heightOf(l.big)
+    doc.setFont('courier', l.bold ? 'bold' : 'normal')
+    doc.setFontSize(l.big ? size * 2 : size)
+    const t = ascii(l.text)
+    if (l.align === 'center') doc.text(t, paper / 2, y, { align: 'center' })
+    else doc.text(t, left, y)
+  }
+  return doc
 }
 
 // ---------------------------------------------------------------------------
