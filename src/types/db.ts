@@ -245,6 +245,9 @@ export interface Loan {
   loan_type?: LoanType
   /** made without the borrower's co-maker (no co-maker signer in the agreement) */
   without_co_maker?: boolean
+  /** written on the agreement form (null = none / the lender's city) */
+  collateral?: string | null
+  loan_place?: string | null
   /** brought in from manual records (released before LendFlow) */
   is_migrated?: boolean
   migration_as_of?: string | null
@@ -466,6 +469,45 @@ export interface Receipt {
   data: Record<string, any>
   pdf_path: string | null
   is_void: boolean
+  /** set when the payment was collected together with the borrower's other loans: the one receipt for all of them */
+  collection?: { id: string; data: Record<string, any>; voided: string[] } | null
+}
+
+/** One payable loan of a borrower, as quoted for a collection (get_collection_quote). */
+export interface CollectionLoan {
+  loan_id: string
+  loan_number: string
+  loan_type: string
+  status: LoanStatus
+  /** "Loan 1", "Loan 2", "Cash advance" */
+  label: string
+  total_outstanding: Money
+  projected_penalty: Money
+  /** total_outstanding plus the late penalties that posting would add */
+  balance: Money
+  due_kind: 'overdue' | 'today' | 'upcoming' | 'none'
+  due_date: string | null
+  due_amount: Money
+}
+
+export interface CollectionQuote {
+  borrower_id: string
+  borrower_name: string
+  borrower_code: string | null
+  as_of: string
+  loans: CollectionLoan[]
+}
+
+/** Result of record_collection: one payment per loan, posted together. */
+export interface CollectionResult {
+  collection_id: string
+  borrower_id: string
+  payment_date: string
+  total_amount: Money
+  atm_withdrawal: Money | null
+  cash_returned: Money | null
+  payments: (PaymentResult & { loan_id: string; loan_number: string; label: string | null })[]
+  duplicate: boolean
 }
 
 export interface AgreementTemplate {

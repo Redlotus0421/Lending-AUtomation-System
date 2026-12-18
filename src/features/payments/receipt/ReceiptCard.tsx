@@ -13,7 +13,7 @@ import { ErrorState, Spinner } from '@/components/common'
 import { paymentsService } from '@/services/payments'
 import { errorMessage } from '@/lib/errors'
 import { cn } from '@/lib/utils'
-import { buildReceiptModel, type PaperWidth } from './model'
+import { buildCollectionReceiptModel, buildReceiptModel, type PaperWidth } from './model'
 import { receiptBodyHtml, RECEIPT_CSS } from './html'
 import { bluetoothSupported, connectedPrinterName, printReceipt, printReceiptBluetooth, savedPaper, savePaper } from './print'
 
@@ -26,7 +26,11 @@ export function ReceiptCard({ paymentId, reprint = false, onClose, className }: 
   const q = useQuery({ queryKey: ['payments', 'receipt', paymentId], queryFn: () => paymentsService.receipt(paymentId) })
   const [paper, setPaper] = useState<PaperWidth>(savedPaper)
   const [btBusy, setBtBusy] = useState(false)
-  const model = useMemo(() => q.data ? buildReceiptModel(q.data.data, { isVoid: q.data.is_void, reprint }) : null, [q.data, reprint])
+  const model = useMemo(() => {
+    if (!q.data) return null
+    const c = q.data.collection
+    return c ? buildCollectionReceiptModel(c.data, { voided: c.voided, reprint }) : buildReceiptModel(q.data.data, { isVoid: q.data.is_void, reprint })
+  }, [q.data, reprint])
   const bt = bluetoothSupported()
 
   const choosePaper = (w: PaperWidth) => { setPaper(w); savePaper(w) }

@@ -88,7 +88,7 @@ describe('onboarding', () => {
     const products = await q(owner, `select code from public.loan_products order by code`)
     expect(products.map((p: any) => p.code)).toContain('PERSONAL')
     const tpl = await q(owner, `select t.name, v.version_no from public.loan_agreement_templates t join public.loan_agreement_template_versions v on v.id = t.current_version_id`)
-    expect(tpl).toHaveLength(1)
+    expect(tpl.map((t: any) => t.name).sort()).toEqual(['Personal Loan Agreement Form', 'Standard Loan Agreement'])
     const access = await rpc<any>(collector, 'my_access')
     expect(access.role).toBe('collector')
     expect(access.permissions).toContain('payments.record')

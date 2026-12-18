@@ -114,6 +114,16 @@ Business logic is **not** in React components:
   SHA-256 (compare-and-set). Retries are idempotent; a committed signature survives closing the browser or losing the
   connection, and a "Rebuild signed PDF" action recovers an interrupted finalization. The final PDF includes an
   Electronic Signature Certificate page.
+- **Personal Loan Agreement Form:** the default template of every account (template setting `layout: personal_form`).
+  Page 1 is the one-page form, drawn by `_shared/pdf/personalForm.ts` at the positions of the original document with the
+  borrower, lender, date, place, amount, final repayment date, a one-line schedule summary and the collateral written on its
+  lines; the borrower, lender and co-maker signatures are embedded on the form's own signature lines. The template body
+  (loan details, repayment schedule, late payment terms) prints on the pages after it. `loans.collateral` and
+  `loans.loan_place` are saved by `set_loan_agreement_details` (or through `agreement-generate`) until someone signs.
+- **Collections:** a borrower with several loans pays them at the same time. `get_collection_quote` lists every payable loan
+  with what is due; `record_collection` posts one payment per chosen loan in one transaction through the same payment engine
+  and keeps what belongs to the whole collection (`payment_collections`: ATM withdrawal, total deducted, cash returned, one
+  receipt snapshot that lists each loan). All or nothing; idempotent; reversing one payment leaves the others posted.
 - **Amendments:** a signed agreement can never be overwritten; rescheduling creates an amendment snapshot and a new
   agreement version with its own signing process.
 

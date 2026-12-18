@@ -60,7 +60,9 @@ export const agreementsService = {
   async events(agreementId: string): Promise<AgreementEvent[]> {
     return must(await supabase.from('agreement_audit_events').select('*').eq('agreement_id', agreementId).order('created_at')) as AgreementEvent[]
   },
-  generate: (loanId: string) => invoke<{ id: string; agreement_number: string; status: string; missing_placeholders: string[] }>('agreement-generate', { loan_id: loanId }),
+  /** `details` (the collateral and the place of the loan, printed on the agreement form) are saved on the loan before the PDF is made. */
+  generate: (loanId: string, details?: { collateral?: string | null; loan_place?: string | null }) =>
+    invoke<{ id: string; agreement_number: string; status: string; missing_placeholders: string[] }>('agreement-generate', { loan_id: loanId, ...(details ? { details } : {}) }),
   void: (id: string, reason: string) => rpc('agreement_void', { p_agreement_id: id, p_reason: reason }),
   createLink: (agreementId: string, role: string, signerName?: string, contact?: string, expiryHours?: number) =>
     rpc<{ session_id: string; token: string; expires_at: string; verification_method: string; signer_name: string }>('signing_session_create', {

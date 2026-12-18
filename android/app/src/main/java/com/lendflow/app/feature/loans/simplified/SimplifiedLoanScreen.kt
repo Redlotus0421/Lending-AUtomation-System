@@ -201,6 +201,14 @@ internal class SimplifiedState(initial: JsonObject?, typeParam: String?, borrowe
     var collectionDate by mutableStateOf(initial.strOrNull("collectionDate"))
     /** existing borrower: make this loan with their co-maker on file */
     var includeCoMaker by mutableStateOf(initial.boolOrNull("includeCoMaker") ?: false) // always the lender's choice, so never assumed
+    /** written on the agreement form; they are not loan terms, so changing them only remakes the agreement */
+    var collateral by mutableStateOf(initial.strOrNull("collateral") ?: "")
+    var loanPlace by mutableStateOf(initial.strOrNull("loanPlace") ?: "")
+    /** the collateral and place the current agreement was made with (null = nothing typed yet) */
+    var savedDetails by mutableStateOf(initial.strOrNull("savedDetails"))
+    val details: Map<String, String> get() = mapOf("collateral" to collateral.trim(), "loan_place" to loanPlace.trim())
+    val detailsKey: String get() = collateral.trim() + "\u0001" + loanPlace.trim()
+    val detailsDirty: Boolean get() = detailsKey != (savedDetails ?: "\u0001")
     var principal by mutableStateOf(initial.strOrNull("principal") ?: "")
     var term by mutableStateOf(initial.strOrNull("term") ?: defaultTerm)
     var rate by mutableStateOf(initial.strOrNull("rate") ?: defaultRate)
@@ -220,6 +228,7 @@ internal class SimplifiedState(initial: JsonObject?, typeParam: String?, borrowe
     fun toJson(): JsonObject = jsonOf(
         "v" to 1, "step" to step, "type" to type, "borrower" to borrower.toJson(), "borrowerId" to borrowerId, "mode" to mode, "quickCa" to quickCa, "pick" to pick, "renewIds" to renewIds,
         "loanType" to loanType, "collectionDate" to collectionDate, "includeCoMaker" to includeCoMaker,
+        "collateral" to collateral, "loanPlace" to loanPlace, "savedDetails" to savedDetails,
         "principal" to principal, "term" to term, "rate" to rate, "frequency" to frequency, "payDays" to payDays, "firstDue" to firstDue,
         "createdBorrowerId" to createdBorrowerId, "uploadsDone" to uploadsDone, "created" to created, "agreementId" to agreementId,
         "requestKey" to requestKey, "savedInput" to savedInput, "savedBorrower" to savedBorrower,
@@ -328,6 +337,9 @@ fun SimplifiedLoanScreen(type: String?, borrowerId: String?, resume: String? = n
                 s.loanType = d.strOrNull("loan_type") ?: "installment"
                 if (s.loanType == "cash_advance") s.collectionDate = d.strOrNull("first_due_date")
                 s.includeCoMaker = d.boolOrNull("include_co_maker") ?: true
+                s.collateral = d.strOrNull("collateral") ?: ""
+                s.loanPlace = d.strOrNull("loan_place") ?: ""
+                s.savedDetails = s.detailsKey
                 s.principal = numText(d.num("principal"))
                 s.term = (d.intOrNull("term_months") ?: d.int("term_count")).toString()
                 s.rate = numText(d.num("interest_rate"))
@@ -391,6 +403,9 @@ fun SimplifiedLoanScreen(type: String?, borrowerId: String?, resume: String? = n
         s.loanType = "installment"
         s.collectionDate = null
         s.includeCoMaker = false
+        s.collateral = ""
+        s.loanPlace = ""
+        s.savedDetails = null
         s.principal = ""
         s.term = defaultTerm
         s.rate = defaultRate
@@ -467,7 +482,7 @@ fun SimplifiedLoanScreen(type: String?, borrowerId: String?, resume: String? = n
         if (resumeFix && inputJson != null) { s.savedInput = inputJson; resumeFix = false }
     }
     val borrowerJson = s.borrower.toJson().toString()
-    val dirty = createdId != null && (inputJson != s.savedInput || (curType == "new" && s.savedBorrower != null && borrowerJson != s.savedBorrower))
+    val dirty = createdId != null && (inputJson != s.savedInput || s.detailsDirty || (curType == "new" && s.savedBorrower != null && borrowerJson != s.savedBorrower))
 
     // Any step can be reached from a restored draft: send it to the nearest step whose data exists.
     LaunchedEffect(s.step, curType, s.created, s.borrowerId, s.mode, input != null, locked, resuming) {
@@ -551,10 +566,12 @@ fun SimplifiedLoanScreen(type: String?, borrowerId: String?, resume: String? = n
                 s.agreementId = null
                 regenerate = true
             }
-            // 3. generate the agreement preview from the existing template
-            if (regenerate || s.agreementId == null) {
-                val a = AgreementsService.generate(loan!!.str("id"))
+            // 3. generate the agreement preview from the existing template (the collateral and place are saved with it)
+            if (regenerate || s.agreementId == null || s.detailsDirty) {
+                val key = s.detailsKey
+                val a = AgreementsService.generate(loan!!.str("id"), s.details)
                 s.agreementId = a.str("id")
+                s.savedDetails = key
             }
             loanQ.reload()
             go("agreement")

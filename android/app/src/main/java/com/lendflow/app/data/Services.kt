@@ -284,6 +284,12 @@ object PaymentsService {
     /** p: loan_id, amount, payment_date, method, method_detail?, reference_no?, proof_path?, notes?, payment_type?,
      *  installment_id?, received_by?, atm_withdrawal?, idempotency_key */
     suspend fun record(p: Map<String, Any?>): Row = Supa.rpcObj("record_payment", mapOf("p" to p))
+    /** Every payable loan of the borrower with the amount due on the date (default: today): { borrower_id, borrower_name, as_of, loans[] } */
+    suspend fun collectionQuote(borrowerId: String, asOf: String? = null): Row =
+        Supa.rpcObj("get_collection_quote", mapOf("p_borrower_id" to borrowerId, "p_as_of" to asOf))
+    /** Several loans of one borrower paid at the same time.
+     *  p: items[{ loan_id, amount }], payment_date, method, reference_no?, notes?, received_by?, atm_withdrawal?, idempotency_key */
+    suspend fun recordCollection(p: Map<String, Any?>): Row = Supa.rpcObj("record_collection", mapOf("p" to p))
     suspend fun reverse(id: String, reason: String): Row = Supa.rpcObj("reverse_payment", mapOf("p_payment_id" to id, "p_reason" to reason))
     suspend fun uploadProof(orgId: String, loanId: String, file: PickedFile): String {
         val path = "$orgId/$loanId/${safeFileName(file.name)}"
@@ -294,7 +300,16 @@ object PaymentsService {
     /** { url, receipt_number } */
     suspend fun receiptPdf(paymentId: String, download: Boolean = false): Row =
         Supa.invokeObj("receipt-pdf", mapOf("payment_id" to paymentId, "download" to download))
-    suspend fun receipt(paymentId: String): Row? = Supa.from("payment_receipts").select("*").eq("payment_id", paymentId).maybeSingle()
+    /** The receipt of a payment. When it was collected together with the borrower's other loans, `collection`
+     *  ({ id, data, voided[] }) carries the one receipt that lists them all. */
+    suspend fun receipt(paymentId: String): Row? {
+        val r = Supa.from("payment_receipts").select("*").eq("payment_id", paymentId).maybeSingle() ?: return null
+        val collectionId = r.obj("data").strOrNull("collection_id") ?: return r
+        val c = Supa.from("payment_collections").select("id, data, loan_payments(id, status)").eq("id", collectionId).maybeSingle() ?: return r
+        val data = c.obj("data") ?: return r
+        val voided = c.objs("loan_payments").filter { it.str("status") == "reversed" }.map { it.str("id") }
+        return r.with("collection", jsonOf("id" to c.str("id"), "data" to data, "voided" to voided))
+    }
 
     suspend fun list(from: String? = null, to: String? = null, method: String? = null, status: String? = null, search: String? = null, collectorId: String? = null, page: Int = 0, pageSize: Int = 25): Supa.Page {
         val q = Supa.from("loan_payments")
@@ -461,7 +476,9 @@ object AgreementsService {
     suspend fun signatures(agreementId: String): List<Row> = Supa.from("agreement_signatures").select("*").eq("agreement_id", agreementId).order("signed_at").get()
     suspend fun events(agreementId: String): List<Row> = Supa.from("agreement_audit_events").select("*").eq("agreement_id", agreementId).order("created_at").get()
     /** { id, agreement_number, status, missing_placeholders[] } */
-    suspend fun generate(loanId: String): Row = Supa.invokeObj("agreement-generate", mapOf("loan_id" to loanId))
+    /** details (collateral, loan_place: printed on the agreement form) are saved on the loan before the PDF is made. */
+    suspend fun generate(loanId: String, details: Map<String, String>? = null): Row =
+        Supa.invokeObj("agreement-generate", if (details != null) mapOf("loan_id" to loanId, "details" to details) else mapOf("loan_id" to loanId))
     suspend fun void(id: String, reason: String) = Supa.rpc("agreement_void", mapOf("p_agreement_id" to id, "p_reason" to reason))
     /** { session_id, token, expires_at, verification_method, signer_name } */
     suspend fun createLink(agreementId: String, role: String, signerName: String? = null, contact: String? = null, expiryHours: Int? = null): Row =

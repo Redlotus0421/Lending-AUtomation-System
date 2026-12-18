@@ -20,21 +20,31 @@ export function receiptBodyHtml(m: ReceiptModel): string {
     ${m.reprintedAt ? `<div class="c s">REPRINT ${esc(m.reprintedAt)}</div>` : ''}
     <hr>
     ${row('Receipt No.', m.receiptNo, 'b')}
-    ${row('Payment No.', m.paymentNo)}
+    ${m.paymentNo ? row('Payment No.', m.paymentNo) : ''}
     ${row('Date', `${fmtDate(m.date)}${m.time ? ` ${m.time}` : ''}`)}
     ${row('Borrower', m.borrower, 'b')}
     ${m.borrowerCode ? row('Borrower code', m.borrowerCode) : ''}
-    ${row('Loan', m.loanNo)}
+    ${m.loanNo ? row('Loan', m.loanNo) : ''}
     ${m.dueDates.map((d) => row(`Due date #${d.no}`, fmtDate(d.date))).join('')}
     ${row('Method', m.method)}
     ${m.reference ? row('Reference', m.reference) : ''}
     <hr>
-    ${m.atm
+    ${m.loans ? `
+      ${m.atm ? `${row('ATM Withdrawal', peso(m.atm.withdrawal))}<hr>` : ''}
+      ${m.loans.map((l) => `${row(l.label, l.isVoid ? 'VOID' : peso(l.amount), 'b')}
+        ${l.loanNo ? `<div class="sub s">${esc(l.loanNo)}</div>` : ''}
+        ${l.isVoid ? '<div class="sub s">Payment reversed</div>' : l.remaining <= 0 ? '<div class="sub s">Fully paid</div>' : row('Balance', peso(l.remaining), 'sub s')}`).join('')}
+      <hr>
+      ${row(m.atm ? 'Total Deducted' : 'Total Paid', peso(m.amount), 'b big2')}
+      ${m.atm ? row('Remaining Amount', peso(m.atm.cashReturned), 'b big2') : ''}
+      <hr>
+      ${m.status ? row('Status', m.status) : ''}`
+    : `${m.atm
       ? `${row('ATM Withdrawal', peso(m.atm.withdrawal))}${row('Loan Payment', peso(m.atm.payment))}<hr>${row('Cash Returned', peso(m.atm.cashReturned), 'b big2')}`
       : row('Amount Paid', peso(m.amount), 'b big2')}
     <hr>
     ${row('Remaining Balance', peso(m.remaining), 'b')}
-    ${row('Status', m.status)}
+    ${row('Status', m.status)}`}
     ${m.receivedBy ? row('Received by', m.receivedBy) : ''}
     ${m.footer ? `<div class="c s note">${esc(m.footer)}</div>` : ''}
     <div class="c s note">Thank you!</div>
@@ -50,6 +60,7 @@ export const RECEIPT_CSS = `
   .r .row{display:flex;justify-content:space-between;gap:.6em}
   .r .row span:first-child{flex-shrink:0}.r .row span:last-child{text-align:right;word-break:break-word}
   .r .note{margin-top:.6em}
+  .r .sub{padding-left:.7em}
 `
 
 export function receiptHtml(m: ReceiptModel, paper: PaperWidth, opts: { autoPrint?: boolean } = {}): string {

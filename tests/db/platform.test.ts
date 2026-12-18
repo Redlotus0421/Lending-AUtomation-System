@@ -49,8 +49,10 @@ describe('platform super admin', () => {
   it('creates a ready-to-use lender account with owner, permissions, products and template', async () => {
     const products = await q(ownerA, 'select name from public.loan_products')
     expect(products.length).toBe(4)
-    const templates = await q(ownerA, 'select name from public.loan_agreement_templates')
-    expect(templates.length).toBe(1)
+    // the earlier agreement and the Personal Loan Agreement Form, which is the default
+    const templates = await q(ownerA, 'select name from public.loan_agreement_templates where is_default')
+    expect(templates).toEqual([{ name: 'Personal Loan Agreement Form' }])
+    expect((await q(ownerA, 'select name from public.loan_agreement_templates')).length).toBe(2)
     const org = await q(ownerA, 'select name, created_by from public.organizations')
     expect(org).toEqual([{ name: 'Alpha Lending', created_by: superAdmin }])
     const preview = await rpc(ownerA, 'preview_loan', { p: JSON.stringify({

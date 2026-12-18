@@ -10,7 +10,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { AgreementStatusBadge, EmptyState, NativeSelect, Panel, Pill, Spinner } from '@/components/common'
+import { AgreementStatusBadge, EmptyState, Field, NativeSelect, Panel, Pill, Spinner } from '@/components/common'
 import { ConfirmDialog } from '@/components/common/ConfirmDialog'
 import { PdfViewer } from '@/components/common/PdfViewer'
 import { QrCode } from '@/components/common/QrCode'
@@ -27,7 +27,10 @@ const OPEN = ['pending_signatures', 'partially_signed']
 
 export function AgreementPanel({ loan }: { loan: LoanView }) {
   const qc = useQueryClient()
-  const { can } = useAuth()
+  const { can, organization } = useAuth()
+  // written on the agreement form; they can be changed until someone signs
+  const [collateral, setCollateral] = useState(loan.collateral ?? '')
+  const [place, setPlace] = useState(loan.loan_place ?? '')
   const agreements = useQuery({ queryKey: ['loan', loan.id, 'agreements'], queryFn: () => agreementsService.forLoan(loan.id) })
   const list = agreements.data ?? []
   const current = list.find((a) => a.status !== 'superseded' && a.status !== 'voided' && a.status !== 'failed') ?? list[0]
@@ -41,7 +44,7 @@ export function AgreementPanel({ loan }: { loan: LoanView }) {
   }
 
   const generate = useMutation({
-    mutationFn: () => agreementsService.generate(loan.id),
+    mutationFn: () => agreementsService.generate(loan.id, detailsEditable ? { collateral, loan_place: place } : undefined),
     onSuccess: (r) => {
       toast.success(`Agreement ${r.agreement_number} generated`)
       if (r.missing_placeholders?.length) toast.warning(`Unknown placeholders left in template: ${r.missing_placeholders.join(', ')}`)
@@ -53,6 +56,17 @@ export function AgreementPanel({ loan }: { loan: LoanView }) {
 
   const canGenerateStatus = ['draft', 'pending_review', 'approved', 'awaiting_borrower_signature', 'awaiting_lender_signature'].includes(loan.status)
   const hasSigned = !!current && current.current_signature_count > 0
+  const detailsEditable = canGenerateStatus && !hasSigned
+  const detailFields = detailsEditable && can('agreements.generate') && (
+    <div className="grid w-full gap-3 text-left sm:grid-cols-2">
+      <Field label="Collateral" hint="Leave blank if there is none.">
+        <Input className="h-10" autoComplete="off" maxLength={200} placeholder="e.g. ATM card" value={collateral} onChange={(e) => setCollateral(e.target.value)} />
+      </Field>
+      <Field label="Place where loan is made" hint={organization?.city ? `Leave blank to use ${organization.city}.` : undefined}>
+        <Input className="h-10" autoComplete="off" maxLength={120} placeholder={organization?.city || 'City or town'} value={place} onChange={(e) => setPlace(e.target.value)} />
+      </Field>
+    </div>
+  )
   const generateDisabled = !can('agreements.generate') || generate.isPending ||
     (!canGenerateStatus && !(['active', 'defaulted'].includes(loan.status)))
 
@@ -64,7 +78,10 @@ export function AgreementPanel({ loan }: { loan: LoanView }) {
         <EmptyState icon={<FileSignature />} title={loan.is_migrated ? 'Signed before LendFlow' : 'No agreement generated yet'}
           description={canGenerateStatus ? 'Generate the agreement PDF from the selected template. Borrower details, loan terms, today’s date and the full schedule are filled in automatically.' : loan.is_migrated ? "This loan was released on paper. Keep a photo or scan of the signed agreement in the borrower's Documents." : 'Agreements can be generated while the loan is in draft, review or approved status.'}
           action={can('agreements.generate') && canGenerateStatus && (
-            <Button onClick={() => generate.mutate()} disabled={generate.isPending}>{generate.isPending ? <Spinner /> : <FileSignature />} Generate agreement</Button>
+            <div className="flex w-full max-w-lg flex-col items-center gap-4">
+              {detailFields}
+              <Button onClick={() => generate.mutate()} disabled={generate.isPending}>{generate.isPending ? <Spinner /> : <FileSignature />} Generate agreement</Button>
+            </div>
           )} />
       </Panel>
     )
@@ -85,6 +102,12 @@ export function AgreementPanel({ loan }: { loan: LoanView }) {
       )}
       {shown && <AgreementDetail agreement={shown} loan={loan} isCurrent={shown.id === current.id} onChanged={invalidate} />}
 
+      {shown?.id === current.id && detailFields && (
+        <div className="max-w-xl rounded-xl border bg-slate-50/70 p-3">
+          <p className="mb-2 text-xs text-muted-foreground">Printed on the agreement form. Change them here, then regenerate the agreement.</p>
+          {detailFields}
+        </div>
+      )}
       {shown?.id === current.id && (
         <div className="flex flex-wrap gap-2">
           {canGenerateStatus && can('agreements.generate') && !hasSigned && (

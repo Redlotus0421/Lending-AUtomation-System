@@ -58,6 +58,7 @@ import com.lendflow.app.data.objs
 import com.lendflow.app.data.str
 import com.lendflow.app.data.strOrNull
 import com.lendflow.app.data.with
+import com.lendflow.app.data.without
 import com.lendflow.app.ui.components.Btn
 import com.lendflow.app.ui.components.BtnVariant
 import com.lendflow.app.ui.components.ErrorState
@@ -314,6 +315,12 @@ fun TemplateEditor(id: String, embedded: Boolean = false, onSaved: ((String) -> 
                             },
                         )
                         Field("Footer text") { TextInput(settings.str("footer_text"), { settings = settings.with("footer_text", it) }) }
+                        Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).border(1.dp, LF.Border, RoundedCornerShape(8.dp)).padding(horizontal = 12.dp, vertical = 4.dp)) {
+                            SwitchRow(settings.str("layout") == "personal_form",
+                                { on -> settings = if (on) settings.with("layout", "personal_form") else settings.without("layout") },
+                                "Page 1 is the Personal Loan Agreement Form",
+                                description = "The one-page form with the borrower, lender, date, place, amount, schedule, collateral and the three signature lines. The agreement body below prints on the pages after it, and the signatures go on the form.")
+                        }
                     }
                 }
                 Panel(title = "Agreement body", description = "Use ## for section headings, **bold**, numbered lists (1.) and bullets (-). Tap a placeholder to insert it at the cursor.") {

@@ -70,6 +70,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lendflow.app.data.EmptyRow
 import com.lendflow.app.data.PaymentsService
+import com.lendflow.app.data.strings
 import com.lendflow.app.data.Row
 import com.lendflow.app.data.bool
 import com.lendflow.app.data.obj
@@ -129,7 +130,14 @@ private fun ColumnScope.ReceiptCardBody(q: Loadable<Row?>, reprint: Boolean, onC
     var pickerOpen by remember { mutableStateOf(false) }
     var saved by remember { mutableStateOf(ReceiptPrefs.printer(ctx)) }
     val receipt = q.data
-    val model = remember(receipt, reprint) { receipt?.let { buildReceiptModel(it.obj("data") ?: EmptyRow, it.bool("is_void"), reprint) } }
+    val model = remember(receipt, reprint) {
+        receipt?.let { r ->
+            // collected together with the borrower's other loans: the receipt is the one that lists them all
+            val c = r.obj("collection")
+            if (c != null) buildCollectionReceiptModel(c.obj("data") ?: EmptyRow, c.strings("voided"), reprint)
+            else buildReceiptModel(r.obj("data") ?: EmptyRow, r.bool("is_void"), reprint)
+        }
+    }
     val bt = remember { Bt.adapter(ctx) != null }
     val gate = rememberBluetoothGate()
 
@@ -248,27 +256,47 @@ fun ReceiptPreview(m: ReceiptModel, paper: Int) {
             m.reprintedAt?.let { RCenter("REPRINT $it", small = true) }
             RRule()
             RRow("Receipt No.", m.receiptNo, bold = true)
-            RRow("Payment No.", m.paymentNo)
+            if (m.paymentNo.isNotEmpty()) RRow("Payment No.", m.paymentNo)
             RRow("Date", "${fmtDate(m.date)}${m.time?.let { " $it" } ?: ""}")
             RRow("Borrower", m.borrower, bold = true)
             m.borrowerCode?.let { RRow("Borrower code", it) }
-            RRow("Loan", m.loanNo)
+            if (m.loanNo.isNotEmpty()) RRow("Loan", m.loanNo)
             m.dueDates.forEach { RRow("Due date #${it.no}", fmtDate(it.date)) }
             RRow("Method", m.method)
             m.reference?.let { RRow("Reference", it) }
             RRule()
             val atm = m.atm
-            if (atm != null) {
-                RRow("ATM Withdrawal", peso(atm.withdrawal))
-                RRow("Loan Payment", peso(atm.payment))
+            val loans = m.loans
+            if (loans != null) {
+                // several loans collected at once: the withdrawal, each loan, the total deducted, the amount handed back
+                if (atm != null) { RRow("ATM Withdrawal", peso(atm.withdrawal)); RRule() }
+                loans.forEach { l ->
+                    RRow(l.label, if (l.isVoid) "VOID" else peso(l.amount), bold = true)
+                    if (l.loanNo.isNotEmpty()) RSub(l.loanNo)
+                    when {
+                        l.isVoid -> RSub("Payment reversed")
+                        l.remaining <= 0 -> RSub("Fully paid")
+                        else -> RSub("Balance", peso(l.remaining))
+                    }
+                }
                 RRule()
-                RRow("Cash Returned", peso(atm.cashReturned), bold = true, scale = 1.15f)
+                RRow(if (atm != null) "Total Deducted" else "Total Paid", peso(m.amount), bold = true, scale = 1.15f)
+                if (atm != null) RRow("Remaining Amount", peso(atm.cashReturned), bold = true, scale = 1.15f)
+                RRule()
+                if (m.status.isNotEmpty()) RRow("Status", m.status)
             } else {
-                RRow("Amount Paid", peso(m.amount), bold = true, scale = 1.15f)
+                if (atm != null) {
+                    RRow("ATM Withdrawal", peso(atm.withdrawal))
+                    RRow("Loan Payment", peso(atm.payment))
+                    RRule()
+                    RRow("Cash Returned", peso(atm.cashReturned), bold = true, scale = 1.15f)
+                } else {
+                    RRow("Amount Paid", peso(m.amount), bold = true, scale = 1.15f)
+                }
+                RRule()
+                RRow("Remaining Balance", peso(m.remaining), bold = true)
+                RRow("Status", m.status)
             }
-            RRule()
-            RRow("Remaining Balance", peso(m.remaining), bold = true)
-            RRow("Status", m.status)
             m.receivedBy?.let { RRow("Received by", it) }
             m.footer?.let { Spacer(Modifier.height(7.dp)); RCenter(it, small = true) }
             Spacer(Modifier.height(7.dp))
@@ -290,6 +318,16 @@ private fun RRow(label: String, value: String, bold: Boolean = false, scale: Flo
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
         Text(label, fontWeight = w, fontSize = size, softWrap = false)
         Text(value, Modifier.weight(1f), fontWeight = w, fontSize = size, textAlign = TextAlign.End)
+    }
+}
+
+/** A smaller, indented line under a loan on a collection receipt. */
+@Composable
+private fun RSub(label: String, value: String? = null) {
+    val size = (11.5f * 0.9f).sp
+    Row(Modifier.fillMaxWidth().padding(start = 8.dp), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+        Text(label, fontSize = size, softWrap = false)
+        if (value != null) Text(value, Modifier.weight(1f), fontSize = size, textAlign = TextAlign.End)
     }
 }
 

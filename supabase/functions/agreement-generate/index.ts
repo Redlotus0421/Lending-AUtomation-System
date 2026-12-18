@@ -1,4 +1,4 @@
-// POST { loan_id } — freeze terms, render the unsigned agreement PDF server-side,
+// POST { loan_id, details?: { collateral, loan_place } } — freeze terms, render the unsigned agreement PDF server-side,
 // store it privately with its SHA-256 hash, and open the agreement for signing.
 import {
   adminClient, dbError, downloadBytes, HttpError, json, readJson, requirePermission, requireUser, serve, sha256Hex, uploadOnce,
@@ -8,8 +8,17 @@ import { renderAgreementPdf } from '../_shared/pdf/agreement.ts'
 serve(async (req) => {
   const { client, access } = await requireUser(req)
   requirePermission(access, 'agreements.generate')
-  const { loan_id } = await readJson<{ loan_id?: string }>(req)
+  const { loan_id, details } = await readJson<{ loan_id?: string; details?: { collateral?: string | null; loan_place?: string | null } }>(req)
   if (!loan_id) throw new HttpError(400, 'loan_id is required')
+
+  // collateral and place typed next to "Generate agreement" are saved on the loan first, so the form prints them
+  if (details && typeof details === 'object' && ('collateral' in details || 'loan_place' in details)) {
+    const p: Record<string, string> = {}
+    if ('collateral' in details) p.collateral = String(details.collateral ?? '')
+    if ('loan_place' in details) p.loan_place = String(details.loan_place ?? '')
+    const { error: e0 } = await client.rpc('set_loan_agreement_details', { p_loan_id: loan_id, p })
+    if (e0) dbError(e0)
+  }
 
   // agreement_begin runs as the caller: permission, status and access checks happen in the database
   const { data, error } = await client.rpc('agreement_begin', { p_loan_id: loan_id })

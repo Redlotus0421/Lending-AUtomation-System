@@ -26,7 +26,12 @@ export type ReceiptModel = {
   isVoid: boolean
   /** set when the receipt is printed again later */
   reprintedAt: string | null
+  /** several loans collected at the same time: one line per loan (null on a single-loan receipt) */
+  loans: ReceiptLoan[] | null
 }
+
+/** One loan on a collection receipt: what was deducted for it and what is left on it. */
+export type ReceiptLoan = { label: string; loanNo: string; amount: number; remaining: number; isVoid: boolean }
 
 const METHOD: Record<string, string> = { cash: 'Cash', bank_transfer: 'Bank transfer', e_wallet: 'E-wallet', check: 'Check', other: 'Other', renewal: 'Renewal offset' }
 
@@ -75,6 +80,62 @@ export function buildReceiptModel(d: Record<string, any>, opts: { isVoid?: boole
     footer: d.footer_note || null,
     isVoid: !!opts.isVoid,
     reprintedAt: opts.reprint ? dateTimeManila(new Date().toISOString()) : null,
+    loans: null,
+  }
+}
+
+/** "OR-2026-000012 to 000014": the receipt numbers of the payments in one collection. */
+export function receiptRange(numbers: string[]): string {
+  const list = numbers.filter(Boolean)
+  if (list.length < 2) return list[0] ?? ''
+  const first = list[0], last = list[list.length - 1]
+  // same series: "OR-2026-000012 to 000014"
+  const cut = first.lastIndexOf('-') + 1
+  return cut > 0 && last.startsWith(first.slice(0, cut)) ? `${first} to ${last.slice(cut)}` : `${first} to ${last}`
+}
+
+/**
+ * The one receipt of a collection (payment_collections.data): every loan paid, then the ATM withdrawal,
+ * the total deducted and the amount handed back. `voided` lists payments reversed since: their lines are
+ * marked and left out of the totals, so a reprint shows where the money stands now.
+ */
+export function buildCollectionReceiptModel(d: Record<string, any>, opts: { voided?: string[]; reprint?: boolean } = {}): ReceiptModel {
+  const c = d.company ?? {}
+  const voided = new Set(opts.voided ?? [])
+  const lines = (d.lines ?? []) as Record<string, any>[]
+  const loans: ReceiptLoan[] = lines.map((l) => ({
+    label: l.label || (l.loan_type === 'cash_advance' ? 'Cash advance' : 'Loan'),
+    loanNo: l.loan_number ?? '',
+    amount: toNumber(l.amount),
+    remaining: toNumber(l.remaining_balance),
+    isVoid: voided.has(l.payment_id),
+  }))
+  const total = Math.round(loans.filter((l) => !l.isVoid).reduce((a, l) => a + l.amount, 0) * 100) / 100
+  const atmW = d.atm_withdrawal == null ? null : toNumber(d.atm_withdrawal)
+  const allVoid = loans.length > 0 && loans.every((l) => l.isVoid)
+  const recordedAt = d.recorded_at ?? d.issued_at ?? null
+  return {
+    company: { name: c.legal_name || c.name || '', address: c.address || null, phone: c.phone || null, tin: c.tin || null },
+    receiptNo: receiptRange(lines.map((l) => l.receipt_number)),
+    paymentNo: '',
+    date: d.payment_date,
+    time: recordedAt ? timeManila(recordedAt) : null,
+    borrower: d.borrower_name,
+    borrowerCode: d.borrower_code ?? null,
+    loanNo: '',
+    dueDates: [],
+    method: METHOD[d.method] ?? String(d.method ?? ''),
+    reference: d.reference_no || null,
+    amount: total,
+    // what is handed back is always withdrawal - total deducted, never typed in
+    atm: atmW == null ? null : { withdrawal: atmW, payment: total, cashReturned: Math.round((atmW - total) * 100) / 100 },
+    remaining: loans.filter((l) => !l.isVoid).reduce((a, l) => a + l.remaining, 0),
+    status: allVoid ? 'VOID - payment reversed' : '',
+    receivedBy: d.collector_name || d.recorded_by || null,
+    footer: d.footer_note || null,
+    isVoid: allVoid,
+    reprintedAt: opts.reprint ? dateTimeManila(new Date().toISOString()) : null,
+    loans,
   }
 }
 
@@ -131,15 +192,42 @@ export function receiptLines(m: ReceiptModel, paper: PaperWidth): ReceiptLine[] 
   if (m.reprintedAt) center(`REPRINT ${m.reprintedAt}`)
   out.push({ text: rule })
   row('Receipt No.', m.receiptNo, true)
-  row('Payment No.', m.paymentNo)
+  if (m.paymentNo) row('Payment No.', m.paymentNo)
   row('Date', `${fmtDate(m.date)}${m.time ? ` ${m.time}` : ''}`)
   row('Borrower', m.borrower, true)
   if (m.borrowerCode) row('Borrower code', m.borrowerCode)
-  row('Loan', m.loanNo)
+  if (m.loanNo) row('Loan', m.loanNo)
   for (const d of m.dueDates) row(`Due date #${d.no}`, fmtDate(d.date))
   row('Method', m.method)
   if (m.reference) row('Reference', m.reference)
   out.push({ text: rule })
+  if (m.loans) {
+    // several loans collected at once: the withdrawal, each loan, the total deducted, the amount handed back
+    if (m.atm) {
+      row('ATM Withdrawal', money(m.atm.withdrawal))
+      out.push({ text: rule })
+    }
+    for (const l of m.loans) {
+      row(l.label, l.isVoid ? 'VOID' : money(l.amount), true)
+      if (l.loanNo) out.push({ text: ` ${ascii(l.loanNo)}` })
+      if (l.isVoid) out.push({ text: ' Payment reversed' })
+      else if (l.remaining <= 0) out.push({ text: ' Fully paid' })
+      else row(' Balance', money(l.remaining))
+    }
+    out.push({ text: rule })
+    row(m.atm ? 'Total Deducted' : 'Total Paid', money(m.amount), true)
+    if (m.atm) row('Remaining Amount', money(m.atm.cashReturned), true)
+    out.push({ text: rule })
+    if (m.status) row('Status', m.status)
+    if (m.receivedBy) row('Received by', m.receivedBy)
+    if (m.footer) {
+      out.push({ text: '' })
+      center(m.footer)
+    }
+    out.push({ text: '' })
+    center('Thank you!')
+    return out
+  }
   if (m.atm) {
     row('ATM Withdrawal', money(m.atm.withdrawal))
     row('Loan Payment', money(m.atm.payment))

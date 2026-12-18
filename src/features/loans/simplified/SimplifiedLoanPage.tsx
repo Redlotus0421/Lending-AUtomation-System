@@ -120,6 +120,10 @@ type SimplifiedDraft = {
   loanType?: LoanType
   collectionDate?: string | null
   includeCoMaker?: boolean
+  /** written on the agreement form */
+  collateral?: string
+  loanPlace?: string
+  savedDetails?: string | null
   principal: string
   term: string
   rate: string
@@ -219,6 +223,14 @@ export default function SimplifiedLoanPage() {
   const [quickCa, setQuickCa] = useState(initial?.quickCa ?? (!!caPick && type === 'renewal' && !!params.get('borrower')))
   const [renewIds, setRenewIds] = useState<string[]>(initial?.renewIds ?? [])
   const [includeCoMaker, setIncludeCoMaker] = useState<boolean>(initial?.includeCoMaker ?? false) // always the lender's choice, so never assumed
+  // written on the agreement form; they are not loan terms, so changing them only remakes the agreement
+  const [collateral, setCollateral] = useState(initial?.collateral ?? '')
+  const [loanPlace, setLoanPlace] = useState(initial?.loanPlace ?? '')
+  const [savedDetails, setSavedDetails] = useState<string | null>(initial?.savedDetails ?? null)
+  const details = { collateral: collateral.trim(), loan_place: loanPlace.trim() }
+  const detailsJson = JSON.stringify(details)
+  // what the current agreement was made with (nothing typed, for drafts saved before these fields existed)
+  const detailsDirty = detailsJson !== (savedDetails ?? JSON.stringify({ collateral: '', loan_place: '' }))
 
   // loan
   const [principal, setPrincipal] = useState(initial?.principal ?? '')
@@ -272,6 +284,9 @@ export default function SimplifiedLoanPage() {
       setLoanTypeState(d.loan_type ?? 'installment')
       if (d.loan_type === 'cash_advance') setCollectionDate(d.first_due_date)
       setIncludeCoMaker(d.include_co_maker ?? true)
+      setCollateral(d.collateral ?? '')
+      setLoanPlace(d.loan_place ?? '')
+      setSavedDetails(JSON.stringify({ collateral: (d.collateral ?? '').trim(), loan_place: (d.loan_place ?? '').trim() }))
       setPrincipal(String(toNumber(d.principal)))
       setTerm(String(d.term_months ?? d.term_count))
       setRate(String(toNumber(d.interest_rate)))
@@ -313,6 +328,7 @@ export default function SimplifiedLoanPage() {
   const borrowerValues = useWatch({ control: form.control }) as BorrowerDraft
   const draft: SimplifiedDraft = {
     v: 1, step, type, borrower: { ...EMPTY_BORROWER, ...borrowerValues }, borrowerId, mode, quickCa, renewIds, loanType, collectionDate, includeCoMaker,
+    collateral, loanPlace, savedDetails,
     principal, term, rate, frequency, payDays, firstDue,
     createdBorrowerId, uploadsDone, created, agreementId, requestKey, savedInput, savedBorrower,
   }
@@ -420,7 +436,7 @@ export default function SimplifiedLoanPage() {
   }, [resumeFix, inputJson])
 
   const borrowerJson = JSON.stringify({ ...EMPTY_BORROWER, ...borrowerValues })
-  const dirty = !!created && (inputJson !== savedInput || (type === 'new' && !!savedBorrower && borrowerJson !== savedBorrower))
+  const dirty = !!created && (inputJson !== savedInput || detailsDirty || (type === 'new' && !!savedBorrower && borrowerJson !== savedBorrower))
 
   // Browser history can land on any step: send it to the nearest step whose data exists.
   useEffect(() => {
@@ -533,10 +549,11 @@ export default function SimplifiedLoanPage() {
         regenerate = true
       }
       void qc.invalidateQueries({ queryKey: ['loan', loan.id] })
-      // 3. generate the agreement preview from the existing template
-      if (regenerate || !agreementId) {
-        const a = await agreementsService.generate(loan.id)
+      // 3. generate the agreement preview from the existing template (the collateral and place are saved with it)
+      if (regenerate || !agreementId || detailsDirty) {
+        const a = await agreementsService.generate(loan.id, details)
         setAgreementId(a.id)
+        setSavedDetails(detailsJson)
       }
       if (step !== 'agreement') go('agreement')
       return true
@@ -658,6 +675,7 @@ export default function SimplifiedLoanPage() {
           loanType={loanOptions ? loanType : 'installment'} setLoanType={setLoanType} collectionDate={collectionDate} setCollectionDate={setCollectionDate}
           loanOptions={loanOptions} canChangeRate={canChangeRate}
           coMakerName={type === 'renewal' && loanOptions ? status.data?.co_maker?.full_name ?? null : null} includeCoMaker={includeCoMaker} setIncludeCoMaker={setIncludeCoMaker}
+          collateral={collateral} setCollateral={setCollateral} loanPlace={loanPlace} setLoanPlace={setLoanPlace}
           newBorrowerCoMaker={type === 'new' ? (hasCoMaker(borrowerValues) ? borrowerValues.co_name.trim() : '') : undefined}
           borrowerName={borrowerName} preview={preview.data} previewError={input ? preview.error : null}
           fetching={preview.isFetching} fresh={previewFresh}
@@ -1078,7 +1096,7 @@ function BalanceStep({ data, mode, renewIds, editingLoan, onChange, onBack, onNe
 }
 
 // ---------------------------------------------------------------------------
-function LoanStep({ txn, quickCa, principal, setPrincipal, term, setTerm, rate, setRate, frequency, setFrequency, payDays, setPayDays, firstDue, setFirstDue, loanType, setLoanType, loanOptions, canChangeRate, collectionDate, setCollectionDate, coMakerName, includeCoMaker, setIncludeCoMaker, newBorrowerCoMaker, borrowerName, preview, previewError, fetching, fresh, onBack, onNext }: {
+function LoanStep({ txn, quickCa, principal, setPrincipal, term, setTerm, rate, setRate, frequency, setFrequency, payDays, setPayDays, firstDue, setFirstDue, loanType, setLoanType, loanOptions, canChangeRate, collectionDate, setCollectionDate, coMakerName, includeCoMaker, setIncludeCoMaker, collateral, setCollateral, loanPlace, setLoanPlace, newBorrowerCoMaker, borrowerName, preview, previewError, fetching, fresh, onBack, onNext }: {
   txn: LoanTransaction
   /** started from the Cash advance card: the loan type is already decided */
   quickCa: boolean
@@ -1090,6 +1108,9 @@ function LoanStep({ txn, quickCa, principal, setPrincipal, term, setTerm, rate, 
   /** existing borrower: their co-maker on file (null = none) */
   coMakerName: string | null
   includeCoMaker: boolean; setIncludeCoMaker: (v: boolean) => void
+  /** printed on the agreement form */
+  collateral: string; setCollateral: (v: string) => void
+  loanPlace: string; setLoanPlace: (v: string) => void
   /** new borrower: the co-maker entered on the borrower step ('' = none) */
   newBorrowerCoMaker?: string
   principal: string; setPrincipal: (v: string) => void
@@ -1106,7 +1127,7 @@ function LoanStep({ txn, quickCa, principal, setPrincipal, term, setTerm, rate, 
   onBack: () => void
   onNext: () => void
 }) {
-  const { settings } = useAuth()
+  const { settings, organization } = useAuth()
   const freq = frequency
   const enabled = FREQUENCIES.filter((f) => settings?.repayment.frequencies.includes(f.value) || f.value === settings?.repayment.default_frequency)
   const n = Number(term)
@@ -1217,6 +1238,12 @@ function LoanStep({ txn, quickCa, principal, setPrincipal, term, setTerm, rate, 
                 {newBorrowerCoMaker ? `Co-maker: ${newBorrowerCoMaker} (signs the agreement).` : 'No co-maker — the agreement is signed by the borrower and the lender only.'}
               </p>
             )}
+            <Field label="Collateral" hint="Printed on the agreement form. Leave blank if there is none.">
+              <Input className="h-12" autoComplete="off" maxLength={200} placeholder="e.g. ATM card" value={collateral} onChange={(e) => setCollateral(e.target.value)} />
+            </Field>
+            <Field label="Place where loan is made" hint={organization?.city ? `Leave blank to use ${organization.city}.` : 'Printed on the agreement form.'}>
+              <Input className="h-12" autoComplete="off" maxLength={120} placeholder={organization?.city || 'City or town'} value={loanPlace} onChange={(e) => setLoanPlace(e.target.value)} />
+            </Field>
           </div>
           <p className="mt-3 flex gap-2 text-xs text-muted-foreground"><ShieldCheck className="size-4 shrink-0 text-teal-600" /> {ca ? 'Total repayment = amount + one-time interest (amount × rate), in one payment on the collection date. ' : ''}Fees, penalties and the schedule follow your business settings; every figure is computed on the server.</p>
         </Panel>

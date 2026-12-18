@@ -375,6 +375,49 @@ export function parseTemplate(text: string): Block[] {
   return blocks
 }
 
+// ---------------------------------------------------------------------------
+// Personal Loan Agreement Form: page 1 is a fixed one-page form (template setting layout = 'personal_form').
+// The template body prints on the pages after it.
+// ---------------------------------------------------------------------------
+export const PERSONAL_FORM_LAYOUT = 'personal_form'
+
+export function isPersonalForm(settings: Record<string, any> | null | undefined): boolean {
+  return settings?.layout === PERSONAL_FORM_LAYOUT
+}
+
+/** What is written on each line of the form. Lines with several wordings list the longest first; the PDF uses the first that fits. */
+export type PersonalFormValues = {
+  borrower: string; lender: string; date: string; place: string; amount: string[]; final_date: string; schedule: string[]; collateral: string
+}
+
+/** "10 semi-monthly payments of PHP 1,200.00 (every 5th and 20th)" / "One payment of PHP 5,500.00 on January 5, 2027" */
+export function repaymentSummary(d: RenderData): string[] {
+  const s = d.summary
+  if (isCashAdvance(s)) return [`One payment of ${money(s.total_repayment)} on ${longDate(s.first_due_date)}`, `One payment of ${money(s.total_repayment)}`]
+  const n = toNumber(s.installment_count)
+  const freq = FREQUENCY_LABEL[s.repayment_frequency] ?? String(s.repayment_frequency ?? '')
+  if (n === 1) return [`One payment of ${money(s.installment_amount)} on ${longDate(s.first_due_date)}`, `One payment of ${money(s.installment_amount)}`]
+  const base = `${n} ${freq} payments of ${money(s.installment_amount)}`
+  const last = toNumber(s.last_installment_amount) && toNumber(s.last_installment_amount) !== toNumber(s.installment_amount) ? ` (last: ${money(s.last_installment_amount)})` : ''
+  return [...new Set([`${base}${payDaysText(s)}${last}`, `${base}${payDaysText(s)}`, base])]
+}
+
+export function personalFormValues(d: RenderData): PersonalFormValues {
+  const s = d.summary
+  const o = d.organization
+  const place = String(d.loan?.loan_place ?? '').trim() || String(o.city ?? '').trim() || orgAddress(o)
+  return {
+    borrower: d.borrower.full_name,
+    lender: o.legal_name || o.name,
+    date: longDate(s.release_date || d.agreement.generated_at),
+    place,
+    amount: [`${money(s.principal)} (${amountInWords(s.principal).toUpperCase()})`, money(s.principal)],
+    final_date: longDate(s.last_due_date),
+    schedule: repaymentSummary(d),
+    collateral: String(d.loan?.collateral ?? '').trim() || 'None',
+  }
+}
+
 /** Sample data for template previews in the builder. */
 export function sampleRenderData(org?: Record<string, any>): RenderData {
   const schedule: ScheduleRow[] = Array.from({ length: 10 }, (_, i) => ({
@@ -391,7 +434,7 @@ export function sampleRenderData(org?: Record<string, any>): RenderData {
     agreement: { id: 'sample', agreement_number: 'LA-2026-000123', version: 1, kind: 'original', generated_at: new Date().toISOString(), required_signers: ['borrower', 'co_maker', 'lender'], signing_order: 'borrower_first' },
     organization: org ?? { name: 'Your Lending Company', address: '123 Rizal Avenue', city: 'Quezon City', province: 'Metro Manila', zip_code: '1100' },
     borrower: { full_name: 'Juan Santos Dela Cruz', address_full: '45 Mabini St., Brgy. San Roque, Marikina City, Metro Manila 1801', id_type: 'PhilSys National ID', id_number: '1234-5678-9012-3456', mobile_number: '+639171234567', email: 'juan@example.com' },
-    loan: { loan_number: 'LN-2026-000123', penalty_enabled: true, penalty_type: 'percent_monthly', penalty_rate: 3, penalty_grace_days: 3, allocation_order: ['penalty', 'charges', 'interest', 'principal'] },
+    loan: { loan_number: 'LN-2026-000123', collateral: 'ATM card', loan_place: 'Quezon City', penalty_enabled: true, penalty_type: 'percent_monthly', penalty_rate: 3, penalty_grace_days: 3, allocation_order: ['penalty', 'charges', 'interest', 'principal'] },
     summary: {
       principal: 50000, interest_method: 'flat', interest_rate: 2, rate_period: 'monthly', annual_nominal_rate: 24,
       repayment_frequency: 'monthly', installment_count: 10, installment_amount: 6000, last_installment_amount: 6000,
