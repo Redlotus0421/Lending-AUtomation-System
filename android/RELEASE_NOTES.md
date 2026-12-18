@@ -3,6 +3,9 @@
 Each section is shown in the in-app update prompt (scripts/publish-android.mjs reads the section
 matching versionName in app/build.gradle.kts). Keep it short and in plain language.
 
+## 1.11
+• The REPRINT line is removed: a receipt printed again looks exactly like the first print.
+
 ## 1.10
 • One receipt everywhere: the payment's page and a loan's payment history now show and print the same receipt as when the payment was recorded.
 • Download PDF saves that same receipt.

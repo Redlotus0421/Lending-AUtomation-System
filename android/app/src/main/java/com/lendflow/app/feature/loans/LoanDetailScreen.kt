@@ -240,7 +240,7 @@ fun LoanDetailScreen(id: String, tab: String?) {
     when (dlg) {
         "approve" -> ApproveDialog(loan, close, refresh)
         "release" -> ReleaseDialog(loan, close, refresh)
-        "releaseReceipt" -> ReleaseReceiptDialog(loan.str("id"), description = "${loan.str("loan_number")} · the money released to ${loan.str("borrower_name")}.", reprint = true, onClose = close)
+        "releaseReceipt" -> ReleaseReceiptDialog(loan.str("id"), description = "${loan.str("loan_number")} · the money released to ${loan.str("borrower_name")}.", onClose = close)
         "assign" -> AssignStaffDialog(loan, close, refresh)
         "adjust" -> AdjustmentDialog(loan, close, refresh)
         "reschedule" -> RescheduleDialog(loan, close, refresh)

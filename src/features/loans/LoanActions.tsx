@@ -314,7 +314,7 @@ export function ReleaseReceiptDialog({ loan, open, onOpenChange }: Pick<Props, '
           <DialogTitle>Release receipt</DialogTitle>
           <DialogDescription>{loan.loan_number} · the money released to {loan.borrower_name}.</DialogDescription>
         </DialogHeader>
-        {open && <ReleaseReceiptCard loanId={loan.id} reprint onClose={() => onOpenChange(false)} />}
+        {open && <ReleaseReceiptCard loanId={loan.id} onClose={() => onOpenChange(false)} />}
       </DialogContent>
     </Dialog>
   )

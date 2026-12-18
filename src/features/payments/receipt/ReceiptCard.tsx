@@ -20,24 +20,23 @@ import { receiptBodyHtml, RECEIPT_CSS } from './html'
 import { bluetoothSupported, connectedPrinterName, printReceipt, printReceiptBluetooth, savedPaper, savePaper } from './print'
 
 /** The slip of a payment's receipt; a payment collected with the borrower's other loans gets the one receipt for all of them. */
-export function usePaymentSlip(paymentId: string, reprint = false) {
+export function usePaymentSlip(paymentId: string) {
   const q = useQuery({ queryKey: ['payments', 'receipt', paymentId], queryFn: () => paymentsService.receipt(paymentId), enabled: !!paymentId })
   const slip = useMemo(() => {
     if (!q.data) return null
     const c = q.data.collection
-    return paymentSlip(c ? buildCollectionReceiptModel(c.data, { voided: c.voided, reprint }) : buildReceiptModel(q.data.data, { isVoid: q.data.is_void, reprint }))
-  }, [q.data, reprint])
+    return paymentSlip(c ? buildCollectionReceiptModel(c.data, { voided: c.voided }) : buildReceiptModel(q.data.data, { isVoid: q.data.is_void }))
+  }, [q.data])
   return { slip, loading: q.isLoading, error: q.error, refetch: () => void q.refetch() }
 }
 
 /** `onClose` adds a Close button (inside a dialog); leave it out when the card sits on a page. */
-export function ReceiptCard({ paymentId, reprint = false, onClose, className }: {
+export function ReceiptCard({ paymentId, onClose, className }: {
   paymentId: string
-  reprint?: boolean
   onClose?: () => void
   className?: string
 }) {
-  const r = usePaymentSlip(paymentId, reprint)
+  const r = usePaymentSlip(paymentId)
   return <SlipCard slip={r.slip} loading={r.loading} error={r.error} onRetry={r.refetch} onClose={onClose} className={className}
     empty="No receipt was issued for this payment." />
 }
@@ -51,21 +50,20 @@ export function ReceiptReprintDialog({ paymentId, description, onClose }: { paym
           <DialogTitle>Reprint receipt</DialogTitle>
           <DialogDescription>{description ?? 'The receipt as it was issued.'}</DialogDescription>
         </DialogHeader>
-        {paymentId && <ReceiptCard paymentId={paymentId} reprint onClose={onClose} />}
+        {paymentId && <ReceiptCard paymentId={paymentId} onClose={onClose} />}
       </DialogContent>
     </Dialog>
   )
 }
 
 /** The receipt for the money released to the borrower when a loan (new, renewal, cash advance) is released. */
-export function ReleaseReceiptCard({ loanId, reprint = false, onClose, className }: {
+export function ReleaseReceiptCard({ loanId, onClose, className }: {
   loanId: string
-  reprint?: boolean
   onClose: () => void
   className?: string
 }) {
   const q = useQuery({ queryKey: ['loan', loanId, 'release-receipt'], queryFn: () => loansService.releaseReceipt(loanId), staleTime: Infinity })
-  const slip = useMemo(() => (q.data ? releaseSlip(q.data.data, { reprint }) : null), [q.data, reprint])
+  const slip = useMemo(() => (q.data ? releaseSlip(q.data.data) : null), [q.data])
   return <SlipCard slip={slip} loading={q.isLoading} error={q.error} onRetry={() => void q.refetch()} onClose={onClose} className={className}
     empty="No release receipt is available for this loan." />
 }

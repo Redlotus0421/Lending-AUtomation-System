@@ -286,7 +286,7 @@ function LoanRecord({ loan, borrowerName }: { loan: LoanView; borrowerName: stri
             <DialogTitle>Reprint receipt</DialogTitle>
             <DialogDescription>{reprint ? `${receiptNo(reprint)} · ${reprint.payment_number} · ${peso(reprint.amount)}` : ''}</DialogDescription>
           </DialogHeader>
-          {reprint && <ReceiptCard paymentId={reprint.id} reprint onClose={() => setReprint(null)} />}
+          {reprint && <ReceiptCard paymentId={reprint.id} onClose={() => setReprint(null)} />}
         </DialogContent>
       </Dialog>
     </div>

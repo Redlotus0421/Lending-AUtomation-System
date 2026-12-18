@@ -9,12 +9,10 @@ import com.lendflow.app.data.objs
 import com.lendflow.app.data.str
 import com.lendflow.app.data.strOrNull
 import com.lendflow.app.util.fmtDate
-import com.lendflow.app.util.fmtDateTime
 import com.lendflow.app.util.fmtTime
 import com.lendflow.app.util.peso
 import java.io.ByteArrayOutputStream
 import java.text.Normalizer
-import java.time.Instant
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -23,7 +21,7 @@ import kotlin.math.roundToLong
 // Port of src/features/payments/receipt/model.ts + the ESC/POS part of print.ts.
 // Thermal receipt content, built from frozen receipt snapshots (payment_receipts.data,
 // payment_collections.data, loan_release_receipts.data). Printing or reprinting only reads them:
-// no payment or receipt is ever created here.
+// no payment or receipt is ever created here, and a reprint is the same receipt as the first print.
 //
 // Every receipt is a Slip: a title, the business, "Label: value" fields, sections of rows between
 // dashed rules, and who received / released the money. The payment receipt follows the lender's
@@ -54,8 +52,6 @@ data class ReceiptModel(
     val remaining: Double,
     val receivedBy: String?,
     val isVoid: Boolean,
-    /** set when the receipt is printed again later */
-    val reprintedAt: String?,
 )
 
 private val METHOD = mapOf(
@@ -67,7 +63,6 @@ private fun Row?.text(key: String): String? = strOrNull(key)?.ifBlank { null }
 
 private fun round2(v: Double) = (v * 100).roundToLong() / 100.0
 private fun company(c: Row?) = ReceiptCompany(c.text("legal_name") ?: c.text("name") ?: "", c.text("address"), c.text("phone"), c.text("tin"))
-private fun reprintStamp(reprint: Boolean) = if (reprint) fmtDateTime(Instant.now().toString()) else null
 
 /** "OR-2026-000009 to OR-2026-000010": the receipt numbers of the payments in one collection. */
 fun receiptRange(numbers: List<String>): String {
@@ -76,7 +71,7 @@ fun receiptRange(numbers: List<String>): String {
 }
 
 /** A single payment (payment_receipts.data). */
-fun buildReceiptModel(d: Row, isVoid: Boolean = false, reprint: Boolean = false): ReceiptModel {
+fun buildReceiptModel(d: Row, isVoid: Boolean = false): ReceiptModel {
     val amount = d.num("amount")
     val atmW = if (d.has("atm_withdrawal")) d.num("atm_withdrawal") else null
     val recordedAt = d.text("recorded_at") ?: d.text("issued_at")
@@ -97,15 +92,14 @@ fun buildReceiptModel(d: Row, isVoid: Boolean = false, reprint: Boolean = false)
         remaining = d.num("remaining_balance"),
         receivedBy = d.text("collector_name") ?: d.text("recorded_by"),
         isVoid = isVoid,
-        reprintedAt = reprintStamp(reprint),
     )
 }
 
 /**
  * Several loans collected together (payment_collections.data). `voided` lists payments reversed since:
- * their lines are marked and left out of the totals, so a reprint shows where the money stands now.
+ * their lines are marked and left out of the totals, so the receipt shows where the money stands now.
  */
-fun buildCollectionReceiptModel(d: Row, voided: List<String> = emptyList(), reprint: Boolean = false): ReceiptModel {
+fun buildCollectionReceiptModel(d: Row, voided: List<String> = emptyList()): ReceiptModel {
     val lines = d.objs("lines")
     val loans = lines.map { l ->
         ReceiptLoan(
@@ -137,7 +131,6 @@ fun buildCollectionReceiptModel(d: Row, voided: List<String> = emptyList(), repr
         remaining = round2(live.sumOf { it.remaining }),
         receivedBy = d.text("collector_name") ?: d.text("recorded_by"),
         isVoid = loans.isNotEmpty() && live.isEmpty(),
-        reprintedAt = reprintStamp(reprint),
     )
 }
 
@@ -163,7 +156,6 @@ data class Slip(
     val title: String,
     val company: ReceiptCompany,
     val isVoid: Boolean,
-    val reprintedAt: String?,
     /** "Receipt No.: OR-..." lines under the header */
     val fields: List<SlipField>,
     val sections: List<SlipSection>,
@@ -193,7 +185,6 @@ fun paymentSlip(m: ReceiptModel): Slip {
         title = "PAYMENT RECEIPT",
         company = m.company,
         isVoid = m.isVoid,
-        reprintedAt = m.reprintedAt,
         fields = buildList {
             add(SlipField("Receipt No.", m.receiptNo))
             add(SlipField("Date", "${fmtDate(m.date)}${m.time?.let { " $it" } ?: ""}"))
@@ -232,7 +223,7 @@ private fun ordinal(n: Int) = "$n" + when {
  * The receipt for a released loan (loan_release_receipts.data): the loan amount, what was deducted
  * from it (fees, and for a renewal the previous loan's balance), the cash released, and the terms.
  */
-fun releaseSlip(d: Row, reprint: Boolean = false): Slip {
+fun releaseSlip(d: Row): Slip {
     val kind = d.str("transaction").takeIf { it in RELEASE_TITLE } ?: "new"
     val ca = d.str("loan_type") == "cash_advance"
     val fees = d.num("charges_deducted")
@@ -290,7 +281,6 @@ fun releaseSlip(d: Row, reprint: Boolean = false): Slip {
         title = RELEASE_TITLE.getValue(kind),
         company = company(d.obj("company")),
         isVoid = false,
-        reprintedAt = reprintStamp(reprint),
         fields = buildList {
             add(SlipField("Receipt No.", d.str("receipt_number")))
             add(SlipField("Date", "${fmtDate(d.str("release_date"))}$time"))
@@ -368,7 +358,6 @@ fun receiptLines(s: Slip, paper: Int): List<ReceiptLine> {
     s.company.phone?.let { center(it) }
     s.company.tin?.let { center("TIN $it") }
     if (s.isVoid) center("*** VOID ***", bold = true, big = true)
-    s.reprintedAt?.let { center("REPRINT $it") }
     out += ReceiptLine(rule)
     for (f in s.fields) fieldLines(f.label, f.value, w).forEach { out += ReceiptLine(it) }
     for (sec in s.sections) {

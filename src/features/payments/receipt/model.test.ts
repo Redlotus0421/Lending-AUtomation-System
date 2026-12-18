@@ -96,7 +96,7 @@ it('prints the payment receipt exactly as the reference, line by line', () => {
   expect(lines.filter((l) => l.align === 'center').map((l) => l.text)).toEqual(['PAYMENT RECEIPT', 'Crisanto nang Tondo', '+639305992419', 'Received by', 'Crisanto nang Tondo'])
   // nothing the reference does not have
   const all = text(paymentSlip(m), 80)
-  for (const gone of ['Thank you', 'Payment No.', 'Status', 'system-generated', 'Due date']) expect(all).not.toContain(gone)
+  for (const gone of ['Thank you', 'Payment No.', 'Status', 'system-generated', 'Due date', 'REPRINT']) expect(all).not.toContain(gone)
   fits(paymentSlip(m))
 
   // on the narrow roll the receipt numbers continue under the first one, as on the reference
@@ -109,16 +109,16 @@ it('prints the payment receipt exactly as the reference, line by line', () => {
 })
 
 it('uses the same layout for one loan, with or without an ATM withdrawal', () => {
-  const atm = text(paymentSlip(buildReceiptModel(DATA, { reprint: true })), 58)
+  const atm = text(paymentSlip(buildReceiptModel(DATA)), 58)
   expect(atm).toMatch(/ATM Withdrawal\s+P7,500\.00/)
   expect(atm).toMatch(/Loan Payment Deduction\s+-P2,500\.00/)
   expect(atm).toMatch(/Cash Returned to Borrower\s+P5,000\.00/)
   expect(atm).toMatch(/Payment Deducted\s+P2,500\.00/)
   expect(atm).toMatch(/Total Outstanding Balance\s+P7,500\.00/)
-  expect(atm).toContain('REPRINT')
+  expect(atm).not.toContain('REPRINT')
   expect(atm).toContain('Borrower: Juan Dela Cruz Nono')
   expect(atm).toContain('LN-2026-000002')
-  fits(paymentSlip(buildReceiptModel(DATA, { reprint: true })))
+  fits(paymentSlip(buildReceiptModel(DATA)))
 
   const cash = text(paymentSlip(buildReceiptModel({ ...DATA, atm_withdrawal: null, method: 'e_wallet', reference_no: 'GC-777' })), 80)
   expect(cash).not.toContain('ATM Withdrawal')
@@ -136,7 +136,7 @@ it('marks reversed payments and leaves them out of the totals', () => {
   expect(single).toContain('VOID - payment reversed')
 
   // Loan 2 was reversed afterwards: it is marked, and the totals no longer count it
-  const m = buildCollectionReceiptModel(REFERENCE, { voided: ['p2'], reprint: true })
+  const m = buildCollectionReceiptModel(REFERENCE, { voided: ['p2'] })
   expect(m.amount).toBe(4004)
   expect(m.atm?.cashReturned).toBe(3996)
   expect(m.remaining).toBe(88000)
@@ -230,13 +230,13 @@ it('prints a release receipt for a new loan and for a cash advance', () => {
 
   const ca = { ...plain, transaction: 'cash_advance', loan_type: 'cash_advance', principal: 5000, cash_released: 5000, interest_rate: 5,
     total_interest: 250, total_repayment: 5250, installment_count: 1, installment_amount: 5250, first_due_date: '2027-01-02', last_due_date: '2027-01-02' }
-  const c = text(releaseSlip(ca, { reprint: true }), 80)
+  const c = text(releaseSlip(ca), 80)
   expect(c).toContain('CASH ADVANCE RECEIPT')
   expect(c).toContain('Type: Cash advance')
   expect(c).toMatch(/Interest \(5%, one time\)\s+P250\.00/)
   expect(c).toMatch(/Collection Date\s+Jan 2, 2027/)
   expect(c).not.toContain('Frequency')
-  expect(c).toContain('REPRINT')
+  expect(c).not.toContain('REPRINT')
   fits(releaseSlip(ca))
 })
 
