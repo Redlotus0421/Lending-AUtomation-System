@@ -1,5 +1,6 @@
 package com.lendflow.app.feature.loans
 
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -57,6 +58,9 @@ private fun plain(v: Any?): Any? = when (v) {
 
 fun rateLabel(rate: Any?, period: String): String = "${trimNumber(plain(rate), 4)}% per ${PERIOD_LABEL[period] ?: period}"
 
+/** A cash advance charges its interest once for the whole period, whatever the number of days. */
+fun oneTimeRate(rate: Any?): String = "${trimNumber(plain(rate), 4)}% one-time interest"
+
 private data class SummaryItem(val label: String, val value: String, val hint: String? = null)
 
 /** calc = preview_loan / LoanCalculation result (summary, schedule, disclosures, warnings) */
@@ -64,11 +68,13 @@ private data class SummaryItem(val label: String, val value: String, val hint: S
 fun SummaryGrid(calc: Row, compact: Boolean = false) {
     val s = calc.obj("summary")
     val freq = s.str("repayment_frequency")
-    val items = listOf(
+    val ca = s.str("loan_type") == "cash_advance"
+    val items = listOfNotNull(
         SummaryItem("Principal", peso(s.num("principal"))),
         SummaryItem("Interest method", METHOD_LABEL[s.str("interest_method")] ?: s.str("interest_method")),
-        SummaryItem("Interest rate", rateLabel(s.num("interest_rate"), s.str("rate_period")), "${trimNumber(s.num("annual_nominal_rate"), 2)}% p.a. nominal"),
-        SummaryItem("Duration", s.str("duration_label"), "${FREQUENCY_LABEL[freq] ?: freq} payments"),
+        if (ca) SummaryItem("Interest rate", oneTimeRate(s.num("interest_rate")), "for the whole period, not monthly")
+        else SummaryItem("Interest rate", rateLabel(s.num("interest_rate"), s.str("rate_period")), "${trimNumber(s.num("annual_nominal_rate"), 2)}% p.a. nominal"),
+        SummaryItem("Duration", s.str("duration_label"), if (ca) null else "${FREQUENCY_LABEL[freq] ?: freq} payments"),
         SummaryItem("Installments", num(s.num("installment_count"))),
         SummaryItem(
             "Installment amount", peso(s.num("installment_amount")),
@@ -85,7 +91,7 @@ fun SummaryGrid(calc: Row, compact: Boolean = false) {
             if (s.has("eir_monthly_pct")) "${pct(s.numOrNull("eir_monthly_pct"))} / month" else "—",
             if (s.has("effective_annual_rate_pct")) "${pct(s.numOrNull("effective_annual_rate_pct"))} effective p.a." else null,
         ),
-        SummaryItem("Rate per period", "${trimNumber(s.num("periodic_rate_pct"), 6)}%", "per ${PERIOD_LABEL[freq]} (nominal)"),
+        if (ca) null else SummaryItem("Rate per period", "${trimNumber(s.num("periodic_rate_pct"), 6)}%", "per ${PERIOD_LABEL[freq]} (nominal)"),
     )
     val cols = if (compact) 2 else when (widthClass()) {
         WidthClass.Compact -> 2
@@ -133,53 +139,30 @@ fun HeadlineFigures(calc: Row) {
 /** rows = calc.schedule */
 @Composable
 fun ScheduleTable(rows: List<Row>, maxHeight: Dp? = null) {
-    val tp = rows.sumOf { it.num("principal") }
-    val ti = rows.sumOf { it.num("interest") }
-    val tc = rows.sumOf { it.num("charges") }
-    val tt = rows.sumOf { it.num("total") }
-    val showCharges = tc > 0
-    val cols = buildList {
-        add(LnCol("#", 48.dp))
-        add(LnCol("Due date", 110.dp))
-        add(LnCol("Opening balance", 120.dp, end = true))
-        add(LnCol("Principal", 100.dp, end = true))
-        add(LnCol("Interest", 90.dp, end = true))
-        if (showCharges) add(LnCol("Charges", 90.dp, end = true))
-        add(LnCol("Total payment", 110.dp, end = true))
-        add(LnCol("Closing balance", 120.dp, end = true))
-    }
-    LnGrid(
-        cols, maxHeight = maxHeight,
-        footer = {
-            LnRow(
-                buildList {
-                    add(LnCell("Total", bold = true))
-                    add(LnCell(""))
-                    add(LnCell(""))
-                    add(LnCell(num(tp, 2), bold = true))
-                    add(LnCell(num(ti, 2), bold = true))
-                    if (showCharges) add(LnCell(num(tc, 2), bold = true))
-                    add(LnCell(num(tt, 2), bold = true))
-                    add(LnCell(""))
-                },
-                bg = LF.Slate50,
-            )
-        },
-    ) {
-        rows.forEach { r ->
-            LnRow(
-                buildList {
-                    add(LnCell(r.str("installment_no"), color = LF.MutedForeground))
-                    add(LnCell(fmtDate(r.strOrNull("due_date"))))
-                    add(LnCell(num(r.num("opening_balance"), 2)))
-                    add(LnCell(num(r.num("principal"), 2)))
-                    add(LnCell(num(r.num("interest"), 2)))
-                    if (showCharges) add(LnCell(num(r.num("charges"), 2)))
-                    add(LnCell(num(r.num("total"), 2), bold = true))
-                    add(LnCell(num(r.num("closing_balance"), 2)))
-                },
-                vPad = 6.dp,
-            )
+    val showCharges = rows.sumOf { it.num("charges") } > 0
+    class Part(val header: String, val width: Dp, val total: String?, val bold: Boolean = false, val end: Boolean = true, val color: Color = LF.Foreground, val cell: (Row) -> String)
+    fun sum(key: String) = num(rows.sumOf { it.num(key) }, 2)
+    val no = Part("#", 44.dp, null, end = false, color = LF.MutedForeground) { it.str("installment_no") }
+    val due = Part("Due date", 110.dp, "Total", end = false) { fmtDate(it.strOrNull("due_date")) }
+    val opening = Part("Opening balance", 130.dp, null) { num(it.num("opening_balance"), 2) }
+    val principal = Part("Principal", 100.dp, sum("principal")) { num(it.num("principal"), 2) }
+    val interest = Part("Interest", 90.dp, sum("interest")) { num(it.num("interest"), 2) }
+    val charges = if (showCharges) Part("Charges", 90.dp, sum("charges")) { num(it.num("charges"), 2) } else null
+    val total = Part("Payment", 110.dp, sum("total"), bold = true) { num(it.num("total"), 2) }
+    val closing = Part("Balance", 110.dp, null) { num(it.num("closing_balance"), 2) }
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val parts = when {
+            // what to pay and when comes first: the rest is reached by scrolling sideways
+            maxWidth < 480.dp -> listOfNotNull(no, due, total, closing, principal, interest, charges)
+            // the opening balance only repeats the closing balance of the row above
+            maxWidth < 700.dp -> listOfNotNull(no, due, principal, interest, charges, total, closing)
+            else -> listOfNotNull(no, due, opening, principal, interest, charges, total, closing)
+        }
+        LnGrid(
+            parts.map { LnCol(it.header, it.width, end = it.end) }, maxHeight = maxHeight,
+            footer = { LnRow(parts.map { LnCell(it.total ?: "", bold = true) }, bg = LF.Slate50) },
+        ) {
+            rows.forEach { r -> LnRow(parts.map { LnCell(it.cell(r), color = it.color, bold = it.bold) }, vPad = 6.dp) }
         }
     }
 }

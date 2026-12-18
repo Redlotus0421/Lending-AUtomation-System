@@ -1,6 +1,11 @@
 package com.lendflow.app.ui.components
 
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.movableContentOf
+import androidx.compose.runtime.movableContentWithReceiverOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -96,6 +101,24 @@ fun widthClass(): WidthClass {
 
 @Composable
 fun isCompact(): Boolean = widthClass() == WidthClass.Compact
+
+/**
+ * Content that keeps its state (typed text, open dialogs, a drawn signature) when the layout around it
+ * changes, such as a tablet being turned: without this, the one-column and two-column layouts each build
+ * their own copy and everything entered so far is lost. Call the result in exactly one place per layout.
+ */
+@Composable
+fun rememberMovable(content: @Composable () -> Unit): @Composable () -> Unit {
+    val latest by rememberUpdatedState(content)
+    return remember { movableContentOf { latest() } }
+}
+
+/** [rememberMovable] for content laid out in a Column. */
+@Composable
+fun rememberMovableColumn(content: @Composable ColumnScope.() -> Unit): @Composable ColumnScope.() -> Unit {
+    val latest by rememberUpdatedState(content)
+    return remember { movableContentWithReceiverOf<ColumnScope> { latest() } }
+}
 
 // ---------------------------------------------------------------------------
 // Status badges

@@ -93,8 +93,9 @@ fun AppDialog(
 ) {
     val bars = rememberSystemBarPadding()
     val screen = LocalView.current.rootView // the activity's window
-    val screenTop = IntArray(2).also { screen.getLocationOnScreen(it) }[1]
-    val screenHeight = screen.height
+    // followed while the dialog is open: right after the device is turned the window still has its old size
+    var screenTop by remember { mutableIntStateOf(IntArray(2).also { screen.getLocationOnScreen(it) }[1]) }
+    var screenHeight by remember { mutableIntStateOf(screen.height) }
     Dialog(
         onDismissRequest = { if (dismissible) onDismiss() },
         properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = dismissible, dismissOnBackPress = dismissible, decorFitsSystemWindows = false),
@@ -119,6 +120,8 @@ fun AppDialog(
             while (true) {
                 view.getWindowVisibleDisplayFrame(r)
                 if (r.bottom > 0) visibleEnd = r.bottom
+                screenTop = IntArray(2).also { screen.getLocationOnScreen(it) }[1]
+                screenHeight = screen.height
                 delay(100)
             }
         }

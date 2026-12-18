@@ -1689,7 +1689,8 @@ function AgreementStep({ loan, agreementId, borrowerName, busy, onWithoutCoMaker
         <SigningLinkDialog agreement={a} loan={lv} role={linkFor} coMaker={guarantors.data?.at(-1) ?? null}
           onClose={() => { setLinkFor(null); refresh() }} />
       )}
-      {lv && <ReleaseDialog loan={lv} open={releaseOpen} onOpenChange={setReleaseOpen} onDone={() => { refresh(); navigate(`/loans/${loan.id}`) }} />}
+      {lv && <ReleaseDialog loan={lv} open={releaseOpen} onOpenChange={setReleaseOpen} onDone={refresh}
+        onReceiptClosed={() => navigate(`/loans/${loan.id}`)} />}
     </div>
   )
 }

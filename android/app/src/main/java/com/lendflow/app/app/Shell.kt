@@ -1,5 +1,6 @@
 package com.lendflow.app.app
 
+import com.lendflow.app.ui.components.rememberMovable
 import com.lendflow.app.ui.components.showsSidebar
 import com.lendflow.app.ui.components.SHORT_SCREEN_DP
 import com.lendflow.app.ui.components.LocalContentWidth
@@ -387,7 +388,8 @@ private fun ShellFrame(
 
     val navigate: (String) -> Unit = { to -> scope.launch { drawer.close() }; router.root(to) }
 
-    val body: @Composable () -> Unit = {
+    // the sidebar comes and goes as a tablet is turned: the page moves between the two layouts as it is
+    val body = rememberMovable {
         val wc = widthClass()
         Scaffold(
             containerColor = LF.Background,

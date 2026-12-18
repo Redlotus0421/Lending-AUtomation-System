@@ -34,8 +34,8 @@ export const RECEIPT_CSS = `
   .r .big{font-size:1.4em}.r .big2{font-size:1.15em}
   .r .h{margin-bottom:.15em}
   .r hr{border:0;border-top:1px dashed #000;margin:.5em 0}
-  .r .row{display:flex;justify-content:space-between;gap:.6em}
-  .r .row span:last-child{text-align:right;white-space:nowrap}
+  .r .row{display:flex;flex-wrap:wrap;justify-content:space-between;column-gap:.6em}
+  .r .row span:last-child{margin-left:auto;text-align:right;white-space:nowrap}
   .r .f{display:flex;gap:.5em}
   .r .f span:first-child{flex-shrink:0}.r .f span:last-child{word-break:break-word}
   .r .gap{height:.7em}

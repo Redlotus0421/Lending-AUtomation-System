@@ -3,6 +3,13 @@
 Each section is shown in the in-app update prompt (scripts/publish-android.mjs reads the section
 matching versionName in app/build.gradle.kts). Keep it short and in plain language.
 
+## 1.12
+• Phones and tablets: turning the device no longer clears what you typed, a receipt that is open, or a signature already drawn.
+• The release receipt now also appears when you release a loan from the last step of New loan, Reloan / Renew or Cash advance.
+• Payment schedules fit the screen: on phones the due date and payment come first; on tablets no column is cut off.
+• Receipts on 58 mm paper: long lines show the amount on the next line, the same as the printout.
+• Cash advances show their interest as one-time, not per month.
+
 ## 1.11
 • The REPRINT line is removed: a receipt printed again looks exactly like the first print.
 

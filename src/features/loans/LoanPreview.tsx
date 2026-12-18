@@ -7,13 +7,17 @@ export function rateLabel(rate: unknown, period: string) {
   return `${trimNumber(rate, 4)}% per ${PERIOD_LABEL[period] ?? period}`
 }
 
+/** A cash advance charges its interest once for the whole period, whatever the number of days. */
+export const oneTimeRate = (rate: unknown) => `${trimNumber(rate, 4)}% one-time interest`
+
 export function SummaryGrid({ calc, compact }: { calc: LoanCalculation; compact?: boolean }) {
   const s = calc.summary
+  const ca = s.loan_type === 'cash_advance'
   const items: [string, string, string?][] = [
     ['Principal', peso(s.principal)],
     ['Interest method', METHOD_LABEL[s.interest_method]],
-    ['Interest rate', rateLabel(s.interest_rate, s.rate_period), `${trimNumber(s.annual_nominal_rate, 2)}% p.a. nominal`],
-    ['Duration', s.duration_label, `${(FREQUENCY_LABEL[s.repayment_frequency] ?? s.repayment_frequency)} payments`],
+    ca ? ['Interest rate', oneTimeRate(s.interest_rate), 'for the whole period, not monthly'] : ['Interest rate', rateLabel(s.interest_rate, s.rate_period), `${trimNumber(s.annual_nominal_rate, 2)}% p.a. nominal`],
+    ['Duration', s.duration_label, ca ? undefined : `${(FREQUENCY_LABEL[s.repayment_frequency] ?? s.repayment_frequency)} payments`],
     ['Installments', num(s.installment_count)],
     ['Installment amount', peso(s.installment_amount), toNumber(s.last_installment_amount) !== toNumber(s.installment_amount) ? `Final: ${peso(s.last_installment_amount)}` : undefined],
     ['Total interest', peso(s.total_interest)],
@@ -23,7 +27,7 @@ export function SummaryGrid({ calc, compact }: { calc: LoanCalculation; compact?
     ['First due date', fmtDate(s.first_due_date)],
     ['Last due date', fmtDate(s.last_due_date)],
     ['Effective rate (EIR)', s.eir_monthly_pct != null ? `${pct(s.eir_monthly_pct)} / month` : '—', s.effective_annual_rate_pct != null ? `${pct(s.effective_annual_rate_pct)} effective p.a.` : undefined],
-    ['Rate per period', `${trimNumber(s.periodic_rate_pct, 6)}%`, `per ${PERIOD_LABEL[s.repayment_frequency]} (nominal)`],
+    ...(ca ? [] : [['Rate per period', `${trimNumber(s.periodic_rate_pct, 6)}%`, `per ${PERIOD_LABEL[s.repayment_frequency]} (nominal)`] as [string, string, string]]),
   ]
   return (
     <dl className={cn('grid grid-cols-2 gap-x-4 gap-y-3', compact ? 'sm:grid-cols-2' : 'sm:grid-cols-3 lg:grid-cols-4')}>

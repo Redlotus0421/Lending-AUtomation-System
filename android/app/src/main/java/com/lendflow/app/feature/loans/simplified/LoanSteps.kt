@@ -74,6 +74,10 @@ import com.lendflow.app.feature.loans.ErrorBox
 import com.lendflow.app.feature.loans.MainAside
 import com.lendflow.app.feature.loans.PayDaysPicker
 import com.lendflow.app.feature.loans.ScheduleTable
+import com.lendflow.app.feature.loans.LnGrid
+import com.lendflow.app.feature.loans.LnCol
+import com.lendflow.app.feature.loans.LnCell
+import com.lendflow.app.feature.loans.LnRow
 import com.lendflow.app.ui.components.Btn
 import com.lendflow.app.ui.components.BtnVariant
 import com.lendflow.app.ui.components.DateField
@@ -593,22 +597,15 @@ internal fun ReviewStep(
                 }
                 val prev = preview.obj("renewal").objs("loans")
                 if (type == "renewal" && prev.isNotEmpty()) {
-                    val shape = RoundedCornerShape(8.dp)
-                    Column(Modifier.padding(top = 16.dp).fillMaxWidth().clip(shape).border(1.dp, LF.Border, shape).horizontalScroll(rememberScrollState())) {
-                        val w = listOf(140.dp, 130.dp, 110.dp, 160.dp)
-                        Row(Modifier.background(LF.Slate50).padding(horizontal = 12.dp, vertical = 8.dp)) {
-                            listOf("Previous loan", "Contract balance", "Rebate", "Settled from new loan").forEachIndexed { i, h ->
-                                Text(h, Modifier.width(w[i]), fontSize = 12.sp, fontWeight = FontWeight.Medium, color = LF.MutedForeground, textAlign = if (i == 0) TextAlign.Start else TextAlign.End)
-                            }
-                        }
+                    LnGrid(
+                        listOf(LnCol("Previous loan", 140.dp), LnCol("Contract balance", 135.dp, end = true), LnCol("Rebate", 100.dp, end = true), LnCol("Settled", 110.dp, end = true)),
+                        Modifier.padding(top = 16.dp),
+                    ) {
                         prev.forEach { l ->
-                            HorizontalDivider(color = LF.Border)
-                            Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                                Text(l.str("loan_number"), Modifier.width(w[0]), fontSize = 14.sp)
-                                Text(peso(l.num("contract_balance")), Modifier.width(w[1]), fontSize = 14.sp, textAlign = TextAlign.End)
-                                Text(peso(l.num("interest_rebate")), Modifier.width(w[2]), fontSize = 14.sp, textAlign = TextAlign.End)
-                                Text(peso(l.num("payoff")), Modifier.width(w[3]), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.End)
-                            }
+                            LnRow(listOf(
+                                LnCell(l.str("loan_number")), LnCell(peso(l.num("contract_balance"))),
+                                LnCell(peso(l.num("interest_rebate"))), LnCell(peso(l.num("payoff")), bold = true),
+                            ))
                         }
                     }
                 }

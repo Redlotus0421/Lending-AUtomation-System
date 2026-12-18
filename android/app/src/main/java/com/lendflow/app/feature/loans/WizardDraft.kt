@@ -57,6 +57,7 @@ import com.lendflow.app.ui.components.Btn
 import com.lendflow.app.ui.components.BtnVariant
 import com.lendflow.app.ui.components.WidthClass
 import com.lendflow.app.ui.components.isCompact
+import com.lendflow.app.ui.components.rememberMovableColumn
 import com.lendflow.app.ui.components.widthClass
 import com.lendflow.app.ui.theme.LF
 import kotlinx.coroutines.CancellationException
@@ -251,15 +252,18 @@ fun RestoredBanner(text: String, onStartOver: (() -> Unit)?, onDismiss: () -> Un
  */
 @Composable
 fun MainAside(asideWidth: Dp = 380.dp, main: @Composable ColumnScope.() -> Unit, aside: @Composable ColumnScope.() -> Unit) {
+    // what was typed stays when a tablet is turned
+    val mainPart = rememberMovableColumn(main)
+    val asidePart = rememberMovableColumn(aside)
     if (widthClass() == WidthClass.Expanded) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(20.dp), content = main)
-            Column(Modifier.width(asideWidth), verticalArrangement = Arrangement.spacedBy(12.dp), content = aside)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(20.dp)) { mainPart() }
+            Column(Modifier.width(asideWidth), verticalArrangement = Arrangement.spacedBy(12.dp)) { asidePart() }
         }
     } else {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(20.dp)) {
-            main()
-            aside()
+            mainPart()
+            asidePart()
         }
     }
 }

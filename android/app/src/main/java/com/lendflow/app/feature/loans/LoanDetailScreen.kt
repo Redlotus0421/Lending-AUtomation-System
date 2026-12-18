@@ -314,7 +314,11 @@ private fun LoanHeader(loan: Row, onBack: () -> Unit, onBorrower: () -> Unit, ac
             withLink(LinkAnnotation.Clickable("borrower", TextLinkStyles(SpanStyle(fontWeight = FontWeight.Medium, color = LF.Foreground))) { onBorrower() }) {
                 append(loan.str("borrower_name"))
             }
-            append(" · ${loan.str("borrower_code")} · ${peso(loan.num("principal"))} · ${METHOD_LABEL[loan.str("interest_method")] ?: loan.str("interest_method")} ${rateLabel(loan.num("interest_rate"), loan.str("rate_period"))}")
+            append(" · ${loan.str("borrower_code")} · ${peso(loan.num("principal"))} · ")
+            append(
+                if (loan.str("loan_type") == "cash_advance") oneTimeRate(loan.num("interest_rate"))
+                else "${METHOD_LABEL[loan.str("interest_method")] ?: loan.str("interest_method")} ${rateLabel(loan.num("interest_rate"), loan.str("rate_period"))}",
+            )
         }
         Text(desc, fontSize = 14.sp, color = LF.MutedForeground)
         Spacer(Modifier.height(12.dp))

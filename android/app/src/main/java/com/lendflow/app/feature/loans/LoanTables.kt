@@ -53,7 +53,7 @@ internal class LnCell(
     val content: (@Composable () -> Unit)? = null,
 )
 
-internal class LnGridScope(val cols: List<LnCol>, val widths: List<Dp>)
+internal class LnGridScope(val cols: List<LnCol>, val widths: List<Dp>, val cellPad: Dp = 10.dp)
 
 @Composable
 internal fun LnGrid(
@@ -70,14 +70,16 @@ internal fun LnGrid(
         modifier.fillMaxWidth().then(if (bordered) Modifier.clip(shape).border(1.dp, LF.Border, shape) else Modifier),
     ) {
         val total = cols.fold(0.dp) { a, c -> a + c.width }
-        val scale = if (maxWidth > total && total > 0.dp) maxWidth / total else 1f
+        // fills the width; a table that is only slightly too wide is tightened instead of hiding its last column
+        val fit = if (total > 0.dp) maxWidth / total else 1f
+        val scale = if (fit >= 0.85f) fit else 1f
         val widths = cols.map { it.width * scale }
-        val scope = LnGridScope(cols, widths)
+        val scope = LnGridScope(cols, widths, if (scale < 1f) 6.dp else 10.dp)
         Column(Modifier.horizontalScroll(rememberScrollState())) {
             Row(Modifier.background(headerBg), verticalAlignment = Alignment.CenterVertically) {
                 cols.forEachIndexed { i, c ->
                     Text(
-                        c.header.uppercase(), Modifier.width(widths[i]).padding(horizontal = 10.dp, vertical = 8.dp),
+                        c.header.uppercase(), Modifier.width(widths[i]).padding(horizontal = scope.cellPad, vertical = 8.dp),
                         fontSize = 11.sp, fontWeight = FontWeight.Medium, color = LF.MutedForeground, letterSpacing = 0.4.sp,
                         textAlign = if (c.end) TextAlign.End else TextAlign.Start, maxLines = 1,
                     )
@@ -99,7 +101,7 @@ internal fun LnGridScope.LnRow(cells: List<LnCell>, bg: Color = Color.Transparen
             cells.forEachIndexed { i, c ->
                 val col = cols.getOrNull(i) ?: return@forEachIndexed
                 Box(
-                    Modifier.width(widths[i]).padding(horizontal = 10.dp, vertical = vPad),
+                    Modifier.width(widths[i]).padding(horizontal = cellPad, vertical = vPad),
                     contentAlignment = if (col.end) Alignment.CenterEnd else Alignment.CenterStart,
                 ) {
                     if (c.content != null) c.content.invoke()

@@ -49,6 +49,7 @@ import com.lendflow.app.app.AppState
 import com.lendflow.app.app.LocalRouter
 import com.lendflow.app.data.AgreementsService
 import com.lendflow.app.data.BorrowersService
+import com.lendflow.app.data.DataBus
 import com.lendflow.app.data.LoansService
 import com.lendflow.app.data.Row
 import com.lendflow.app.data.SimplifiedService
@@ -74,6 +75,7 @@ import com.lendflow.app.ui.components.WidthClass
 import com.lendflow.app.ui.components.rememberLoad
 import com.lendflow.app.ui.components.rememberPdfViewer
 import com.lendflow.app.ui.components.rememberRunner
+import com.lendflow.app.ui.components.rememberMovableColumn
 import com.lendflow.app.ui.components.rememberSignatureState
 import com.lendflow.app.ui.components.widthClass
 import com.lendflow.app.ui.theme.LF
@@ -279,15 +281,18 @@ internal fun AgreementStep(
         }
     }
 
+    // a signature drawn so far stays when the tablet is turned for the next signer
+    val documentPart = rememberMovableColumn(document)
+    val sidePart = rememberMovableColumn(side)
     if (widthClass() == WidthClass.Expanded) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp), content = document)
-            Column(Modifier.width(400.dp), verticalArrangement = Arrangement.spacedBy(16.dp), content = side)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) { documentPart() }
+            Column(Modifier.width(400.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) { sidePart() }
         }
     } else {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp), content = document)
-            side()
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) { documentPart() }
+            sidePart()
         }
     }
 
@@ -296,7 +301,8 @@ internal fun AgreementStep(
         SigningLinkDialog(a, lv, role, guarantors.data?.lastOrNull()) { linkFor = null; signatures.reload(); agreement.reload() }
     }
     if (releaseOpen && lv != null) {
-        ReleaseDialog(lv, onDismiss = { releaseOpen = false }, onDone = { releaseOpen = false; router.go("/loans/$loanId") })
+        // the receipt is shown first; the loan's page opens when it is closed
+        ReleaseDialog(lv, onDismiss = { releaseOpen = false }, onDone = { DataBus.bump(0) }, onReceiptClosed = { releaseOpen = false; router.go("/loans/$loanId") })
     }
 }
 

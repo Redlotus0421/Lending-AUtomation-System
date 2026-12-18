@@ -54,7 +54,11 @@ export function ApproveDialog({ loan, open, onOpenChange, onDone }: Props) {
   )
 }
 
-export function ReleaseDialog({ loan, open, onOpenChange, onDone }: Props) {
+/**
+ * onDone: the loan was released, refresh the data; the dialog stays open with the receipt to print.
+ * onReceiptClosed: the receipt was closed (leave the page here, not in onDone).
+ */
+export function ReleaseDialog({ loan, open, onOpenChange, onDone, onReceiptClosed }: Props & { onReceiptClosed?: () => void }) {
   const renewals = useLoanRenewals(loan.id)
   const pendingRenewals = (renewals.data ?? []).filter((r) => r.new_loan_id === loan.id && r.status === 'pending')
   const estimate = pendingRenewals.reduce((t, r) => t + toNumber(r.quoted_amount), 0)
@@ -74,7 +78,12 @@ export function ReleaseDialog({ loan, open, onOpenChange, onDone }: Props) {
     },
     onError: (e) => toast.error(errorMessage(e)),
   })
-  const close = (o: boolean) => { if (!o) setReleased(false); onOpenChange(o) }
+  const close = (o: boolean) => {
+    onOpenChange(o)
+    if (o || !released) return
+    setReleased(false)
+    onReceiptClosed?.()
+  }
   if (released) {
     return (
       <Dialog open={open} onOpenChange={close}>
