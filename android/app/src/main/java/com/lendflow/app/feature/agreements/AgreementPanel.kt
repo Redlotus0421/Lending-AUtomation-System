@@ -127,10 +127,16 @@ fun AgreementPanel(loan: Row) {
     val shown = list.firstOrNull { it.str("id") == selectedId } ?: current
     var voidOpen by remember { mutableStateOf(false) }
     val runner = rememberRunner()
+    // written on the agreement form; they can be changed until someone signs
+    var collateral by remember(loanId) { mutableStateOf(loan.strOrNull("collateral") ?: "") }
+    var place by remember(loanId) { mutableStateOf(loan.strOrNull("loan_place") ?: "") }
+    val canGenerateStatus = loanStatus in listOf("draft", "pending_review", "approved", "awaiting_borrower_signature", "awaiting_lender_signature")
+    val hasSigned = current != null && current.int("current_signature_count") > 0
+    val detailsEditable = canGenerateStatus && !hasSigned
 
     val generate = {
         runner.run {
-            val r = AgreementsService.generate(loanId)
+            val r = AgreementsService.generate(loanId, if (detailsEditable) mapOf("collateral" to collateral.trim(), "loan_place" to place.trim()) else null)
             Toasts.success("Agreement ${r.str("agreement_number")} generated")
             val missing = r.strings("missing_placeholders")
             if (missing.isNotEmpty()) Toasts.info("Unknown placeholders left in template: ${missing.joinToString(", ")}")
@@ -138,9 +144,16 @@ fun AgreementPanel(loan: Row) {
         }
     }
 
-    val canGenerateStatus = loanStatus in listOf("draft", "pending_review", "approved", "awaiting_borrower_signature", "awaiting_lender_signature")
     val activeLoan = loanStatus in listOf("active", "defaulted")
-    val hasSigned = current != null && current.int("current_signature_count") > 0
+    val city = auth.organization.strOrNull("city")?.trim().orEmpty()
+    val detailFields: @Composable () -> Unit = {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Field("Collateral", hint = "Leave blank if there is none.") { TextInput(collateral, { collateral = it.take(200) }, placeholder = "e.g. ATM card") }
+            Field("Place where loan is made", hint = if (city.isNotEmpty()) "Leave blank to use $city." else null) {
+                TextInput(place, { place = it.take(120) }, placeholder = city.ifEmpty { "City or town" })
+            }
+        }
+    }
     val generateDisabled = !auth.can("agreements.generate") || runner.busy || (!canGenerateStatus && !activeLoan)
 
     if (agreements.initialLoading) {
@@ -161,7 +174,10 @@ fun AgreementPanel(loan: Row) {
                 else if (loan.bool("is_migrated")) "This loan was released on paper. Keep a photo or scan of the signed agreement in the borrower's Documents."
                 else "Agreements can be generated while the loan is in draft, review or approved status.",
                 action = if (auth.can("agreements.generate") && canGenerateStatus) ({
-                    Btn("Generate agreement", { generate() }, icon = Icons.Default.Draw, loading = runner.busy)
+                    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                        detailFields()
+                        Btn("Generate agreement", { generate() }, icon = Icons.Default.Draw, loading = runner.busy)
+                    }
                 }) else null,
             )
         }
@@ -190,6 +206,13 @@ fun AgreementPanel(loan: Row) {
             }
         }
 
+        if (shown?.str("id") == current.str("id") && detailsEditable && auth.can("agreements.generate")) {
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(LF.Slate50).border(1.dp, LF.Border, RoundedCornerShape(12.dp)).padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Printed on the agreement form. Change them here, then regenerate the agreement.", fontSize = 12.sp, color = LF.MutedForeground)
+                detailFields()
+            }
+        }
         if (shown?.str("id") == current.str("id")) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (canGenerateStatus && auth.can("agreements.generate") && !hasSigned) {

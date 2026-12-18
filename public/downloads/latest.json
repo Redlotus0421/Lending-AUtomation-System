@@ -1,10 +1,10 @@
 {
-  "versionCode": 8,
-  "versionName": "1.7",
-  "url": "/downloads/LendFlow-v1.7.apk",
-  "sha256": "98de010172787f65e77560936b896af72e482cee511b6079fb3ec3c0c62479d7",
-  "size": 2700525,
+  "versionCode": 9,
+  "versionName": "1.8",
+  "url": "/downloads/LendFlow-v1.8.apk",
+  "sha256": "8bf5c93fd56fef0297e6f9006f78f9d4d80ddc54eaf19763b7a6b6ca45ca2104",
+  "size": 2716909,
   "minVersionCode": 1,
-  "notes": "• The co-maker is never assumed: cash advances and other loans start with \"Proceed without co-maker\" selected, and you choose if one is needed.\n• A loan already waiting for a co-maker's signature can also proceed without one.\n• On the web app: import many existing borrowers and loans at once from an Excel file.",
-  "publishedAt": "2026-12-13T05:09:50.805Z"
+  "notes": "• Collect all of a borrower's loans at once: every active loan and cash advance is ticked when you record a payment. Untick any that is not being paid.\n• One ATM withdrawal covers them all: the total of the ticked loans is deducted and the remaining amount to return is shown.\n• One receipt lists each loan (Loan 1, Loan 2, Cash advance) with the amount deducted and its balance, then the total deducted and the remaining amount.\n• New agreement: the Personal Loan Agreement Form. Signatures are placed on the form's own signature lines, followed by the loan details and repayment schedule.\n• New loan fields for the form: Collateral and Place where loan is made.",
+  "publishedAt": "2026-12-18T11:44:24.833Z"
 }

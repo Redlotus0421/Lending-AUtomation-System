@@ -1,5 +1,5 @@
 import { supabase } from '@/lib/supabase'
-import type { InstallmentView, LoanView, Payment, PaymentResult, Receipt, ReportResult } from '@/types/db'
+import type { CollectionQuote, CollectionResult, InstallmentView, LoanView, Payment, PaymentResult, Receipt, ReportResult } from '@/types/db'
 import { invoke, must, rpc, safeFileName, signedUrl, uploadFile } from './api'
 
 export type PaymentInput = {
@@ -19,6 +19,19 @@ export type PaymentInput = {
   idempotency_key: string
 }
 
+/** Several loans of one borrower paid at the same time; the ATM withdrawal covers all of them. */
+export type CollectionInput = {
+  items: { loan_id: string; amount: number }[]
+  payment_date: string
+  method: string
+  reference_no?: string | null
+  notes?: string | null
+  received_by?: string | null
+  /** amount withdrawn from the borrower's ATM; cash returned = atm_withdrawal - total of the items */
+  atm_withdrawal?: number | null
+  idempotency_key: string
+}
+
 export type PaymentListItem = Payment & {
   loans: { loan_number: string } | null
   borrowers: { full_name: string; borrower_code: string } | null
@@ -28,6 +41,9 @@ export type PaymentListItem = Payment & {
 
 export const paymentsService = {
   record: (p: PaymentInput) => rpc<PaymentResult>('record_payment', { p }),
+  /** Every payable loan of the borrower with the amount due on the date (default: today). */
+  collectionQuote: (borrowerId: string, asOf?: string) => rpc<CollectionQuote>('get_collection_quote', { p_borrower_id: borrowerId, p_as_of: asOf || null }),
+  recordCollection: (p: CollectionInput) => rpc<CollectionResult>('record_collection', { p }),
   reverse: (id: string, reason: string) => rpc<PaymentResult>('reverse_payment', { p_payment_id: id, p_reason: reason }),
   async uploadProof(orgId: string, loanId: string, file: File) {
     const path = `${orgId}/${loanId}/${safeFileName(file.name)}`
@@ -37,7 +53,14 @@ export const paymentsService = {
   proofUrl: (path: string) => signedUrl('payment-proofs', path, 600),
   receiptPdf: (paymentId: string, download = false) => invoke<{ url: string; receipt_number: string }>('receipt-pdf', { payment_id: paymentId, download }),
   async receipt(paymentId: string): Promise<Receipt | null> {
-    return must(await supabase.from('payment_receipts').select('*').eq('payment_id', paymentId).maybeSingle()) as Receipt | null
+    const r = must(await supabase.from('payment_receipts').select('*').eq('payment_id', paymentId).maybeSingle()) as Receipt | null
+    const collectionId = r?.data?.collection_id as string | undefined
+    if (!r || !collectionId) return r
+    // collected together with the borrower's other loans: the receipt is the one that lists them all
+    const c = must(await supabase.from('payment_collections').select('id, data, loan_payments(id, status)').eq('id', collectionId).maybeSingle()) as
+      { id: string; data: Record<string, any> | null; loan_payments: { id: string; status: string }[] | null } | null
+    if (!c?.data) return r
+    return { ...r, collection: { id: c.id, data: c.data, voided: (c.loan_payments ?? []).filter((p) => p.status === 'reversed').map((p) => p.id) } }
   },
   async list(f: { from?: string; to?: string; method?: string; status?: string; search?: string; collectorId?: string; page?: number; pageSize?: number } = {}) {
     const pageSize = f.pageSize ?? 25

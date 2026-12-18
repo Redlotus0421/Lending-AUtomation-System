@@ -1,10 +1,11 @@
 // Server-side agreement PDF rendering and permanent signature embedding.
 import { PDFDocument, rgb, StandardFonts } from 'npm:pdf-lib@1.17.1'
 import {
-  buildPlaceholderValues, disclosureRows, fillPlaceholders, orgAddress, parseTemplate, type RenderData, withAutomaticClauses,
+  buildPlaceholderValues, disclosureRows, fillPlaceholders, isPersonalForm, orgAddress, parseTemplate, type RenderData, withAutomaticClauses,
 } from '../template.ts'
 import { dateTimeManila, longDate, money, plainAmount, shortDate, SIGNER_LABEL } from '../format.ts'
 import { COLORS, DocWriter, embedImage } from './writer.ts'
+import { drawPersonalForm } from './personalForm.ts'
 
 export type SignatureField = { page: number; x: number; y: number; width: number; height: number; textY: number; label: string }
 
@@ -37,6 +38,15 @@ export async function renderAgreementPdf(data: RenderData, logo?: Uint8Array | n
   }
   w.newPage()
 
+  const fields: Record<string, SignatureField> = {}
+  // signers who still need a place to sign (the form has lines for the borrower, the lender and the co-maker)
+  const unplaced = () => data.agreement.required_signers.filter((r) => !fields[r])
+  const form = isPersonalForm(settings)
+  if (form) {
+    // page 1 is the form itself; the template text follows on the next pages
+    Object.assign(fields, drawPersonalForm(w, data))
+    if (blocks.some((b) => b.type !== 'signatures') || unplaced().length) w.newPage()
+  } else {
   // ---- letterhead ----
   w.y = w.size.height - 46
   if (logo && settings.show_logo !== false) {
@@ -67,8 +77,7 @@ export async function renderAgreementPdf(data: RenderData, logo?: Uint8Array | n
     `Agreement No. ${data.agreement.agreement_number}   ·   Loan Ref. ${data.loan.loan_number}   ·   Version ${data.agreement.version}`,
     w.y, w.fonts.sans, 8, COLORS.muted)
   w.y -= 18
-
-  const fields: Record<string, SignatureField> = {}
+  }
 
   for (const b of blocks) {
     switch (b.type) {
@@ -124,7 +133,8 @@ export async function renderAgreementPdf(data: RenderData, logo?: Uint8Array | n
         break
       }
       case 'signatures': {
-        const signers = data.agreement.required_signers
+        const signers = unplaced()
+        if (!signers.length) break
         const colW = (w.contentWidth - 30) / 2
         const blockH = 140
         w.space(10)

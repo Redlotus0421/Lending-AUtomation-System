@@ -3,6 +3,13 @@
 Each section is shown in the in-app update prompt (scripts/publish-android.mjs reads the section
 matching versionName in app/build.gradle.kts). Keep it short and in plain language.
 
+## 1.8
+• Collect all of a borrower's loans at once: every active loan and cash advance is ticked when you record a payment. Untick any that is not being paid.
+• One ATM withdrawal covers them all: the total of the ticked loans is deducted and the remaining amount to return is shown.
+• One receipt lists each loan (Loan 1, Loan 2, Cash advance) with the amount deducted and its balance, then the total deducted and the remaining amount.
+• New agreement: the Personal Loan Agreement Form. Signatures are placed on the form's own signature lines, followed by the loan details and repayment schedule.
+• New loan fields for the form: Collateral and Place where loan is made.
+
 ## 1.7
 • The co-maker is never assumed: cash advances and other loans start with "Proceed without co-maker" selected, and you choose if one is needed.
 • A loan already waiting for a co-maker's signature can also proceed without one.

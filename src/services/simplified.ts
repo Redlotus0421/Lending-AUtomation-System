@@ -63,6 +63,9 @@ export type SimplifiedDraftState = SimplifiedLoanResult & {
   repayment_frequency: string
   pay_days: [number, number] | null
   first_due_date: string | null
+  /** printed on the agreement form */
+  collateral?: string | null
+  loan_place?: string | null
   agreement_id: string | null
 }
 

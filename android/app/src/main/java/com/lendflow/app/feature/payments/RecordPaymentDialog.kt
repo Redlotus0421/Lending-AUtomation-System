@@ -32,6 +32,8 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.Receipt
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -55,6 +57,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
@@ -62,20 +65,25 @@ import androidx.compose.ui.unit.sp
 import com.lendflow.app.app.AppState
 import com.lendflow.app.app.LocalRouter
 import com.lendflow.app.data.DataBus
+import com.lendflow.app.data.EmptyRow
 import com.lendflow.app.data.LoansService
 import com.lendflow.app.data.PaymentsService
 import com.lendflow.app.data.PickedFile
 import com.lendflow.app.data.Row
 import com.lendflow.app.data.UsersService
 import com.lendflow.app.data.bool
+import com.lendflow.app.data.has
 import com.lendflow.app.data.int
 import com.lendflow.app.data.newIdempotencyKey
 import com.lendflow.app.data.num
+import com.lendflow.app.data.objs
 import com.lendflow.app.data.readable
 import com.lendflow.app.data.str
 import com.lendflow.app.data.strOrNull
 import com.lendflow.app.feature.payments.receipt.ReceiptCard
+import com.lendflow.app.feature.payments.receipt.receiptRange
 import com.lendflow.app.ui.components.AppDialog
+import com.lendflow.app.ui.components.Avatar
 import com.lendflow.app.ui.components.Btn
 import com.lendflow.app.ui.components.BtnVariant
 import com.lendflow.app.ui.components.CheckboxRow
@@ -95,6 +103,7 @@ import com.lendflow.app.ui.theme.LF
 import com.lendflow.app.util.Opt
 import com.lendflow.app.util.PAYMENT_METHODS
 import com.lendflow.app.util.fmtDate
+import com.lendflow.app.util.initials
 import com.lendflow.app.util.peso
 import com.lendflow.app.util.todayManila
 import kotlinx.coroutines.async
@@ -108,60 +117,381 @@ import kotlin.math.roundToLong
 
 /**
  * Record payment flow (RecordPaymentDialog.tsx). Shown while composed; one idempotency key per opening.
- * loanId = preselected loan (null = ask who is paying, then which of their loans), installmentId = allocate first, defaultType = regular | settlement.
- * onRecorded receives the record_payment result.
+ * loanId = the loan it was opened from (null = ask who is paying), installmentId = allocate first, defaultType = regular | settlement.
+ * A borrower with several loans pays them together: every active loan and cash advance is ticked to start with.
+ * onRecorded receives the record_payment result (the first payment of a collection).
  */
 @Composable
 fun RecordPaymentDialog(onDismiss: () -> Unit, loanId: String? = null, installmentId: String? = null, defaultType: String = "regular", onRecorded: ((Row) -> Unit)? = null) {
     // The body is (re)created each time this dialog is composed, so each opening gets ONE fresh idempotency key.
-    AppDialog(title = "Record payment", onDismiss = onDismiss, description = if (loanId != null) "Enter the amount received." else "Choose the person, then the loan, then enter the amount.", maxWidth = 672.dp) {
+    AppDialog(title = "Record payment", onDismiss = onDismiss, description = if (loanId != null) "Enter the amount received." else "Choose the person, then enter what was collected.", maxWidth = 672.dp) {
         PaymentFlow(loanId, installmentId, defaultType, onRecorded, onDismiss)
     }
+}
+
+/** What was just posted: one payment (record_payment result) or several loans collected together (record_collection result). */
+private class Posted(val collection: Boolean, val result: Row) {
+    val first: Row get() = if (collection) result.objs("payments").firstOrNull() ?: EmptyRow else result
 }
 
 @Composable
 private fun PaymentFlow(initialLoan: String?, installmentId: String?, defaultType: String, onRecorded: ((Row) -> Unit)?, onClose: () -> Unit) {
     var person by remember { mutableStateOf<Pair<String, String>?>(null) } // borrower id to name
-    var loan by remember { mutableStateOf(initialLoan?.let { it to "" }) } // loan id to the name on its card
-    // the person has a single loan, so the loan cards were skipped: going back means choosing another person
-    var onlyLoan by remember { mutableStateOf(false) }
-    var result by remember { mutableStateOf<Row?>(null) }
+    var posted by remember { mutableStateOf<Posted?>(null) }
+    // after a payment on one of several loans, "another" stays with the same person
+    var stay by remember { mutableStateOf(false) }
     var round by remember { mutableIntStateOf(0) }
+    // opened for an early settlement: that is always one loan
+    val direct = initialLoan != null && defaultType == "settlement"
+    // opened from a loan: the person is the loan's borrower, and their other loans are collected with it
+    val fromLoan = initialLoan != null && !direct
+    val loanQ = rememberLoad(initialLoan, fromLoan, live = false, enabled = fromLoan) { if (fromLoan) LoansService.get(initialLoan!!) else null }
+    val who = person ?: loanQ.data?.let { it.str("borrower_id") to it.str("borrower_name") }
 
-    val res = result
-    val who = person
-    val chosen = loan
+    fun done(p: Posted, keepPerson: Boolean) {
+        posted = p
+        stay = keepPerson
+        onRecorded?.invoke(p.first)
+    }
+
+    val res = posted
     if (res != null) {
-        SuccessView(res, anotherLabel = if (initialLoan == null && who != null && !onlyLoan) "Another payment from ${who.second}" else "Record another", onClose = onClose, onAnother = {
-            result = null
+        SuccessView(res, anotherLabel = if (initialLoan == null && who != null && stay) "Another payment from ${who.second}" else "Record another", onClose = onClose, onAnother = {
+            posted = null
             round++
-            if (initialLoan == null) {
-                loan = null
-                if (onlyLoan) person = null
-            }
+            if (initialLoan == null && !stay) person = null
         })
         return
     }
-    if (chosen == null) {
-        // the phone's back gesture returns to the people instead of closing the dialog
-        BackHandler(enabled = who != null) { person = null }
-        if (who == null) PersonPicker { person = it.borrowerId to it.name }
-        else key(who.first, round) {
-            LoanCards(who.first, who.second, onPick = { id, name, only -> loan = id to name; onlyLoan = only }, onBack = { person = null })
+    if (direct) {
+        key(initialLoan, round) {
+            PaymentForm(initialLoan!!, "", if (round == 0) installmentId else null, defaultType, canChangeLoan = false, onChangeLoan = {},
+                onDone = { r -> done(Posted(false, r), false) })
         }
         return
     }
-    fun changeLoan() { loan = null; if (onlyLoan) person = null }
-    key(chosen.first, round) {
-        PaymentForm(
-            loanId = chosen.first,
-            loanName = chosen.second,
-            installmentId = if (round == 0) installmentId else null,
-            defaultType = defaultType,
-            canChangeLoan = initialLoan == null,
-            onChangeLoan = ::changeLoan,
-            onDone = { r -> result = r; onRecorded?.invoke(r) },
-        )
+    if (who == null) {
+        if (initialLoan == null) PersonPicker { person = it.borrowerId to it.name }
+        else if (loanQ.error != null) ErrorBox(loanQ.error ?: "Loan not found")
+        else LoadingRow("Loading loan…")
+        return
+    }
+    // the phone's back gesture returns to the people instead of closing the dialog
+    BackHandler(enabled = initialLoan == null) { person = null }
+    key(who.first, round) {
+        BorrowerPayment(who.first, who.second, preferLoanId = initialLoan, installmentId = if (round == 0) installmentId else null,
+            canChangePerson = initialLoan == null, onBack = { person = null }, onDone = ::done)
+    }
+}
+
+@Composable
+private fun LoadingRow(text: String) = Row(Modifier.fillMaxWidth().padding(vertical = 56.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+    Spinner(); Spacer(Modifier.width(8.dp)); Text(text, fontSize = 14.sp, color = LF.MutedForeground)
+}
+
+// ---------------------------------------------------------------------------
+// Step 2: what is this person paying?
+// One loan: its payment form. Several: all of them are collected together, and any can be unticked.
+// ---------------------------------------------------------------------------
+@Composable
+private fun BorrowerPayment(
+    borrowerId: String,
+    name: String,
+    /** the loan the dialog was opened from, if any */
+    preferLoanId: String?,
+    installmentId: String?,
+    canChangePerson: Boolean,
+    onBack: () -> Unit,
+    onDone: (Posted, Boolean) -> Unit,
+) {
+    val q = rememberLoad(borrowerId, live = false) { PaymentsService.collectionQuote(borrowerId) }
+    // paying one loan only, with every option of the single-loan form (early settlement, a chosen installment, proof)
+    var single by remember { mutableStateOf<String?>(null) }
+    var picking by remember { mutableStateOf(false) }
+
+    val quote = q.data
+    if (quote == null) {
+        if (q.error != null) ErrorBox(q.error ?: "Loans could not be loaded") else LoadingRow("Loading loans…")
+        return
+    }
+    val loans = quote.objs("loans")
+    if (loans.isEmpty()) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("$name has no more loans to pay.", Modifier.fillMaxWidth().padding(vertical = 32.dp), fontSize = 14.sp, color = LF.MutedForeground, textAlign = TextAlign.Center)
+            if (canChangePerson) Btn("Choose another person", onBack, variant = BtnVariant.Outline, icon = Icons.AutoMirrored.Filled.ArrowBack)
+        }
+        return
+    }
+    val several = loans.size > 1
+    val one = single
+    if (!several || one != null) {
+        val l = loans.firstOrNull { it.str("loan_id") == one } ?: loans.first()
+        val id = l.str("loan_id")
+        BackHandler(enabled = several) { single = null }
+        key(id) {
+            PaymentForm(
+                loanId = id,
+                loanName = if (several) l.str("label") else if (l.str("loan_type") == "cash_advance") "Cash advance" else "",
+                installmentId = if (id == preferLoanId) installmentId else null,
+                defaultType = "regular",
+                canChangeLoan = several || canChangePerson,
+                onChangeLoan = { if (several) single = null else onBack() },
+                onDone = { r -> onDone(Posted(false, r), several) },
+            )
+        }
+        return
+    }
+    if (picking) {
+        BackHandler { picking = false }
+        LoanCards(name, loans, onPick = { single = it; picking = false }, onBack = { picking = false })
+        return
+    }
+    CollectionForm(quote, canChangePerson, onBack, onPayOne = { picking = true }, onDone = { r -> onDone(Posted(true, r), false) })
+}
+
+// ---------------------------------------------------------------------------
+// Several loans collected at the same time. Every active loan and cash advance is ticked to start with;
+// the total of the ticked ones is deducted from the ATM withdrawal and the rest goes back to the borrower.
+// ---------------------------------------------------------------------------
+private data class CollectRow(val on: Boolean = true, val amount: String = "", val typed: Boolean = false)
+
+@Composable
+private fun CollectionForm(quote: Row, canChangePerson: Boolean, onBack: () -> Unit, onPayOne: () -> Unit, onDone: (Row) -> Unit) {
+    val auth by AppState.state.collectAsState()
+    val scope = rememberCoroutineScope()
+    // ONE idempotency key for this form instance — reused on every retry/double-tap.
+    val idemKey = remember { newIdempotencyKey() }
+    val today = todayManila()
+    val borrowerId = quote.str("borrower_id")
+    val canAssign = auth.can("collections.assign")
+    val myId = auth.access.strOrNull("user_id") ?: auth.userId
+
+    var paymentDate by remember { mutableStateOf(today) }
+    var method by remember { mutableStateOf("cash") }
+    var reference by remember { mutableStateOf("") }
+    var notes by remember { mutableStateOf("") }
+    var receivedBy by remember { mutableStateOf(myId ?: "") }
+    var fromAtm by remember { mutableStateOf(false) }
+    var atm by remember { mutableStateOf("") }
+    var submitted by remember { mutableStateOf(false) }
+    var posting by remember { mutableStateOf(false) }
+    val staffQ = rememberLoad(canAssign, enabled = canAssign) { if (canAssign) UsersService.list() else emptyList() }
+
+    // what is due depends on the payment date (late penalties grow with it): quote again when it changes
+    val requote = paymentDate.isNotBlank() && paymentDate <= today && paymentDate != quote.str("as_of")
+    val dateQ = rememberLoad(borrowerId, paymentDate, requote, live = false, enabled = requote) {
+        if (requote) PaymentsService.collectionQuote(borrowerId, paymentDate) else null
+    }
+    var shown by remember { mutableStateOf(quote) }
+    LaunchedEffect(requote, dateQ.data) { if (!requote) shown = quote else dateQ.data?.let { shown = it } }
+    val loans = shown.objs("loans")
+
+    var rows by remember { mutableStateOf(quote.objs("loans").associate { it.str("loan_id") to CollectRow(amount = fixed2(it.num("due_amount"))) }) }
+    // amounts that were not typed follow the amount due on the chosen date
+    LaunchedEffect(shown) {
+        rows = loans.associate { l ->
+            val id = l.str("loan_id")
+            val r = rows[id] ?: CollectRow()
+            id to if (r.typed) r else r.copy(amount = fixed2(l.num("due_amount")))
+        }
+    }
+    fun setRow(id: String, change: (CollectRow) -> CollectRow) { rows = rows + (id to change(rows[id] ?: CollectRow())) }
+
+    val chosen = loans.filter { rows[it.str("loan_id")]?.on == true }
+    fun amountOf(l: Row) = rows[l.str("loan_id")]?.amount?.toDoubleOrNull() ?: 0.0
+    val total = round2(chosen.sumOf { amountOf(it) })
+    val withdrawn = atm.toDoubleOrNull() ?: 0.0
+    val change = round2(withdrawn - total)
+
+    fun rowError(l: Row): String? {
+        val r = rows[l.str("loan_id")] ?: return null
+        if (!r.on) return null
+        val a = r.amount.trim()
+        return when {
+            a.isEmpty() -> "Enter the amount"
+            (a.toDoubleOrNull() ?: 0.0) <= 0 -> "Must be more than zero"
+            !DECIMAL_2.matches(a) -> "Use at most 2 decimal places"
+            a.toDouble() > l.num("balance") + 0.004 -> "More than the balance of ${peso(l.num("balance"))}"
+            else -> null
+        }
+    }
+    val errors = buildMap {
+        if (chosen.isEmpty()) put("items", "Tick at least one loan to collect")
+        when {
+            paymentDate.isBlank() -> put("payment_date", "Select the payment date")
+            paymentDate > today -> put("payment_date", "Payment date cannot be in the future")
+        }
+        if (reference.length > 80) put("reference_no", "At most 80 characters")
+        else if (method != "cash" && reference.isBlank()) put("reference_no", "A transaction reference is required for non-cash payments")
+        if (notes.length > 500) put("notes", "At most 500 characters")
+        if (fromAtm) {
+            val w = atm.trim()
+            when {
+                w.isEmpty() -> put("atm_withdrawal", "Enter the amount withdrawn from the ATM")
+                !DECIMAL_2.matches(w) -> put("atm_withdrawal", "Use at most 2 decimal places")
+                (w.toDoubleOrNull() ?: 0.0) < total -> put("atm_withdrawal", "The withdrawal cannot be less than the total deducted (${peso(total)})")
+            }
+        }
+    }
+    val invalid = errors.isNotEmpty() || chosen.any { rowError(it) != null }
+    fun err(k: String) = if (submitted) errors[k] else null
+    val quoting = requote && dateQ.loading
+
+    fun submit() {
+        if (posting || quoting) return
+        submitted = true
+        if (invalid) return
+        posting = true
+        scope.launch {
+            try {
+                val r = PaymentsService.recordCollection(mapOf(
+                    "items" to chosen.map { mapOf("loan_id" to it.str("loan_id"), "amount" to round2(amountOf(it))) },
+                    "payment_date" to paymentDate,
+                    "method" to method,
+                    "reference_no" to reference.trim().ifBlank { null },
+                    "notes" to notes.trim().ifBlank { null },
+                    "received_by" to receivedBy.ifBlank { null },
+                    "atm_withdrawal" to if (fromAtm && atm.isNotBlank()) round2(atm.toDouble()) else null,
+                    "idempotency_key" to idemKey,
+                ))
+                DataBus.bump(0)
+                if (r.bool("duplicate")) Toasts.info("This collection was already recorded — showing the original receipt.")
+                else Toasts.success("${peso(r.num("total_amount"))} collected · ${r.objs("payments").size} loans")
+                onDone(r)
+            } catch (e: Exception) {
+                Toasts.error(e.readable())
+            } finally {
+                posting = false
+            }
+        }
+    }
+
+    val collectors = staffQ.data.orEmpty().filter { it.bool("is_active", true) }
+    Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
+        val outer = RoundedCornerShape(16.dp)
+        Column(Modifier.fillMaxWidth().clip(outer).background(LF.Slate50).border(1.dp, LF.Border, outer).padding(12.dp)) {
+            Row(Modifier.padding(bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Avatar(initials(quote.str("borrower_name")), 44.dp)
+                Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                    Text(quote.str("borrower_name"), fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("${loans.size} active accounts, collected together. Untick any that is not being paid.", fontSize = 13.sp, color = LF.MutedForeground)
+                }
+                if (canChangePerson) Btn("Change", onBack, variant = BtnVariant.Ghost, icon = Icons.AutoMirrored.Filled.ArrowBack, small = true)
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                loans.forEach { l ->
+                    val id = l.str("loan_id")
+                    val r = rows[id] ?: CollectRow()
+                    val due = quotedDue(l)
+                    val problem = if (submitted || r.typed) rowError(l) else null
+                    val shape = RoundedCornerShape(12.dp)
+                    Column(
+                        Modifier.fillMaxWidth().clip(shape).background(Color.White)
+                            .border(2.dp, if (!r.on) LF.Slate200 else if (due.late) LF.Red200 else LF.Blue200, shape).padding(start = 2.dp, end = 10.dp, top = 6.dp, bottom = 8.dp),
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(r.on, { on -> setRow(id) { it.copy(on = on) } }, colors = CheckboxDefaults.colors(checkedColor = LF.Blue600))
+                            Column(Modifier.weight(1f).padding(end = 8.dp).clickable { setRow(id) { it.copy(on = !it.on) } }) {
+                                val dim = if (r.on) 1f else 0.5f
+                                Text(l.str("label"), fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = LF.Foreground.copy(alpha = dim))
+                                Text(due.label, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = due.color.copy(alpha = dim))
+                            }
+                            MoneyInput(r.amount, { v -> setRow(id) { it.copy(amount = v, typed = true) } }, Modifier.width(132.dp), enabled = r.on, isError = problem != null)
+                        }
+                        // on its own line, so the loan number and balance are never cut short on a phone
+                        Text("${l.str("loan_number")} · balance ${peso(l.num("balance"))}", Modifier.padding(start = 12.dp, top = 2.dp), fontSize = 12.sp,
+                            color = LF.MutedForeground.copy(alpha = if (r.on) 1f else 0.5f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (problem != null) Text(problem, Modifier.fillMaxWidth().padding(top = 4.dp), fontSize = 12.sp, color = LF.Red600, textAlign = TextAlign.End)
+                        if (r.on && l.num("projected_penalty") > 0) {
+                            Text("Includes ${peso(l.num("projected_penalty"))} of late penalties up to the payment date.", Modifier.padding(start = 12.dp, top = 4.dp), fontSize = 11.sp, color = LF.Amber800)
+                        }
+                    }
+                }
+            }
+            err("items")?.let { Text(it, Modifier.padding(top = 8.dp), fontSize = 14.sp, color = LF.Red600) }
+            Row(Modifier.padding(top = 12.dp).fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(LF.Navy).padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(if (chosen.size == loans.size) "Total of all ${loans.size}" else "Total of ${chosen.size} of ${loans.size}", Modifier.weight(1f), fontSize = 14.sp, color = Color.White)
+                Text(peso(total), fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color.White)
+            }
+        }
+
+        // ATM collection: one withdrawal pays every ticked loan; the rest goes back to the borrower
+        Column(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(if (fromAtm) LF.Blue50.copy(alpha = 0.5f) else Color.White)
+                .border(1.dp, if (fromAtm) LF.Blue200 else LF.Border, RoundedCornerShape(12.dp)).padding(horizontal = 8.dp, vertical = 4.dp),
+        ) {
+            CheckboxRow(fromAtm, { fromAtm = it }, "Collected from the borrower's ATM",
+                description = "Enter the amount withdrawn; the total of the ticked loans is deducted and the rest is returned.")
+            if (fromAtm) {
+                Column(Modifier.padding(start = 4.dp, end = 4.dp, bottom = 8.dp, top = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Field("ATM withdrawal (₱)", required = true, error = err("atm_withdrawal")) {
+                        MoneyInput(atm, { atm = it }, isError = err("atm_withdrawal") != null)
+                    }
+                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(Color.White).border(1.dp, LF.Slate200, RoundedCornerShape(8.dp))
+                        .padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        AtmLine("ATM withdrawal", peso(withdrawn))
+                        chosen.forEach { AtmLine(it.str("label"), "− ${peso(amountOf(it))}") }
+                        Box(Modifier.fillMaxWidth().height(1.dp).background(LF.Border))
+                        AtmLine("Total deducted", peso(total), bold = true)
+                        AtmLine("Remaining amount (returned to borrower)", peso(change), bold = true, color = if (change < 0) LF.Red600 else LF.Foreground)
+                    }
+                }
+            }
+        }
+
+        val dateField: @Composable () -> Unit = {
+            Field("Payment date", required = true, error = err("payment_date")) { DateField(paymentDate, { paymentDate = it }, maxDate = today) }
+        }
+        val methodField: @Composable () -> Unit = {
+            Field("Payment method", required = true) { SelectField(method, PAYMENT_METHODS, { method = it }) }
+        }
+        val wide = !isCompact()
+        if (wide) {
+            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                Box(Modifier.weight(1f)) { dateField() }
+                Box(Modifier.weight(1f)) { methodField() }
+            }
+        } else { dateField(); methodField() }
+        Field("Transaction reference", required = method != "cash", error = err("reference_no")) {
+            TextInput(reference, { reference = it }, placeholder = REF_PLACEHOLDER[method] ?: "Reference no.", isError = err("reference_no") != null)
+        }
+        if (canAssign && collectors.isNotEmpty()) {
+            Field("Received by") {
+                SelectField(receivedBy, collectors.map { s -> Opt(s.str("id"), s.str("full_name") + if (s.str("id") == myId) " (me)" else "") }, { receivedBy = it })
+            }
+        }
+        Field("Notes", error = err("notes")) {
+            TextInput(notes, { notes = it }, placeholder = "Optional remarks (e.g. paid at branch, promise for balance)", singleLine = false, minLines = 2)
+        }
+        LinkText("Early settlement, a chosen installment or proof of payment? Pay one loan only", onPayOne, color = LF.Blue)
+
+        Box(Modifier.fillMaxWidth().height(1.dp).background(LF.Border))
+        val summary: @Composable () -> Unit = {
+            Text(
+                if (total > 0) buildAnnotatedString {
+                    append("Recording ")
+                    withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = LF.Foreground)) { append(peso(total)) }
+                    append(" on ${chosen.size} ${if (chosen.size == 1) "loan" else "loans"} · ${fmtDate(paymentDate)}")
+                    if (fromAtm && withdrawn >= total) {
+                        append(" · return ")
+                        withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = LF.Foreground)) { append(peso(change)) }
+                    }
+                } else buildAnnotatedString { append("Duplicate submissions are blocked automatically.") },
+                fontSize = 12.sp, color = LF.MutedForeground,
+            )
+        }
+        val button: @Composable (Modifier) -> Unit = { m ->
+            Btn(if (posting) "Posting…" else "Post payment", { submit() }, m.heightIn(min = 48.dp), icon = Icons.Default.Payments, loading = posting, enabled = !posting && !quoting)
+        }
+        if (wide) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f).padding(end = 12.dp)) { summary() }
+                button(Modifier.width(220.dp))
+            }
+        } else {
+            summary()
+            button(Modifier.fillMaxWidth())
+        }
     }
 }
 
@@ -677,8 +1007,10 @@ private fun SettlementQuoteBox(loading: Boolean, error: String?, quote: Row?, pa
 // ---------------------------------------------------------------------------
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun SuccessView(result: Row, anotherLabel: String, onClose: () -> Unit, onAnother: () -> Unit) {
+private fun SuccessView(posted: Posted, anotherLabel: String, onClose: () -> Unit, onAnother: () -> Unit) {
     val router = LocalRouter.current
+    val result = posted.result
+    val first = posted.first
     val dup = result.bool("duplicate")
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(LF.Green50).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -687,16 +1019,19 @@ private fun SuccessView(result: Row, anotherLabel: String, onClose: () -> Unit, 
             }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text("${if (dup) "Payment already recorded" else "Payment posted"} · ${peso(result.num("amount"))}", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                Text("${result.str("payment_number")} · Receipt ${result.str("receipt_number")} · Balance ${peso(result.num("total_outstanding"))}",
-                    fontSize = 12.sp, color = LF.MutedForeground, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text("${if (dup) "Payment already recorded" else "Payment posted"} · ${peso(if (posted.collection) result.num("total_amount") else result.num("amount"))}", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                val detail = if (posted.collection) {
+                    val pays = result.objs("payments")
+                    "${pays.size} loans · Receipt ${receiptRange(pays.map { it.str("receipt_number") })}" + if (result.has("cash_returned")) " · Returned ${peso(result.num("cash_returned"))}" else ""
+                } else "${result.str("payment_number")} · Receipt ${result.str("receipt_number")} · Balance ${peso(result.num("total_outstanding"))}"
+                Text(detail, fontSize = 12.sp, color = LF.MutedForeground, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
         if (dup) {
             Text("A payment with this submission ID already exists — no duplicate was created.",
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp)).background(LF.Blue50).padding(horizontal = 12.dp, vertical = 6.dp), fontSize = 12.sp, color = LF.Blue700)
         }
-        ReceiptCard(result.str("payment_id"), onClose = onClose)
+        ReceiptCard(first.str("payment_id"), onClose = onClose)
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Default.Add, null, Modifier.size(16.dp), tint = LF.Blue)
@@ -704,7 +1039,7 @@ private fun SuccessView(result: Row, anotherLabel: String, onClose: () -> Unit, 
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Default.Receipt, null, Modifier.size(16.dp), tint = LF.Blue)
-                LinkText("Payment details", { onClose(); router.go("/payments/${result.str("payment_id")}") }, color = LF.Blue)
+                LinkText("Payment details", { onClose(); router.go("/payments/${first.str("payment_id")}") }, color = LF.Blue)
             }
         }
     }

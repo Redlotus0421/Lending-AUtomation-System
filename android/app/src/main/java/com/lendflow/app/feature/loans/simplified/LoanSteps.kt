@@ -281,6 +281,14 @@ internal fun LoanStep(
                         Modifier.padding(top = 12.dp), fontSize = 12.sp, color = LF.MutedForeground,
                     )
                 }
+                // printed on the agreement form
+                val city = auth.organization.strOrNull("city")?.trim().orEmpty()
+                Field("Collateral", Modifier.padding(top = 16.dp), hint = "Printed on the agreement form. Leave blank if there is none.") {
+                    TextInput(s.collateral, { s.collateral = it.take(200) }, placeholder = "e.g. ATM card")
+                }
+                Field("Place where loan is made", Modifier.padding(top = 16.dp), hint = if (city.isNotEmpty()) "Leave blank to use $city." else "Printed on the agreement form.") {
+                    TextInput(s.loanPlace, { s.loanPlace = it.take(120) }, placeholder = city.ifEmpty { "City or town" })
+                }
                 Row(Modifier.padding(top = 12.dp)) {
                     Icon(Icons.Default.VerifiedUser, null, Modifier.size(16.dp), tint = LF.Teal600)
                     Text(

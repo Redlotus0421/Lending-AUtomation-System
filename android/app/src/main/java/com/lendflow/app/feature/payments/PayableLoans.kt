@@ -1,6 +1,6 @@
 package com.lendflow.app.feature.payments
 
-// Steps 1 and 2 of "Record payment": who is paying, then which of their loans.
+// Step 1 of "Record payment" (who is paying) and the loan cards used when one loan is paid on its own.
 // Port of src/features/payments/payable.ts and the PersonPicker / LoanCards of RecordPaymentDialog.tsx
 
 import androidx.compose.foundation.background
@@ -21,7 +21,6 @@ import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -154,16 +153,12 @@ internal fun PersonPicker(onPick: (Payer) -> Unit) {
     }
 }
 
-/** Step 2: which of their loans? onPick(loan id, its name, true when it is the person's only loan). */
-@Composable
-internal fun LoanCards(borrowerId: String, name: String, onPick: (String, String, Boolean) -> Unit, onBack: () -> Unit) {
-    val q = rememberLoad(borrowerId, live = false) { LoansService.list(statuses = PAYABLE, borrowerId = borrowerId, pageSize = 100).rows }
-    val loans = remember(q.data) { nameLoans(q.data.orEmpty()) }
-    val today = todayManila()
-    // nothing to choose: go straight to the payment
-    val only = loans.singleOrNull()
-    LaunchedEffect(only) { if (only != null) onPick(only.first.str("id"), only.second, true) }
+/** What is due on a loan quoted for a collection (get_collection_quote). */
+internal fun quotedDue(l: DataRow) = Due(l.str("due_kind").ifBlank { "none" }, l.strOrNull("due_date"), l.num("due_amount"))
 
+/** Paying one loan only: which one? `loans` are the quoted loans of the borrower. */
+@Composable
+internal fun LoanCards(name: String, loans: List<DataRow>, onPick: (String) -> Unit, onBack: () -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         val outer = RoundedCornerShape(16.dp)
         Column(Modifier.fillMaxWidth().clip(outer).background(LF.Slate50).border(1.dp, LF.Border, outer).padding(12.dp)) {
@@ -171,34 +166,29 @@ internal fun LoanCards(borrowerId: String, name: String, onPick: (String, String
                 Avatar(initials(name), 44.dp)
                 Column(Modifier.weight(1f).padding(start = 12.dp)) {
                     Text(name, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(if (loans.size > 1) "${loans.size} active loans. Tap the one being paid." else "Tap the loan being paid.", fontSize = 14.sp, color = LF.MutedForeground)
+                    Text("Tap the one loan being paid. Early settlement is on the next screen.", fontSize = 14.sp, color = LF.MutedForeground)
                 }
             }
-            when {
-                q.error != null && q.data == null -> ErrorBox(q.error ?: "")
-                q.data == null || only != null -> Loading("Loading loans…")
-                loans.isEmpty() -> Nothing("$name has no more loans to pay.")
-                else -> Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    loans.forEach { (l, label) ->
-                        val due = dueOf(l, today)
-                        val shape = RoundedCornerShape(12.dp)
-                        Row(
-                            Modifier.fillMaxWidth().clip(shape).background(Color.White).border(2.dp, if (due.late) LF.Red200 else LF.Slate200, shape)
-                                .clickable { onPick(l.str("id"), label, false) }.padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Text(label, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                                Text(due.label, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = due.color)
-                                Text("${l.str("loan_number")} · balance ${peso(l.num("total_outstanding"))}", Modifier.padding(top = 4.dp), fontSize = 12.sp, color = LF.MutedForeground)
-                            }
-                            Text(peso(due.amount), Modifier.padding(horizontal = 8.dp), fontSize = 18.sp, fontWeight = FontWeight.Bold, color = if (due.late) LF.Red600 else LF.Navy, maxLines = 1)
-                            Icon(Icons.AutoMirrored.Filled.ArrowForward, null, Modifier.size(20.dp), tint = LF.Blue)
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                loans.forEach { l ->
+                    val due = quotedDue(l)
+                    val shape = RoundedCornerShape(12.dp)
+                    Row(
+                        Modifier.fillMaxWidth().clip(shape).background(Color.White).border(2.dp, if (due.late) LF.Red200 else LF.Slate200, shape)
+                            .clickable { onPick(l.str("loan_id")) }.padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(l.str("label"), fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                            Text(due.label, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = due.color)
+                            Text("${l.str("loan_number")} · balance ${peso(l.num("balance"))}", Modifier.padding(top = 4.dp), fontSize = 12.sp, color = LF.MutedForeground)
                         }
+                        Text(peso(due.amount), Modifier.padding(horizontal = 8.dp), fontSize = 18.sp, fontWeight = FontWeight.Bold, color = if (due.late) LF.Red600 else LF.Navy, maxLines = 1)
+                        Icon(Icons.AutoMirrored.Filled.ArrowForward, null, Modifier.size(20.dp), tint = LF.Blue)
                     }
                 }
             }
         }
-        Btn("Choose another person", onBack, variant = BtnVariant.Outline, icon = Icons.AutoMirrored.Filled.ArrowBack)
+        Btn("Back to all loans", onBack, variant = BtnVariant.Outline, icon = Icons.AutoMirrored.Filled.ArrowBack)
     }
 }

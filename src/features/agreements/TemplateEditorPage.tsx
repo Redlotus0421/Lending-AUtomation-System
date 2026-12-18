@@ -203,6 +203,16 @@ export function TemplateEditor({ id, embedded = false, onSaved, source = LENDER_
                 <Input type="number" step="0.5" min={6} max={10} value={settings.schedule_font_size ?? 7.5} onChange={(e) => setSettings((s) => ({ ...s, schedule_font_size: Number(e.target.value) }))} className="h-10" />
               </Field>
               <Field label="Footer text" className="sm:col-span-2"><Input value={settings.footer_text ?? ''} onChange={(e) => setSettings((s) => ({ ...s, footer_text: e.target.value }))} className="h-10" /></Field>
+              <label className="flex items-center justify-between gap-3 rounded-lg border p-3 text-sm sm:col-span-2">
+                <span>
+                  <span className="block font-medium">Page 1 is the Personal Loan Agreement Form</span>
+                  <span className="block text-xs text-muted-foreground">
+                    The one-page form with the borrower, lender, date, place, amount, schedule, collateral and the three signature lines. The agreement body below prints on the pages after it, and the signatures go on the form.
+                  </span>
+                </span>
+                <Switch checked={settings.layout === 'personal_form'}
+                  onCheckedChange={(c) => setSettings((s) => { const { layout: _layout, ...rest } = s; return c ? { ...rest, layout: 'personal_form' } : rest })} />
+              </label>
             </div>
           </Panel>
           <Panel title="Agreement body" description="Use ## for section headings, **bold**, numbered lists (1.) and bullets (-). Click a placeholder to insert it at the cursor.">

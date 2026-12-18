@@ -24,6 +24,8 @@ import kotlin.math.roundToLong
 data class ReceiptCompany(val name: String, val address: String?, val phone: String?, val tin: String?)
 data class ReceiptDue(val no: Int, val date: String)
 data class ReceiptAtm(val withdrawal: Double, val payment: Double, val cashReturned: Double)
+/** One loan on a collection receipt: what was deducted for it and what is left on it. */
+data class ReceiptLoan(val label: String, val loanNo: String, val amount: Double, val remaining: Double, val isVoid: Boolean)
 
 data class ReceiptModel(
     val company: ReceiptCompany,
@@ -47,6 +49,8 @@ data class ReceiptModel(
     val isVoid: Boolean,
     /** set when the receipt is printed again later */
     val reprintedAt: String?,
+    /** several loans collected at the same time: one line per loan (null on a single-loan receipt) */
+    val loans: List<ReceiptLoan>? = null,
 )
 
 private val METHOD = mapOf(
@@ -96,6 +100,65 @@ fun buildReceiptModel(d: Row, isVoid: Boolean = false, reprint: Boolean = false)
         footer = d.text("footer_note"),
         isVoid = isVoid,
         reprintedAt = if (reprint) fmtDateTime(Instant.now().toString()) else null,
+    )
+}
+
+/** "OR-2026-000012 to 000014": the receipt numbers of the payments in one collection. */
+fun receiptRange(numbers: List<String>): String {
+    val list = numbers.filter { it.isNotBlank() }
+    if (list.size < 2) return list.firstOrNull() ?: ""
+    val first = list.first()
+    val last = list.last()
+    val cut = first.lastIndexOf('-') + 1
+    return if (cut > 0 && last.startsWith(first.substring(0, cut))) "$first to ${last.substring(cut)}" else "$first to $last"
+}
+
+private fun round2(v: Double) = (v * 100).roundToLong() / 100.0
+
+/**
+ * The one receipt of a collection (payment_collections.data): every loan paid, then the ATM withdrawal,
+ * the total deducted and the amount handed back. `voided` lists payments reversed since: their lines are
+ * marked and left out of the totals, so a reprint shows where the money stands now.
+ */
+fun buildCollectionReceiptModel(d: Row, voided: List<String> = emptyList(), reprint: Boolean = false): ReceiptModel {
+    val c = d.obj("company")
+    val lines = d.objs("lines")
+    val loans = lines.map { l ->
+        ReceiptLoan(
+            label = l.text("label") ?: if (l.str("loan_type") == "cash_advance") "Cash advance" else "Loan",
+            loanNo = l.str("loan_number"),
+            amount = l.num("amount"),
+            remaining = l.num("remaining_balance"),
+            isVoid = l.str("payment_id") in voided,
+        )
+    }
+    val live = loans.filter { !it.isVoid }
+    val total = round2(live.sumOf { it.amount })
+    val atmW = if (d.has("atm_withdrawal")) d.num("atm_withdrawal") else null
+    val allVoid = loans.isNotEmpty() && live.isEmpty()
+    val recordedAt = d.text("recorded_at") ?: d.text("issued_at")
+    return ReceiptModel(
+        company = ReceiptCompany(c.text("legal_name") ?: c.text("name") ?: "", c.text("address"), c.text("phone"), c.text("tin")),
+        receiptNo = receiptRange(lines.map { it.str("receipt_number") }),
+        paymentNo = "",
+        date = d.str("payment_date"),
+        time = recordedAt?.let { fmtTime(it).ifBlank { null } },
+        borrower = d.str("borrower_name"),
+        borrowerCode = d.text("borrower_code"),
+        loanNo = "",
+        dueDates = emptyList(),
+        method = METHOD[d.str("method")] ?: d.str("method"),
+        reference = d.text("reference_no"),
+        amount = total,
+        // what is handed back is always withdrawal - total deducted, never typed in
+        atm = atmW?.let { ReceiptAtm(it, total, round2(it - total)) },
+        remaining = live.sumOf { it.remaining },
+        status = if (allVoid) "VOID - payment reversed" else "",
+        receivedBy = d.text("collector_name") ?: d.text("recorded_by"),
+        footer = d.text("footer_note"),
+        isVoid = allVoid,
+        reprintedAt = if (reprint) fmtDateTime(Instant.now().toString()) else null,
+        loans = loans,
     )
 }
 
@@ -161,16 +224,46 @@ fun receiptLines(m: ReceiptModel, paper: Int): List<ReceiptLine> {
     m.reprintedAt?.let { center("REPRINT $it") }
     out += ReceiptLine(rule)
     row("Receipt No.", m.receiptNo, true)
-    row("Payment No.", m.paymentNo)
+    if (m.paymentNo.isNotEmpty()) row("Payment No.", m.paymentNo)
     row("Date", "${fmtDate(m.date)}${m.time?.let { " $it" } ?: ""}")
     row("Borrower", m.borrower, true)
     m.borrowerCode?.let { row("Borrower code", it) }
-    row("Loan", m.loanNo)
+    if (m.loanNo.isNotEmpty()) row("Loan", m.loanNo)
     for (d in m.dueDates) row("Due date #${d.no}", fmtDate(d.date))
     row("Method", m.method)
     m.reference?.let { row("Reference", it) }
     out += ReceiptLine(rule)
     val atm = m.atm
+    val loans = m.loans
+    if (loans != null) {
+        // several loans collected at once: the withdrawal, each loan, the total deducted, the amount handed back
+        if (atm != null) {
+            row("ATM Withdrawal", moneyP(atm.withdrawal))
+            out += ReceiptLine(rule)
+        }
+        for (l in loans) {
+            row(l.label, if (l.isVoid) "VOID" else moneyP(l.amount), true)
+            if (l.loanNo.isNotEmpty()) out += ReceiptLine(" ${ascii(l.loanNo)}")
+            when {
+                l.isVoid -> out += ReceiptLine(" Payment reversed")
+                l.remaining <= 0 -> out += ReceiptLine(" Fully paid")
+                else -> row(" Balance", moneyP(l.remaining))
+            }
+        }
+        out += ReceiptLine(rule)
+        row(if (atm != null) "Total Deducted" else "Total Paid", moneyP(m.amount), true)
+        if (atm != null) row("Remaining Amount", moneyP(atm.cashReturned), true)
+        out += ReceiptLine(rule)
+        if (m.status.isNotEmpty()) row("Status", m.status)
+        m.receivedBy?.let { row("Received by", it) }
+        m.footer?.let {
+            out += ReceiptLine("")
+            center(it)
+        }
+        out += ReceiptLine("")
+        center("Thank you!")
+        return out
+    }
     if (atm != null) {
         row("ATM Withdrawal", moneyP(atm.withdrawal))
         row("Loan Payment", moneyP(atm.payment))
