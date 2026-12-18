@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
@@ -10,9 +10,10 @@ import { useAuth } from '@/features/auth/AuthProvider'
 import { paymentsService } from '@/services/payments'
 import { errorMessage } from '@/lib/errors'
 import { openInNewTab } from '@/lib/open'
-import { fmtDate, fmtDateTime, longDate, peso, titleCase, toNumber } from '@/lib/format'
-import { printElement } from '@/lib/export'
+import { fmtDate, fmtDateTime, peso, titleCase, toNumber } from '@/lib/format'
 import { cn } from '@/lib/utils'
+import { ReceiptCard, usePaymentSlip } from './receipt/ReceiptCard'
+import { downloadReceiptPdf, printReceipt, savedPaper } from './receipt/print'
 
 type Allocation = {
   id: string; installment_id: string; principal_amount: number; interest_amount: number; charges_amount: number
@@ -25,7 +26,8 @@ export default function PaymentDetailPage() {
   const navigate = useNavigate()
   const qc = useQueryClient()
   const { can } = useAuth()
-  const receiptRef = useRef<HTMLDivElement>(null)
+  // the same receipt as on Record payment and in Records, for printing and for the PDF
+  const receiptSlip = usePaymentSlip(id, true)
   const [reverseOpen, setReverseOpen] = useState(false)
   const [pdfBusy, setPdfBusy] = useState(false)
   const [proofBusy, setProofBusy] = useState(false)
@@ -42,10 +44,15 @@ export default function PaymentDetailPage() {
   const reversed = p.status === 'reversed'
   const r = (receipt?.data ?? {}) as Record<string, any>
 
+  const printSlip = () => {
+    if (!receiptSlip.slip) return
+    try { printReceipt(receiptSlip.slip, savedPaper()) } catch (e) { toast.error(errorMessage(e)) }
+  }
   const downloadPdf = async () => {
+    if (!receiptSlip.slip) return
     setPdfBusy(true)
     try {
-      await openInNewTab(async () => (await paymentsService.receiptPdf(p.id, true)).url)
+      await downloadReceiptPdf(receiptSlip.slip, savedPaper())
     } catch (e) {
       toast.error(errorMessage(e))
     } finally {
@@ -76,10 +83,10 @@ export default function PaymentDetailPage() {
           description={<>{p.is_migrated ? 'Paid before LendFlow' : <>Receipt {receipt?.receipt_number ?? '—'}</>} · {p.borrowers?.full_name} · <Link className="text-blue-600 hover:underline" to={`/loans/${p.loan_id}`}>{p.loans?.loan_number}</Link></>}
           actions={
             <>
-              <Button variant="outline" className="bg-white" onClick={() => printElement(receiptRef.current, `Receipt ${receipt?.receipt_number ?? ''}`)} disabled={!receipt}>
+              <Button variant="outline" className="bg-white" onClick={printSlip} disabled={!receiptSlip.slip}>
                 <Printer /> Print receipt
               </Button>
-              <Button variant="outline" className="bg-white" onClick={() => void downloadPdf()} disabled={!receipt || pdfBusy}>
+              <Button variant="outline" className="bg-white" onClick={() => void downloadPdf()} disabled={!receiptSlip.slip || pdfBusy}>
                 {pdfBusy ? <Spinner /> : <Download />} Download PDF
               </Button>
               {can('payments.reverse') && !reversed && !p.is_migrated && (
@@ -171,11 +178,11 @@ export default function PaymentDetailPage() {
           </Panel>
         </div>
 
-        {/* printable receipt */}
+        {/* the receipt as it was issued: the same one as on Record payment and in Records */}
         <div>
           {receipt ? (
-            <div ref={receiptRef} className="print-area relative overflow-hidden rounded-xl border bg-white p-6 shadow-card">
-              <ReceiptView r={r} isVoid={receipt.is_void} />
+            <div className="rounded-xl border bg-white p-4 shadow-card">
+              <ReceiptCard paymentId={p.id} reprint />
             </div>
           ) : (
             <Panel title="Receipt"><p className="text-sm text-muted-foreground">No receipt was issued for this payment.</p></Panel>
@@ -205,80 +212,6 @@ export default function PaymentDetailPage() {
           }
         }}
       />
-    </div>
-  )
-}
-
-function ReceiptView({ r, isVoid }: { r: Record<string, any>; isVoid: boolean }) {
-  const c = r.company ?? {}
-  const rows: [string, unknown][] = [
-    ['Principal', r.principal_paid],
-    ['Interest', r.interest_paid],
-    ['Charges', r.charges_paid],
-    ['Penalties', r.penalty_paid],
-  ]
-  const inst = (r.installments ?? []) as { installment_no: number; due_date: string; amount: number }[]
-  return (
-    <div className="text-[13px] text-slate-900">
-      {isVoid && (
-        <div className="pointer-events-none absolute inset-0 grid place-items-center">
-          <span className="-rotate-[25deg] select-none text-[96px] font-black tracking-widest text-red-500/15">VOID</span>
-        </div>
-      )}
-      <div className="h-1.5 rounded-full bg-[#142B4A]" />
-      <div className="mt-4 text-right">
-        <p className="text-base font-semibold text-[#142B4A]">{c.legal_name || c.name}</p>
-        {c.address && <p className="text-xs text-slate-500">{c.address}</p>}
-        {(c.phone || c.email) && <p className="text-xs text-slate-500">{[c.phone, c.email].filter(Boolean).join(' · ')}</p>}
-        {c.tin && <p className="text-xs text-slate-500">TIN {c.tin}</p>}
-      </div>
-      <div className="mt-5 flex items-end justify-between gap-3 border-b pb-3">
-        <div>
-          <p className="text-lg font-bold tracking-tight">PAYMENT RECEIPT</p>
-          <p className="text-xs text-slate-500">Issued {fmtDateTime(r.issued_at)}</p>
-        </div>
-        <p className="text-sm font-bold text-red-600">No. {r.receipt_number}</p>
-      </div>
-      <dl className="mt-4 space-y-2">
-        {([
-          ['Received from', r.borrower_name, true],
-          ['Borrower code', r.borrower_code],
-          ['Loan reference', r.loan_number],
-          ['Payment date', longDate(r.payment_date)],
-          ['Method', titleCase(r.method)],
-          ['Reference', r.reference_no],
-          ['Installment(s)', inst.length ? inst.map((i) => `#${i.installment_no}`).join(', ') : null],
-          ['Payment type', r.payment_type === 'settlement' ? 'Early full settlement' : null, true],
-        ] as [string, unknown, boolean?][]).filter(([, v]) => v).map(([l, v, b]) => (
-          <div key={l} className="flex justify-between gap-4">
-            <dt className="text-slate-500">{l}</dt>
-            <dd className={cn('text-right', b && 'font-semibold')}>{String(v)}</dd>
-          </div>
-        ))}
-      </dl>
-      <div className="mt-4 flex items-center justify-between rounded-lg bg-slate-100 px-4 py-3">
-        <span className="text-xs font-bold uppercase tracking-wide text-[#142B4A]">Amount received</span>
-        <span className="tabular text-xl font-bold">{peso(r.amount)}</span>
-      </div>
-      <p className="mt-4 text-[11px] font-bold uppercase tracking-wide text-[#142B4A]">Allocation</p>
-      <dl className="mt-1.5 space-y-1.5">
-        {rows.map(([l, v]) => (
-          <div key={l} className="flex justify-between"><dt className="text-slate-500">{l}</dt><dd className="tabular">{peso(v)}</dd></div>
-        ))}
-        {toNumber(r.interest_rebated) > 0 && (
-          <div className="flex justify-between"><dt className="text-slate-500">Unearned interest rebated</dt><dd className="tabular">{peso(r.interest_rebated)}</dd></div>
-        )}
-        <div className="flex justify-between border-t pt-1.5 font-semibold"><dt>Remaining loan balance</dt><dd className="tabular">{peso(r.remaining_balance)}</dd></div>
-        <div className="flex justify-between text-slate-500"><dt>Outstanding principal</dt><dd className="tabular">{peso(r.outstanding_principal)}</dd></div>
-      </dl>
-      <div className="mt-8 flex justify-end">
-        <div className="w-48 text-center">
-          <div className="border-t border-slate-800 pt-1 text-sm font-semibold">{r.collector_name || r.recorded_by}</div>
-          <p className="text-[11px] text-slate-500">Received by</p>
-        </div>
-      </div>
-      {r.footer_note && <p className="mt-6 text-[11px] leading-relaxed text-slate-500">{r.footer_note}</p>}
-      <p className="mt-2 text-[10px] text-slate-400">Payment {r.payment_number}</p>
     </div>
   )
 }

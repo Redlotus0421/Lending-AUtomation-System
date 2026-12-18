@@ -3,6 +3,10 @@
 Each section is shown in the in-app update prompt (scripts/publish-android.mjs reads the section
 matching versionName in app/build.gradle.kts). Keep it short and in plain language.
 
+## 1.10
+• One receipt everywhere: the payment's page and a loan's payment history now show and print the same receipt as when the payment was recorded.
+• Download PDF saves that same receipt.
+
 ## 1.9
 • New payment receipt layout: Transaction Summary (ATM withdrawal, loan payment deduction, cash returned to borrower), then the Loan Payment Breakdown with the payment deducted and outstanding balance of each loan, and the totals.
 • Release receipt: when you release a new loan, a renewal or a cash advance, a receipt shows the loan amount, what was deducted and the cash released, with a line for the borrower to sign.

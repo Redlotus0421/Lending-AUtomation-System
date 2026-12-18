@@ -3,7 +3,7 @@ import {
   buildCollectionReceiptModel, buildReceiptModel, columnsFor, fieldLines, lr, paymentSlip, receiptLines, receiptRange, releaseSlip, type Slip,
 } from './model'
 import { receiptBodyHtml } from './html'
-import { escposBytes } from './print'
+import { escposBytes, receiptPdf } from './print'
 
 const DATA = {
   receipt_number: 'OR-2026-000010', payment_number: 'PAY-2026-000010', payment_date: '2026-11-25',
@@ -244,4 +244,19 @@ it('produces ESC/POS bytes that start with init and end with a cut', () => {
   const b = escposBytes(paymentSlip(buildReceiptModel(DATA)), 58)
   expect([...b.slice(0, 2)]).toEqual([0x1b, 0x40])
   expect([...b.slice(-4)]).toEqual([0x1d, 0x56, 0x42, 0x00])
+})
+
+it('saves the same receipt as a PDF: one page as wide as the roll', async () => {
+  const slip = paymentSlip(buildCollectionReceiptModel(REFERENCE))
+  for (const paper of [58, 80] as const) {
+    const doc = await receiptPdf(slip, paper)
+    expect(doc.getNumberOfPages()).toBe(1)
+    expect(doc.internal.pageSize.getWidth()).toBeCloseTo(paper, 3)
+    expect(doc.internal.pageSize.getHeight()).toBeGreaterThan(paper)
+    const pdf = new TextDecoder('latin1').decode(doc.output('arraybuffer'))
+    expect(pdf.startsWith('%PDF')).toBe(true)
+    // the lines of the printout, in Courier
+    expect(pdf).toContain('Courier')
+    for (const t of ['PAYMENT RECEIPT', 'TRANSACTION SUMMARY', 'LOAN PAYMENT BREAKDOWN', 'Received by']) expect(pdf).toContain(t)
+  }
 })

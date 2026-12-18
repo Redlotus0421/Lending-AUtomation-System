@@ -1,11 +1,12 @@
-// Receipt preview with Print receipt / Close. Used right after a payment is posted and for reprints
-// from Records. It only reads the stored receipt, so printing any number of times never creates a
-// payment or a receipt.
+// Receipt preview with Print receipt / Close. The ONE receipt of the app: shown right after a payment is
+// posted, and for every reprint (Records, the payment's page, a loan's payment history). It only reads
+// the stored receipt, so printing any number of times never creates a payment or a receipt.
 import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { Bluetooth, ChevronDown, Printer, RefreshCw } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
@@ -18,20 +19,42 @@ import { buildCollectionReceiptModel, buildReceiptModel, paymentSlip, releaseSli
 import { receiptBodyHtml, RECEIPT_CSS } from './html'
 import { bluetoothSupported, connectedPrinterName, printReceipt, printReceiptBluetooth, savedPaper, savePaper } from './print'
 
-export function ReceiptCard({ paymentId, reprint = false, onClose, className }: {
-  paymentId: string
-  reprint?: boolean
-  onClose: () => void
-  className?: string
-}) {
-  const q = useQuery({ queryKey: ['payments', 'receipt', paymentId], queryFn: () => paymentsService.receipt(paymentId) })
+/** The slip of a payment's receipt; a payment collected with the borrower's other loans gets the one receipt for all of them. */
+export function usePaymentSlip(paymentId: string, reprint = false) {
+  const q = useQuery({ queryKey: ['payments', 'receipt', paymentId], queryFn: () => paymentsService.receipt(paymentId), enabled: !!paymentId })
   const slip = useMemo(() => {
     if (!q.data) return null
     const c = q.data.collection
     return paymentSlip(c ? buildCollectionReceiptModel(c.data, { voided: c.voided, reprint }) : buildReceiptModel(q.data.data, { isVoid: q.data.is_void, reprint }))
   }, [q.data, reprint])
-  return <SlipCard slip={slip} loading={q.isLoading} error={q.error} onRetry={() => void q.refetch()} onClose={onClose} className={className}
+  return { slip, loading: q.isLoading, error: q.error, refetch: () => void q.refetch() }
+}
+
+/** `onClose` adds a Close button (inside a dialog); leave it out when the card sits on a page. */
+export function ReceiptCard({ paymentId, reprint = false, onClose, className }: {
+  paymentId: string
+  reprint?: boolean
+  onClose?: () => void
+  className?: string
+}) {
+  const r = usePaymentSlip(paymentId, reprint)
+  return <SlipCard slip={r.slip} loading={r.loading} error={r.error} onRetry={r.refetch} onClose={onClose} className={className}
     empty="No receipt was issued for this payment." />
+}
+
+/** Reprint of a payment's receipt in a dialog; reads the stored receipt, creates nothing. */
+export function ReceiptReprintDialog({ paymentId, description, onClose }: { paymentId: string | null; description?: string; onClose: () => void }) {
+  return (
+    <Dialog open={!!paymentId} onOpenChange={(o) => { if (!o) onClose() }}>
+      <DialogContent className="max-h-[92dvh] overflow-y-auto sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>Reprint receipt</DialogTitle>
+          <DialogDescription>{description ?? 'The receipt as it was issued.'}</DialogDescription>
+        </DialogHeader>
+        {paymentId && <ReceiptCard paymentId={paymentId} reprint onClose={onClose} />}
+      </DialogContent>
+    </Dialog>
+  )
 }
 
 /** The receipt for the money released to the borrower when a loan (new, renewal, cash advance) is released. */
@@ -53,7 +76,7 @@ function SlipCard({ slip: model, loading, error, onRetry, onClose, className, em
   loading: boolean
   error: unknown
   onRetry: () => void
-  onClose: () => void
+  onClose?: () => void
   className?: string
   empty: string
 }) {
@@ -107,8 +130,8 @@ function SlipCard({ slip: model, loading, error, onRetry, onClose, className, em
         </div>
       </div>
 
-      <div className="grid grid-cols-2 gap-2">
-        <Button variant="outline" className="h-12 text-base" onClick={onClose}>Close</Button>
+      <div className={cn('grid gap-2', onClose && 'grid-cols-2')}>
+        {onClose && <Button variant="outline" className="h-12 text-base" onClick={onClose}>Close</Button>}
         {bt ? (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
