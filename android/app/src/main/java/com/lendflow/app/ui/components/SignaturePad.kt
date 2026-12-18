@@ -57,6 +57,15 @@ class SignatureState {
 
     val isEmpty: Boolean get() = strokes.isEmpty() && current.isEmpty()
 
+    /** The pad got another size (the tablet was turned): a signature that no longer fits is scaled down, never cut off. */
+    internal fun resize(to: IntSize) {
+        val from = size
+        size = to
+        if (strokes.isEmpty() || from.width <= 0 || from.height <= 0 || to.width <= 0 || to.height <= 0) return
+        val k = min(1f, min(to.width.toFloat() / from.width, to.height.toFloat() / from.height))
+        if (k < 1f) strokes.replaceAll { pts -> pts.map { Offset(it.x * k, it.y * k) } }
+    }
+
     fun clear() { strokes.clear(); current.clear(); onChange?.invoke(true) }
     fun undo() { if (strokes.isNotEmpty()) strokes.removeAt(strokes.lastIndex); onChange?.invoke(isEmpty) }
 
@@ -111,7 +120,7 @@ fun SignaturePad(state: SignatureState, modifier: Modifier = Modifier, height: D
             Box(Modifier.fillMaxWidth().padding(horizontal = 24.dp).align(Alignment.BottomCenter).padding(bottom = 48.dp).height(1.dp).background(LF.Slate200))
             Canvas(
                 Modifier.fillMaxSize()
-                    .onSizeChanged { state.size = it }
+                    .onSizeChanged { state.resize(it) }
                     .pointerInput(Unit) {
                         detectTapGestures { o -> state.strokes.add(listOf(o)); state.onChange?.invoke(false) }
                     }

@@ -1,10 +1,10 @@
 {
-  "versionCode": 12,
-  "versionName": "1.11",
-  "url": "/downloads/LendFlow-v1.11.apk",
-  "sha256": "66de4ff0b6e378e95dd7fbfd3665af02cebcae8b2d49204a7e4cfb71ddf95d1e",
+  "versionCode": 13,
+  "versionName": "1.12",
+  "url": "/downloads/LendFlow-v1.12.apk",
+  "sha256": "d8e0adfd4d52e4763321aa7a44e69a457cc2adeb86bd7d46d4cd11c2cebc2e4a",
   "size": 2716909,
   "minVersionCode": 1,
-  "notes": "• The REPRINT line is removed: a receipt printed again looks exactly like the first print.",
-  "publishedAt": "2026-12-18T13:21:12.402Z"
+  "notes": "• Phones and tablets: turning the device no longer clears what you typed, a receipt that is open, or a signature already drawn.\n• The release receipt now also appears when you release a loan from the last step of New loan, Reloan / Renew or Cash advance.\n• Payment schedules fit the screen: on phones the due date and payment come first; on tablets no column is cut off.\n• Receipts on 58 mm paper: long lines show the amount on the next line, the same as the printout.\n• Cash advances show their interest as one-time, not per month.",
+  "publishedAt": "2026-12-18T13:52:42.218Z"
 }

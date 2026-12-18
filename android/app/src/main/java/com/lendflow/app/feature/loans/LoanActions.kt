@@ -110,9 +110,13 @@ fun ApproveDialog(loan: Row, onDismiss: () -> Unit, onDone: () -> Unit) {
     }
 }
 
-/** Release funds dialog (LoanActions.tsx ReleaseDialog). Shown while composed. */
+/**
+ * Release funds dialog (LoanActions.tsx ReleaseDialog). Shown while composed.
+ * onDone: the loan was released, reload the data; keep the dialog open, it now shows the receipt to print.
+ * onReceiptClosed: the receipt was closed (leave the screen here, not in onDone).
+ */
 @Composable
-fun ReleaseDialog(loan: Row, onDismiss: () -> Unit, onDone: () -> Unit) {
+fun ReleaseDialog(loan: Row, onDismiss: () -> Unit, onDone: () -> Unit, onReceiptClosed: () -> Unit = onDismiss) {
     val id = loan.str("id")
     val renewals = rememberLoanRenewals(id)
     val pendingRenewals = (renewals.data ?: emptyList()).filter { it.str("new_loan_id") == id && it.str("status") == "pending" }
@@ -125,7 +129,7 @@ fun ReleaseDialog(loan: Row, onDismiss: () -> Unit, onDone: () -> Unit) {
     // once released, the receipt to print for the borrower takes the dialog's place
     var released by remember { mutableStateOf(false) }
     if (released) {
-        ReleaseReceiptDialog(id, title = "Loan released", description = "Print the receipt for the borrower. It can be printed again later from the loan's Actions menu.", onClose = onDismiss)
+        ReleaseReceiptDialog(id, title = "Loan released", description = "Print the receipt for the borrower. It can be printed again later from the loan's Actions menu.", onClose = onReceiptClosed)
         return
     }
     AppDialog(

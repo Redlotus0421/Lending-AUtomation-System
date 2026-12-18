@@ -53,6 +53,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -318,13 +320,25 @@ private fun RCenter(text: String, bold: Boolean = false, small: Boolean = false,
         fontSize = (11.5f * scale * if (small) 0.9f else 1f).sp, lineHeight = (15.5f * scale).sp)
 }
 
+/** Label on the left, value on the right. When both do not fit on one line the value goes on the next one, as on paper. */
 @Composable
 private fun RRow(label: String, value: String, bold: Boolean = false, scale: Float = 1f) {
     val w = if (bold) FontWeight.Bold else FontWeight.Normal
     val size = (11.5f * scale).sp
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-        Text(label, Modifier.weight(1f), fontWeight = w, fontSize = size)
-        Text(value, fontWeight = w, fontSize = size, textAlign = TextAlign.End, softWrap = false, maxLines = 1)
+    Layout({
+        Text(label, fontWeight = w, fontSize = size)
+        Text(value, fontWeight = w, fontSize = size, textAlign = TextAlign.End)
+    }, Modifier.fillMaxWidth()) { (l, v), c ->
+        val width = c.maxWidth
+        val text = c.copy(minWidth = 0, minHeight = 0)
+        val gap = 7.dp.roundToPx()
+        val oneLine = l.maxIntrinsicWidth(Constraints.Infinity) + gap + v.maxIntrinsicWidth(Constraints.Infinity) <= width
+        val lp = l.measure(text)
+        val vp = v.measure(text)
+        layout(width, if (oneLine) maxOf(lp.height, vp.height) else lp.height + vp.height) {
+            lp.place(0, 0)
+            vp.place(width - vp.width, if (oneLine) 0 else lp.height)
+        }
     }
 }
 

@@ -31,7 +31,7 @@ import { fmtDate, fmtDateTime, METHOD_LABEL, peso, phMobile, timeAgo, titleCase,
 import { cn } from '@/lib/utils'
 import type { LoanCalculation, LoanView } from '@/types/db'
 import { AdjustmentDialog, ApproveDialog, AssignStaffDialog, ReleaseDialog, ReleaseReceiptDialog, RescheduleDialog, SettlementQuoteCard } from './LoanActions'
-import { Disclosures, rateLabel, ScheduleTable, SummaryGrid } from './LoanPreview'
+import { Disclosures, oneTimeRate, rateLabel, ScheduleTable, SummaryGrid } from './LoanPreview'
 import { RenewalPanel } from './simplified/RenewalPanel'
 import { migrationService } from '@/services/migration'
 import { simplifiedService } from '@/services/simplified'
@@ -94,7 +94,7 @@ export default function LoanDetailPage() {
       <PageHeader
         back={<button onClick={() => navigate(-1)} className="mb-2 inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"><ArrowLeft className="size-3.5" /> Back</button>}
         title={<span className="flex flex-wrap items-center gap-2">{loan.loan_number} <LoanStatusBadge status={s} />{loan.lending_mode === 'simplified' && <Pill tone="teal" dot={false}>Simplified</Pill>}{loan.loan_type === 'cash_advance' && <Pill tone="violet" dot={false}>Cash advance</Pill>}{loan.is_migrated && <Pill tone="blue" dot={false}>Migrated</Pill>}</span>}
-        description={<><Link to={`/borrowers/${loan.borrower_id}`} className="font-medium text-foreground hover:underline">{loan.borrower_name}</Link> · {loan.borrower_code} · {peso(loan.principal)} · {METHOD_LABEL[loan.interest_method]} {rateLabel(loan.interest_rate, loan.rate_period)}</>}
+        description={<><Link to={`/borrowers/${loan.borrower_id}`} className="font-medium text-foreground hover:underline">{loan.borrower_name}</Link> · {loan.borrower_code} · {peso(loan.principal)} · {loan.loan_type === 'cash_advance' ? oneTimeRate(loan.interest_rate) : `${METHOD_LABEL[loan.interest_method]} ${rateLabel(loan.interest_rate, loan.rate_period)}`}</>}
         actions={
           <>
             {primary}
