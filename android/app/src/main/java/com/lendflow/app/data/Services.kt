@@ -11,6 +11,8 @@ import java.security.SecureRandom
 /** A file chosen on the device (photo, ID, proof of payment, template document). */
 class PickedFile(val name: String, val mime: String?, val bytes: ByteArray) {
     val size: Int get() = bytes.size
+    /** the smaller copy that is uploaded (PhotoShrinker); kept here so it goes away with the file */
+    var upload: kotlinx.coroutines.Deferred<PickedFile>? = null
 }
 
 private fun searchParts(s: String, vararg cols: String, mobile: Boolean = false): String {

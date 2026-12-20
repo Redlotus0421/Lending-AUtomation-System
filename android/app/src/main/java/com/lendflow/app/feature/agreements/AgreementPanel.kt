@@ -1,5 +1,6 @@
 package com.lendflow.app.feature.agreements
 
+import androidx.compose.runtime.LaunchedEffect
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.background
@@ -120,6 +121,7 @@ fun AgreementPanel(loan: Row) {
     val auth by AppState.state.collectAsState()
     val loanId = loan.str("id")
     val loanStatus = loan.str("status")
+    LaunchedEffect(Unit) { Supa.wake("agreement-sign"); Supa.wake("agreement-generate") }
     val agreements = rememberLoad(loanId) { AgreementsService.forLoan(loanId) }
     val list = agreements.data ?: emptyList()
     val current = list.firstOrNull { it.str("status") !in listOf("superseded", "voided", "failed") } ?: list.firstOrNull()

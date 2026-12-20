@@ -4,24 +4,28 @@
 // POST { action: 'sign', agreement_id, role: 'borrower' | 'co_maker', in_person: true, signature: dataURL, consent: true }
 // POST { action: 'rebuild', agreement_id }   — idempotent re-embed of all committed signatures
 import {
-  adminClient, clientIp, decodeDataUrlPng, HttpError, json, readJson, requirePermission, requireUser, serve,
+  adminClient, clientIp, decodeDataUrlPng, HttpError, json, readJson, requirePermission, requireUser, serve, userClient,
 } from '../_shared/http.ts'
-import { commitSignature, rebuildSignedPdf } from '../_shared/signing.ts'
+import { commitSignature, loadRenderData, rebuildSignedPdf } from '../_shared/signing.ts'
 
 serve(async (req) => {
-  const { client, access, userId } = await requireUser(req)
   const body = await readJson<{
     action?: string; agreement_id?: string; role?: string; signature?: string; consent?: boolean; signer_name?: string
     in_person?: boolean
   }>(req)
   if (!body.agreement_id) throw new HttpError(400, 'agreement_id is required')
+  const admin = adminClient()
 
-  // RLS check: the caller must be able to see this agreement
-  const { data: agreement, error } = await client.from('loan_agreements')
-    .select('id, status, organization_id, required_signers').eq('id', body.agreement_id).maybeSingle()
+  // asked at the same time; nothing is used or written before every check below has passed
+  const [{ access, userId }, { data: agreement, error }, loaded] = await Promise.all([
+    requireUser(req),
+    // RLS check: the caller must be able to see this agreement
+    userClient(req).from('loan_agreements')
+      .select('id, status, organization_id, required_signers').eq('id', body.agreement_id).maybeSingle(),
+    body.action === 'sign' ? loadRenderData(admin, body.agreement_id).catch(() => null) : null,
+  ])
   if (error) throw new HttpError(400, error.message)
   if (!agreement || agreement.organization_id !== access.organization_id) throw new HttpError(404, 'Agreement not found')
-  const admin = adminClient()
 
   if (body.action === 'rebuild') {
     requirePermission(access, 'agreements.generate')
@@ -46,9 +50,8 @@ serve(async (req) => {
   let signerName = role === 'lender' ? access.full_name : (body.signer_name ?? '').trim()
   if (inPersonParty) {
     // the borrower's / co-maker's name always comes from the loan record, never from the client
-    const { data: rd, error: e2 } = await admin.rpc('lf_agreement_render_data', { p_agreement_id: agreement.id })
-    if (e2) throw new HttpError(400, e2.message)
-    signerName = role === 'borrower' ? (rd as any)?.borrower?.full_name ?? '' : (rd as any)?.co_maker?.full_name ?? ''
+    const rd = loaded ?? await loadRenderData(admin, agreement.id)
+    signerName = role === 'borrower' ? rd.borrower?.full_name ?? '' : rd.co_maker?.full_name ?? ''
   }
   if (!signerName) throw new HttpError(400, 'Signer name is required')
 
@@ -62,6 +65,8 @@ serve(async (req) => {
     png,
     ip: clientIp(req),
     userAgent: req.headers.get('user-agent') ?? '',
+    data: loaded ?? undefined,
+    pdfLater: true,
   })
   return json(out)
 })

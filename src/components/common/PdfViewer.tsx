@@ -11,6 +11,12 @@ import { Spinner } from './index'
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerSrc
 
+let worker: pdfjs.PDFWorker | undefined
+/** Starts the PDF engine (one for the whole app). Called before a document is needed, the first page shows sooner. */
+export function preparePdfViewer(): pdfjs.PDFWorker {
+  return (worker ??= new pdfjs.PDFWorker())
+}
+
 /**
  * Canvas-based PDF viewer (pdf.js). Works on mobile browsers, which cannot
  * display PDFs inline in an iframe. Supports zoom, page scrolling and full screen.
@@ -31,18 +37,30 @@ export function PdfViewer({ url, className, fileName, height = '70vh', allowFull
   const [full, setFull] = useState(false)
   const [rendering, setRendering] = useState(false)
 
+  // A link to the same file gets a new signature whenever the data refreshes: only another file is loaded.
+  // The pages on screen stay until the new ones can replace them.
+  const file = url?.split('?')[0]
+  const latest = useRef(url)
+  latest.current = url
+  const shown = useRef<{ destroy: () => Promise<void> } | null>(null)
   useEffect(() => {
-    if (!url) return
+    if (!file) return
     let cancelled = false
-    setDoc(null)
     setError(null)
-    const task = pdfjs.getDocument({ url })
-    task.promise.then((d) => !cancelled && setDoc(d)).catch((e) => !cancelled && setError(e?.message ?? 'Could not load document'))
+    const task = pdfjs.getDocument({ url: latest.current!, worker: preparePdfViewer() })
+    task.promise.then((d) => {
+      if (cancelled) return
+      const old = shown.current
+      shown.current = task
+      setDoc(d)
+      void old?.destroy()
+    }).catch((e) => !cancelled && setError(e?.message ?? 'Could not load document'))
     return () => {
       cancelled = true
-      void task.destroy()
+      if (shown.current !== task) void task.destroy()
     }
-  }, [url])
+  }, [file])
+  useEffect(() => () => { void shown.current?.destroy(); shown.current = null }, [])
 
   // track available width for "fit to width"
   useEffect(() => {
@@ -53,14 +71,17 @@ export function PdfViewer({ url, className, fileName, height = '70vh', allowFull
     return () => ro.disconnect()
   }, [full])
 
+  const run = useRef(0)
   const render = useCallback(async () => {
     const host = pagesRef.current
     if (!doc || !host || fitWidth <= 0) return
+    const mine = ++run.current // a newer drawing replaces this one
     setRendering(true)
-    host.innerHTML = ''
+    const before = [...host.children]
     const dpr = Math.min(window.devicePixelRatio || 1, 2.5)
     for (let i = 1; i <= doc.numPages; i++) {
       const page = await doc.getPage(i)
+      if (mine !== run.current) return
       const base = page.getViewport({ scale: 1 })
       const scale = (fitWidth / base.width) * zoom
       const vp = page.getViewport({ scale: scale * dpr })
@@ -70,14 +91,20 @@ export function PdfViewer({ url, className, fileName, height = '70vh', allowFull
       canvas.style.width = `${Math.floor(vp.width / dpr)}px`
       canvas.style.height = `${Math.floor(vp.height / dpr)}px`
       canvas.className = 'mx-auto mb-3 block bg-white shadow-md ring-1 ring-black/5'
-      host.appendChild(canvas)
       await page.render({ canvas, canvasContext: canvas.getContext('2d')!, viewport: vp }).promise
+      if (mine !== run.current) return
+      // page by page in place of the old ones, so the first page shows at once and the scroll position stays
+      const old = before[i - 1]
+      if (old?.parentNode === host) host.replaceChild(canvas, old)
+      else host.appendChild(canvas)
     }
+    for (const el of [...host.children].slice(doc.numPages)) el.remove()
     setRendering(false)
   }, [doc, fitWidth, zoom])
 
   useEffect(() => {
-    void render()
+    // replaced by a newer document or zoom while drawing: nothing to report
+    render().catch(() => setRendering(false))
   }, [render])
 
   return (

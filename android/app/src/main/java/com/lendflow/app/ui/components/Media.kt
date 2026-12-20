@@ -1,5 +1,6 @@
 package com.lendflow.app.ui.components
 
+import kotlinx.coroutines.async
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -230,7 +231,7 @@ fun StorageImage(bucket: String, path: String?, modifier: Modifier = Modifier, c
 // Native PDF viewer (android.graphics.pdf.PdfRenderer)
 // ---------------------------------------------------------------------------
 /** Renders every page of a PDF to bitmaps (2x for crisp text). */
-suspend fun renderPdf(context: Context, bytes: ByteArray, maxWidthPx: Int = 1600): List<Bitmap> = withContext(Dispatchers.IO) {
+suspend fun renderPdf(context: Context, bytes: ByteArray, maxWidthPx: Int = 1600, onPage: (List<Bitmap>) -> Unit = {}): List<Bitmap> = withContext(Dispatchers.IO) {
     val f = File.createTempFile("view", ".pdf", context.cacheDir)
     f.writeBytes(bytes)
     val out = mutableListOf<Bitmap>()
@@ -243,6 +244,7 @@ suspend fun renderPdf(context: Context, bytes: ByteArray, maxWidthPx: Int = 1600
                     bmp.eraseColor(AColor.WHITE)
                     p.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                     out += bmp
+                    onPage(out.toList())
                 }
             }
         }
@@ -251,14 +253,61 @@ suspend fun renderPdf(context: Context, bytes: ByteArray, maxWidthPx: Int = 1600
     out
 }
 
-/** Pages of a PDF in a scrolling column with pinch-to-zoom. */
+/**
+ * A phone photo is often 4-10 MB, which is slow to upload on mobile data. Returns it as an upright JPEG of at
+ * most 2000 px on the long side (names and numbers on an ID stay readable). Small files, PDFs, and anything
+ * that cannot be read are returned as they are. [prepare] it when it is picked: the work is then done by the
+ * time it is uploaded.
+ */
+object PhotoShrinker {
+    private val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.Default)
+    fun prepare(f: com.lendflow.app.data.PickedFile): kotlinx.coroutines.Deferred<com.lendflow.app.data.PickedFile> =
+        synchronized(f) { f.upload ?: scope.async { shrink(f) }.also { f.upload = it } }
+}
+
+suspend fun shrinkPhoto(f: com.lendflow.app.data.PickedFile): com.lendflow.app.data.PickedFile = PhotoShrinker.prepare(f).await()
+
+private suspend fun shrink(f: com.lendflow.app.data.PickedFile): com.lendflow.app.data.PickedFile = withContext(Dispatchers.Default) {
+    if (f.mime?.startsWith("image/") != true || f.size <= 500 * 1024) return@withContext f
+    try {
+        val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        android.graphics.BitmapFactory.decodeByteArray(f.bytes, 0, f.size, o)
+        val long = maxOf(o.outWidth, o.outHeight)
+        if (long <= 0) return@withContext f
+        var sample = 1
+        while (long / (sample * 2) >= 2000) sample *= 2
+        val raw = android.graphics.BitmapFactory.decodeByteArray(f.bytes, 0, f.size, android.graphics.BitmapFactory.Options().apply { inSampleSize = sample })
+            ?: return@withContext f
+        val exif = android.media.ExifInterface(java.io.ByteArrayInputStream(f.bytes))
+        val turn = when (exif.getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION, android.media.ExifInterface.ORIENTATION_NORMAL)) {
+            android.media.ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+            android.media.ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+            android.media.ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+            else -> 0f
+        }
+        val scale = minOf(1f, 2000f / maxOf(raw.width, raw.height))
+        val upright = Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, android.graphics.Matrix().apply { postScale(scale, scale); postRotate(turn) }, true)
+        // transparent pictures get a white background
+        val flat = Bitmap.createBitmap(upright.width, upright.height, Bitmap.Config.ARGB_8888)
+        android.graphics.Canvas(flat).apply { drawColor(AColor.WHITE); drawBitmap(upright, 0f, 0f, null) }
+        val out = java.io.ByteArrayOutputStream()
+        flat.compress(Bitmap.CompressFormat.JPEG, 85, out)
+        if (out.size() >= f.size) f
+        else com.lendflow.app.data.PickedFile(f.name.substringBeforeLast('.').ifBlank { "photo" } + ".jpg", "image/jpeg", out.toByteArray())
+    } catch (_: Throwable) { f }
+}
+
+/** Pages of a PDF in a scrolling column with pinch-to-zoom. The pages on screen stay until a newer PDF is drawn. */
 @Composable
 fun PdfPages(bytes: ByteArray, modifier: Modifier = Modifier) {
     val context = LocalContext.current
-    var pages by remember(bytes) { mutableStateOf<List<Bitmap>?>(null) }
+    var pages by remember { mutableStateOf<List<Bitmap>?>(null) }
     var error by remember(bytes) { mutableStateOf<String?>(null) }
     LaunchedEffect(bytes) {
-        try { pages = renderPdf(context, bytes) } catch (e: Exception) { error = "This PDF could not be displayed." }
+        val first = pages == null // the first page shows as soon as it is drawn
+        try { pages = renderPdf(context, bytes) { done -> if (first) pages = done } }
+        catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (e: Exception) { error = "This PDF could not be displayed." }
     }
     var scale by remember { mutableFloatStateOf(1f) }
     var offsetX by remember { mutableFloatStateOf(0f) }

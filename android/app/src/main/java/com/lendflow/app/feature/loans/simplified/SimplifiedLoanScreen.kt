@@ -5,6 +5,12 @@ package com.lendflow.app.feature.loans.simplified
 // decides that this page is used; staff never pick the mode. Every figure — rate, fees, outstanding
 // balances, deductions — is computed by the database.
 
+import com.lendflow.app.data.Supa
+import com.lendflow.app.ui.components.shrinkPhoto
+import kotlinx.coroutines.supervisorScope
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.async
 import com.lendflow.app.data.objs
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -222,6 +228,10 @@ internal class SimplifiedState(initial: JsonObject?, typeParam: String?, borrowe
     var savedBorrower by mutableStateOf(initial.strOrNull("savedBorrower"))
     var finished by mutableStateOf(false)
     var busy by mutableStateOf(false)
+    /** what is being done while busy, shown on the button */
+    var progress by mutableStateOf("")
+    /** files already uploaded for this borrower: a retry sends only what is missing */
+    val sent = java.util.concurrent.ConcurrentHashMap<String, PickedFile>()
 
     fun toJson(): JsonObject = jsonOf(
         "v" to 1, "step" to step, "type" to type, "borrower" to borrower.toJson(), "borrowerId" to borrowerId, "mode" to mode, "quickCa" to quickCa, "pick" to pick, "renewIds" to renewIds,
@@ -394,6 +404,7 @@ fun SimplifiedLoanScreen(type: String?, borrowerId: String?, resume: String? = n
         s.fileErrors = emptyMap()
         s.createdBorrowerId = null
         s.uploadsDone = false
+        s.sent.clear()
         s.borrowerId = null
         s.mode = null
         s.quickCa = false
@@ -510,6 +521,8 @@ fun SimplifiedLoanScreen(type: String?, borrowerId: String?, resume: String? = n
         }
     }
 
+    LaunchedEffect(s.step) { if (s.step == "loan") { Supa.wake("agreement-generate"); Supa.wake("agreement-sign") } }
+
     val debounced = rememberDebounced(inputJson, 400)
     val preview = rememberPreview(debounced, enabled = s.step == "loan") { SimplifiedService.preview(it) }
     val previewFresh = inputJson != null && debounced == inputJson && preview.freshFor(debounced)
@@ -564,6 +577,7 @@ fun SimplifiedLoanScreen(type: String?, borrowerId: String?, resume: String? = n
             var loan: Row? = s.created
             var regenerate = false
             val json = inp.toJson().toString()
+            s.progress = "Saving the loan…"
             if (loan == null) {
                 loan = SimplifiedService.create(inp + ("borrower_id" to bid) + ("idempotency_key" to s.requestKey))
                 s.created = loan
@@ -588,7 +602,9 @@ fun SimplifiedLoanScreen(type: String?, borrowerId: String?, resume: String? = n
             // 3. generate the agreement preview from the existing template (the collateral and place are saved with it)
             if (regenerate || s.agreementId == null || s.detailsDirty) {
                 val key = s.detailsKey
-                val a = AgreementsService.generate(loan!!.str("id"), s.details)
+                s.progress = "Making the agreement…"
+                // the collateral and place are sent only when they changed: they are already on the loan otherwise
+                val a = AgreementsService.generate(loan!!.str("id"), if (s.detailsDirty) s.details else null)
                 s.agreementId = a.str("id")
                 s.savedDetails = key
             }
@@ -597,6 +613,7 @@ fun SimplifiedLoanScreen(type: String?, borrowerId: String?, resume: String? = n
             return true
         } finally {
             s.busy = false
+            s.progress = ""
         }
     }
 
@@ -804,9 +821,12 @@ internal suspend fun saveBorrower(s: SimplifiedState): Pair<String, Boolean> {
         "full_name" to v.co_name.trim(), "relationship" to v.co_relationship.ifEmpty { null },
         "mobile_number" to v.co_mobile.trim().ifEmpty { null }?.let { normalizePhMobile(it) }, "address" to v.co_address.trim().ifEmpty { null },
     ) else null
+    var newOrg: String? = null
     if (bid == null) {
+        s.progress = "Saving the borrower…"
         val b = BorrowersService.create(core, identity, coMaker)
         bid = b.str("id")
+        newOrg = b.strOrNull("organization_id")
         s.createdBorrowerId = bid
         s.savedBorrower = vJson
     } else if (s.savedBorrower != null && vJson != s.savedBorrower) {
@@ -825,18 +845,27 @@ internal suspend fun saveBorrower(s: SimplifiedState): Pair<String, Boolean> {
     }
     if (!s.uploadsDone) {
         if (f.photo != null || f.id != null || f.atm != null) {
-            val org = BorrowersService.get(bid).str("organization_id")
-            f.photo?.let { photo ->
-                val path = BorrowersService.uploadBorrowerFile(org, bid, "profile", photo)
-                BorrowersService.update(bid, mapOf("profile_photo_path" to path))
+            s.progress = "Uploading the photos…"
+            val id: String = bid
+            val org = newOrg ?: BorrowersService.get(id).str("organization_id")
+            suspend fun send(k: String, file: PickedFile?, save: suspend (PickedFile) -> Unit) {
+                if (file == null || s.sent[k] === file) return
+                save(shrinkPhoto(file))
+                s.sent[k] = file
             }
-            f.id?.let { idFile ->
-                if (identity != null) {
-                    val path = BorrowersService.uploadBorrowerFile(org, bid, "identity", idFile)
-                    BorrowersService.saveIdentity(bid, mapOf("id_front_path" to path))
-                } else BorrowersService.addDocument(org, bid, idFile, "valid_id", "Valid ID", "identity")
+            // together, each one made small enough for mobile data; one failing does not stop the others
+            supervisorScope {
+                listOf(
+                    async { send("photo", f.photo) { BorrowersService.update(id, mapOf("profile_photo_path" to BorrowersService.uploadBorrowerFile(org, id, "profile", it))) } },
+                    async {
+                        send("id", f.id) {
+                            if (identity != null) BorrowersService.saveIdentity(id, mapOf("id_front_path" to BorrowersService.uploadBorrowerFile(org, id, "identity", it)))
+                            else BorrowersService.addDocument(org, id, it, "valid_id", "Valid ID", "identity")
+                        }
+                    },
+                    async { send("atm", f.atm) { BorrowersService.addDocument(org, id, it, "atm_card", "ATM card", "identity") } },
+                ).also { it.joinAll() }.awaitAll()
             }
-            f.atm?.let { BorrowersService.addDocument(org, bid, it, "atm_card", "ATM card", "identity") }
         }
         s.uploadsDone = true
     }

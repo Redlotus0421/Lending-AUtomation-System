@@ -126,6 +126,9 @@ Business logic is **not** in React components:
   A borrower without open loans skips the loan-accounts screen.
 - **Making a loan (Complete Lending):** Borrower → Loan details → Agreement. The live calculation beside the loan details
   carries the payment schedule and the rate disclosure (there is no separate preview step).
+- **Waiting time:** `agreement-sign` answers once a signature is committed and rebuilds the PDF after the response
+  (`afterResponse`, retried; the next signature also repairs it). Only the last signature waits for the sealed PDF. The apps
+  wake the Edge Functions when the loan form opens (empty OPTIONS request) and shrink photos over 500 KB to 2000 px before upload.
 - **Payment shorter than the cutoff:** when the ATM withdrawal is less than what is due, the apps deduct all of it (oldest due
   date first across the ticked loans, `shortfall.ts` / `Shortfall.kt`). The rest stays on its installment, and the penalty
   engine charges it per the loan's late-payment terms after the grace days (`lf_penalty_increment`, on the unpaid amount only).

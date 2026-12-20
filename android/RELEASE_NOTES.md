@@ -3,6 +3,11 @@
 Each section is shown in the in-app update prompt (scripts/publish-android.mjs reads the section
 matching versionName in app/build.gradle.kts). Keep it short and in plain language.
 
+## 1.15
+• Faster agreements: photos are made smaller and sent together, and the button shows what is being done.
+• Faster signing: the next signature box appears as soon as a signature is saved.
+• The agreement stays on screen while the signed copy is being prepared; its first page shows sooner.
+
 ## 1.14
 • Complete Lending: the Preview step is removed. Making a loan is now Borrower, Loan details, Agreement. The payment schedule and rate disclosure are beside the loan details.
 • The keyboard no longer covers the borrower list when you start a loan.

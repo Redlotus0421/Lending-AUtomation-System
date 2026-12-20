@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
@@ -31,6 +31,7 @@ export function AgreementPanel({ loan }: { loan: LoanView }) {
   // written on the agreement form; they can be changed until someone signs
   const [collateral, setCollateral] = useState(loan.collateral ?? '')
   const [place, setPlace] = useState(loan.loan_place ?? '')
+  useEffect(() => { agreementsService.wake('agreement-sign'); agreementsService.wake('agreement-generate') }, [])
   const agreements = useQuery({ queryKey: ['loan', loan.id, 'agreements'], queryFn: () => agreementsService.forLoan(loan.id) })
   const list = agreements.data ?? []
   const current = list.find((a) => a.status !== 'superseded' && a.status !== 'voided' && a.status !== 'failed') ?? list[0]
@@ -421,7 +422,7 @@ function InAppSignDialog({ agreement, role, borrowerName = '', coMakerName = '',
       : { agreement_id: agreement.id, role, signature: png, signer_name: role === 'lender' ? undefined : name }),
     onSuccess: (r) => {
       const res = r.result as { finalized?: boolean }
-      toast.success(res?.finalized ? 'Agreement fully signed — final PDF sealed' : 'Signature embedded in the agreement')
+      toast.success(res?.finalized ? 'Agreement fully signed — final PDF sealed' : 'Signature saved on the agreement')
       onClose(true)
     },
     onError: (e) => toast.error(errorMessage(e)),
