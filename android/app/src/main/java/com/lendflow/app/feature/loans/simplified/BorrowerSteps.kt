@@ -54,8 +54,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
@@ -426,11 +424,9 @@ internal fun SearchStep(selected: String?, onBack: () -> Unit, locked: Boolean =
     var last by remember { mutableStateOf<List<Row>?>(null) }
     results.data?.let { last = it }
     val list = results.data ?: last
-    val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { try { focus.requestFocus() } catch (_: Exception) { } }
 
     Panel(title = "Search existing borrower", description = "Search by name (or borrower code / mobile number). The borrower is not registered again.") {
-        SearchField(term, { term = it }, Modifier.padding(bottom = 12.dp).focusRequester(focus), placeholder = "e.g. Dela Cruz")
+        SearchField(term, { term = it }, Modifier.padding(bottom = 12.dp), placeholder = "e.g. Dela Cruz")
         when {
             list == null -> PageLoader()
             list.isEmpty() -> EmptyState("No matching borrowers", description = emptyHint, icon = Icons.Default.People)

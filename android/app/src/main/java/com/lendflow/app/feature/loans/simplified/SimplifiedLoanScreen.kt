@@ -5,6 +5,7 @@ package com.lendflow.app.feature.loans.simplified
 // decides that this page is used; staff never pick the mode. Every figure — rate, fees, outstanding
 // balances, deductions — is computed by the database.
 
+import com.lendflow.app.data.objs
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
@@ -101,21 +102,17 @@ import kotlin.math.roundToLong
 // ---------------------------------------------------------------------------
 // Steps
 // ---------------------------------------------------------------------------
-internal data class StepDef(val key: String, val label: String)
+/** What staff see: Borrower → Loan details → Agreement & signature → Release. A stage may have two screens. */
+internal data class Stage(val label: String, val keys: List<String>)
 
-internal val SIMPLIFIED_STEPS: Map<String, List<StepDef>> = mapOf(
-    "new" to listOf(
-        StepDef("type", "Transaction"), StepDef("borrower", "Borrower"), StepDef("loan", "Loan details"),
-        StepDef("review", "Review"), StepDef("agreement", "Agreement & signature"),
-    ),
-    "renewal" to listOf(
-        StepDef("type", "Transaction"), StepDef("search", "Find borrower"), StepDef("balance", "Loan accounts"),
-        StepDef("loan", "Loan details"), StepDef("review", "Review"), StepDef("agreement", "Agreement & signature"),
-    ),
+private val LAST_STAGES = listOf(Stage("Agreement & signature", listOf("agreement")), Stage("Release", listOf("release")))
+internal val SIMPLIFIED_STAGES: Map<String, List<Stage>> = mapOf(
+    "new" to listOf(Stage("Borrower", listOf("borrower")), Stage("Loan details", listOf("loan"))) + LAST_STAGES,
+    "renewal" to listOf(Stage("Borrower", listOf("search", "balance")), Stage("Loan details", listOf("loan"))) + LAST_STAGES,
 )
 
-/** Cash advance card: the borrower was chosen in the popup, so only the loan itself is left. */
-internal val CASH_ADVANCE_STEPS = listOf(StepDef("loan", "Amount & date"), StepDef("review", "Review"), StepDef("agreement", "Agreement & signature"))
+/** Cash advance card: the borrower was chosen in the popup, so the loan itself comes first. */
+internal val CASH_ADVANCE_STAGES = listOf(Stage("Loan details", listOf("loan"))) + LAST_STAGES
 
 // ---------------------------------------------------------------------------
 // New borrower entries
@@ -180,7 +177,8 @@ internal val EDITABLE_STATUSES = listOf("draft", "pending_review", "approved", "
 /** Everything the page holds (the web keeps the same values in useState / react-hook-form). */
 @Stable
 internal class SimplifiedState(initial: JsonObject?, typeParam: String?, borrowerParam: String?, files: BorrowerFiles, defaultTerm: String, defaultRate: String, defaultFrequency: String) {
-    var step by mutableStateOf(initial.strOrNull("step") ?: "type")
+    // the Review step no longer exists: its figures are on the loan details
+    var step by mutableStateOf(initial.strOrNull("step")?.let { if (it == "review") "loan" else it } ?: "type")
     var type by mutableStateOf(if (initial.strOrNull("step") != null && initial.strOrNull("step") != "type") initial.strOrNull("type") else typeParam)
     var borrower by mutableStateOf(BorrowerDraft.from(initial.obj("borrower")))
     var touched by mutableStateOf(setOf<String>())
@@ -349,7 +347,7 @@ fun SimplifiedLoanScreen(type: String?, borrowerId: String?, resume: String? = n
                 s.created = d
                 s.agreementId = d.strOrNull("agreement_id")
                 resumeFix = true // record the saved inputs once they are rebuilt below
-                s.step = if (s.agreementId != null) "agreement" else "review"
+                s.step = if (s.agreementId != null) "agreement" else "loan"
                 restored = true
             } catch (e: Exception) {
                 resumeError = e.readable()
@@ -363,7 +361,7 @@ fun SimplifiedLoanScreen(type: String?, borrowerId: String?, resume: String? = n
             val iType = initial.strOrNull("type")
             if (initial != null && iStep != null && iStep != "type" && iType != null) {
                 s.type = iType
-                s.step = iStep
+                s.step = if (iStep == "review") "loan" else iStep
             } else if (s.quickCa) {
                 s.type = "renewal"
                 s.step = "loan"
@@ -423,18 +421,29 @@ fun SimplifiedLoanScreen(type: String?, borrowerId: String?, resume: String? = n
     }
 
     val curType = s.type
-    val steps = if (s.quickCa && curType == "renewal") CASH_ADVANCE_STEPS else if (curType != null) SIMPLIFIED_STEPS.getValue(curType) else SIMPLIFIED_STEPS.getValue("new").take(1)
-    val stepIndex = steps.indexOfFirst { it.key == s.step }
+    val stages = if (s.quickCa && curType == "renewal") CASH_ADVANCE_STAGES else if (curType != null) SIMPLIFIED_STAGES.getValue(curType) else emptyList()
+    val stageIndex = stages.indexOfFirst { s.step in it.keys }
 
     // the saved loan's live status decides whether earlier steps can still be changed
     val createdId = s.created.strOrNull("id")
     val loanQ = rememberLoad(createdId, enabled = createdId != null) { LoansService.get(createdId!!) }
     val loanStatus = loanQ.data.strOrNull("status") ?: s.created.strOrNull("status")
     val editable = createdId == null || (loanStatus != null && loanStatus in EDITABLE_STATUSES)
-    val locked = createdId != null && !editable // fully signed / released: only the agreement step remains
+    val locked = createdId != null && !editable // fully signed / released: only the agreement and the release remain
 
     val statusId = s.borrowerId
     val status = rememberLoad(statusId, curType, enabled = curType == "renewal" && statusId != null) { SimplifiedService.borrowerStatus(statusId!!) }
+
+    // nothing to choose for a borrower without open loans: straight to the loan details
+    val st = status.data
+    val skipBalance = st != null && createdId == null && st.obj("borrower").str("id") == statusId && st.obj("borrower").str("status") == "active" &&
+        st.objs("open_loans").isEmpty() && st.objs("pipeline_loans").isEmpty() && (st.obj("capacity") == null || st.obj("capacity").bool("can_add"))
+    LaunchedEffect(s.step, skipBalance) {
+        if (s.step != "balance" || !skipBalance) return@LaunchedEffect
+        s.mode = "new"
+        s.renewIds = emptyList()
+        go("loan")
+    }
 
     val txn: String? = when (curType) { "new" -> "new"; "renewal" -> s.mode; else -> null }
     // Loan options that need the backend update (migration 024) are offered only when the server
@@ -489,20 +498,20 @@ fun SimplifiedLoanScreen(type: String?, borrowerId: String?, resume: String? = n
         if (resuming) return@LaunchedEffect
         val step = s.step
         when {
-            locked && step != "agreement" -> go("agreement")
+            locked && step != "agreement" && step != "release" -> go("release")
             step == "type" -> Unit
             curType == null -> go("type")
-            steps.none { it.key == step } -> go(if (s.quickCa) "loan" else if (curType == "new") "borrower" else "search")
+            stages.none { step in it.keys } -> go(if (s.quickCa) "loan" else if (curType == "new") "borrower" else "search")
             step == "balance" && s.borrowerId == null -> go("search")
-            (step == "loan" || step == "review") && curType == "renewal" && s.borrowerId == null -> go("search")
-            (step == "loan" || step == "review") && curType == "renewal" && s.mode == null -> go("balance")
-            step == "review" && input == null -> go("loan")
-            step == "agreement" && s.created == null -> go(if (input != null) "review" else "loan")
+            step == "loan" && curType == "renewal" && s.borrowerId == null -> go("search")
+            step == "loan" && curType == "renewal" && s.mode == null -> go("balance")
+            (step == "agreement" || step == "release") && s.created == null -> go("loan")
+            step == "release" && s.agreementId == null -> go("agreement")
         }
     }
 
     val debounced = rememberDebounced(inputJson, 400)
-    val preview = rememberPreview(debounced, enabled = s.step == "loan" || s.step == "review") { SimplifiedService.preview(it) }
+    val preview = rememberPreview(debounced, enabled = s.step == "loan") { SimplifiedService.preview(it) }
     val previewFresh = inputJson != null && debounced == inputJson && preview.freshFor(debounced)
 
     val borrowerName = if (curType == "renewal") status.data.obj("borrower").strOrNull("full_name") ?: loanQ.data.str("borrower_name") else s.borrower.fullName
@@ -510,7 +519,17 @@ fun SimplifiedLoanScreen(type: String?, borrowerId: String?, resume: String? = n
     // The phone's back gesture moves to the previous step and never leaves the wizard by surprise;
     // while a save is running it is ignored (the request finishes and the entries are kept).
     BackHandler(enabled = s.busy) { Toasts.error("Please wait — saving the application…") }
-    BackHandler(enabled = !s.busy && !locked && stepIndex > 0) { go(steps[stepIndex - 1].key) }
+    // the screen before this one (the choice of New loan / Reloan is made in the popup, not here)
+    val prevStep: String? = when (s.step) {
+        "balance" -> "search"
+        "loan" -> if (s.quickCa) null else if (curType == "new") "borrower" else if (skipBalance) "search" else "balance"
+        "agreement" -> if (editable) "loan" else null
+        "release" -> "agreement"
+        else -> null
+    }
+    BackHandler(enabled = !s.busy && prevStep != null) { prevStep?.let { go(it) } }
+    /** out of the wizard, to the page it was opened from (what was typed is kept) */
+    fun leave() { if (!router.back()) router.root("/loans") }
 
     // asked before changing terms that were already signed
     var voidAsk by remember { mutableStateOf<CompletableDeferred<Boolean>?>(null) }
@@ -607,7 +626,6 @@ fun SimplifiedLoanScreen(type: String?, borrowerId: String?, resume: String? = n
         "new" -> "New loan"
         else -> "Create a loan"
     }
-    val prevStep = if (stepIndex > 0) steps[stepIndex - 1].key else null
 
     Column(Modifier.fillMaxWidth()) {
         Box(Modifier.bringIntoViewRequester(top)) {
@@ -615,15 +633,15 @@ fun SimplifiedLoanScreen(type: String?, borrowerId: String?, resume: String? = n
                 title = title,
                 rateText = if (s.quickCa) "${trimNumber(simplified.numOrNull("cash_advance_rate") ?: 5.0, 4)}% one-time interest" else "Rate ${trimNumber(interest.numOrNull("default_rate") ?: 0.0, 4)}% / ${interest.strOrNull("default_rate_period") ?: "monthly"}",
                 // inside the wizard, Back is the previous step (never an unexpected jump to Home)
-                backLabel = if (prevStep != null && !locked) "Previous step" else "Back",
+                backLabel = if (prevStep != null) "Previous step" else "Back",
                 onBack = {
                     when {
                         s.busy -> Unit
-                        prevStep != null && !locked -> go(prevStep)
-                        !router.back() -> router.root("/applications")
+                        prevStep != null -> go(prevStep)
+                        else -> leave()
                     }
                 },
-                startOver = if (s.step != "type" && s.created == null && !s.busy) ::startOver else null,
+                startOver = if (s.created == null && !s.busy && (stageIndex > 0 || s.step == "balance" || (s.step == "borrower" && s.borrower.anyEntered()))) ::startOver else null,
                 discard = if (s.created != null && loanStatus == "draft" && !s.busy) ({ discardOpen = true }) else null,
             )
         }
@@ -637,20 +655,22 @@ fun SimplifiedLoanScreen(type: String?, borrowerId: String?, resume: String? = n
             RestoredBanner(text, if (created == null) ::startOver else null) { restored = false }
         }
 
-        if (curType != null) {
+        if (stageIndex >= 0) {
+            // finished steps can be opened again; nothing while saving
+            fun target(i: Int): String? = when {
+                i < stageIndex -> if ("search" in stages[i].keys && s.created != null) "balance" else stages[i].keys.first()
+                i > stageIndex && "agreement" in stages[i].keys && s.created != null && s.agreementId != null -> "agreement"
+                else -> null
+            }
             WizardStepper(
-                steps.map { it.label }, stepIndex,
-                // completed steps (and the agreement once it exists) can be revisited; nothing while saving
-                enabled = { i ->
-                    val reachable = i < stepIndex || (steps[i].key == "agreement" && s.created != null && s.agreementId != null && i != stepIndex)
-                    !s.busy && reachable && !(locked && steps[i].key != "agreement")
-                },
-                onClick = { i -> go(steps[i].key) },
-                showLabels = !com.lendflow.app.ui.components.isCompact(),
+                stages.map { it.label }, stageIndex,
+                enabled = { i -> target(i).let { t -> !s.busy && t != null && !(locked && t != "agreement") } },
+                onClick = { i -> target(i)?.let { go(it) } },
+                showLabels = true,
             )
         }
 
-        if (s.created != null && editable && s.step != "agreement" && s.step != "type") {
+        if (s.created != null && editable && s.step != "agreement" && s.step != "release" && s.step != "type") {
             com.lendflow.app.ui.components.Notice(
                 "Editing saved application ${s.created.str("loan_number")}. Changes are recalculated on the server and a new agreement version is generated" +
                     (if (loanStatus != null && loanStatus != "draft") "; any signature already collected must be given again." else "."),
@@ -663,12 +683,12 @@ fun SimplifiedLoanScreen(type: String?, borrowerId: String?, resume: String? = n
 
             s.step == "borrower" && curType == "new" -> NewBorrowerStep(
                 s = s, setFiles = ::setFiles,
-                onBack = { go("type") },
+                onBack = ::leave,
                 onRenewInstead = { id -> s.borrowerId = id; s.mode = null; s.renewIds = emptyList(); s.type = "renewal"; go("balance") },
                 onNext = { go("loan") },
             )
 
-            s.step == "search" && curType == "renewal" -> SearchStep(s.borrowerId, onBack = { go("type") }, locked = s.created != null) { b ->
+            s.step == "search" && curType == "renewal" -> SearchStep(s.borrowerId, onBack = ::leave, locked = s.created != null) { b ->
                 if (b.str("id") != s.borrowerId) { s.mode = null; s.renewIds = emptyList() }
                 s.borrowerId = b.str("id")
                 go("balance")
@@ -677,7 +697,7 @@ fun SimplifiedLoanScreen(type: String?, borrowerId: String?, resume: String? = n
             s.step == "balance" && curType == "renewal" -> {
                 val d = status.data
                 when {
-                    d == null && status.error == null -> PageLoader("Checking outstanding balance…")
+                    skipBalance || (d == null && status.error == null) -> PageLoader("Checking outstanding balance…")
                     d == null -> ErrorState(status.error ?: "", status.reload)
                     else -> BalanceStep(
                         d, mode = s.mode, renewIds = s.renewIds, editingLoan = s.created,
@@ -693,10 +713,10 @@ fun SimplifiedLoanScreen(type: String?, borrowerId: String?, resume: String? = n
                 loanOptions = loanOptions, canChangeRate = canChangeRate,
                 newBorrowerCoMaker = if (curType == "new") s.borrower.co_name.trim() else null,
                 preview = preview.data, previewError = if (input != null) preview.error else null,
-                fetching = preview.fetching, fresh = previewFresh,
+                fetching = preview.fetching, fresh = previewFresh, busy = s.busy, changed = dirty,
                 onBack = {
                     when {
-                        !s.quickCa -> go(if (curType == "new") "borrower" else "balance")
+                        prevStep != null -> go(prevStep)
                         // back to "who is taking it?"; the borrower of a saved application can no longer change
                         s.created != null || newLoan.openCashAdvance == null -> router.root("/applications")
                         else -> newLoan.openCashAdvance.invoke()
@@ -706,16 +726,12 @@ fun SimplifiedLoanScreen(type: String?, borrowerId: String?, resume: String? = n
                     when {
                         input == null -> Toasts.error(if (s.loanType == "cash_advance") "Enter the amount and choose the collection date" else "Enter the loan amount and a repayment period of 1 to 360 whole months")
                         preview.error != null -> Toasts.error(preview.error)
-                        else -> go("review")
+                        s.created != null && s.agreementId != null && !dirty -> go("agreement")
+                        else -> dropScope.launch {
+                            try { finalize() } catch (e: CancellationException) { throw e } catch (e: Exception) { Toasts.error(e.readable()) }
+                        }
                     }
                 },
-            )
-
-            s.step == "review" && txn != null && input != null -> ReviewStep(
-                type = txn, newBorrower = curType == "new", preview = preview.data, fresh = previewFresh, fetching = preview.fetching, refetch = preview.refetch,
-                draft = if (curType == "new") s.borrower else null, files = s.files, status = status.data,
-                saved = s.created, dirty = dirty, busy = s.busy, includeCoMaker = withCoMaker,
-                onBack = { go("loan") }, onNext = { go("agreement") }, finalize = { finalize(); Unit },
             )
 
             s.step == "agreement" && s.created != null -> {
@@ -724,15 +740,18 @@ fun SimplifiedLoanScreen(type: String?, borrowerId: String?, resume: String? = n
                 if (aid != null) {
                     AgreementStep(
                         created, aid, borrowerName,
-                        onPrevious = if (editable) ({ go("review") }) else null,
+                        onPrevious = if (editable) ({ go("loan") }) else null,
                         busy = s.busy || dropCoMaker,
                         onWithoutCoMaker = if (editable && loanOptions && withCoMaker) ({ setCoMaker(false); dropCoMaker = true }) else null,
                         onConfirmed = { loanQ.reload() },
+                        onRelease = { loanQ.reload(); go("release") },
                     ) { s.finished = true; saver.stop() }
                 } else {
-                    RetryAgreement(created, onPrevious = if (editable) ({ go("review") }) else null) { id -> s.agreementId = id }
+                    RetryAgreement(created, onPrevious = if (editable) ({ go("loan") }) else null) { id -> s.agreementId = id }
                 }
             }
+
+            s.step == "release" && s.created != null && s.agreementId != null -> ReleaseStep(s.created!!, borrowerName) { go("agreement") }
         }
     }
 
@@ -838,20 +857,24 @@ private fun SimplifiedHeader(title: String, rateText: String, backLabel: String,
             Text(backLabel, color = LF.MutedForeground, fontSize = 13.sp)
         }
         Spacer(Modifier.height(6.dp))
-        Text(title, style = MaterialTheme.typography.headlineSmall, color = LF.Foreground)
-        Spacer(Modifier.height(4.dp))
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("Simplified lending", fontSize = 14.sp, color = LF.MutedForeground, modifier = Modifier.align(Alignment.CenterVertically))
-            Pill(rateText, Tone.teal, dot = false, modifier = Modifier.align(Alignment.CenterVertically))
-            Text("Rates and fees are prefilled from your business settings; every figure is computed on the server.", fontSize = 14.sp, color = LF.MutedForeground)
+        val heading: @Composable () -> Unit = {
+            Text(title, style = MaterialTheme.typography.headlineSmall, color = LF.Foreground)
+            Spacer(Modifier.height(4.dp))
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Pill(rateText, Tone.teal, dot = false, modifier = Modifier.align(Alignment.CenterVertically))
+                Text("Rates and fees come from your settings.", fontSize = 14.sp, color = LF.MutedForeground)
+            }
         }
-        if (startOver != null) {
-            Spacer(Modifier.height(12.dp))
-            Btn("Start over", startOver, variant = BtnVariant.Ghost, icon = Icons.Default.RestartAlt, small = true)
+        val button: @Composable () -> Unit = {
+            if (startOver != null) Btn("Start over", startOver, variant = BtnVariant.Ghost, icon = Icons.Default.RestartAlt, small = true)
+            if (discard != null) Btn("Discard draft", discard, variant = BtnVariant.Ghost, icon = Icons.Default.RestartAlt, small = true)
         }
-        if (discard != null) {
-            Spacer(Modifier.height(12.dp))
-            Btn("Discard draft", discard, variant = BtnVariant.Ghost, icon = Icons.Default.RestartAlt, small = true)
+        if (com.lendflow.app.ui.components.isCompact()) {
+            heading()
+            if (startOver != null || discard != null) { Spacer(Modifier.height(8.dp)); button() }
+        } else Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) { heading() }
+            button()
         }
     }
 }

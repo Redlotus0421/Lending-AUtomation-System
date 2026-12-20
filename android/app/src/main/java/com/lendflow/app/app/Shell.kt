@@ -374,6 +374,8 @@ private fun ShellFrame(
 ) {
     val sidebar = showsSidebar()
     val config = LocalConfiguration.current
+    // a phone held sideways: the menu goes to the side, because a bar at the bottom takes the little height there is
+    val rail = !sidebar && bottomItems.isNotEmpty() && config.screenHeightDp < SHORT_SCREEN_DP && config.screenWidthDp > config.screenHeightDp
     // typing on a phone held sideways: the header gives its space to the form
     val keyboardOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     val hideHeader = keyboardOpen && config.screenHeightDp < SHORT_SCREEN_DP
@@ -397,15 +399,16 @@ private fun ShellFrame(
             topBar = {
                 if (hideHeader) Spacer(Modifier.fillMaxWidth().background(Color.White).statusBarsPadding())
                 else Row(
-                    Modifier.fillMaxWidth().background(Color.White).statusBarsPadding().height(60.dp).padding(horizontal = 8.dp),
+                    Modifier.fillMaxWidth().background(Color.White).statusBarsPadding().height(if (rail) 48.dp else 60.dp).padding(horizontal = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (!sidebar) {
-                        IconButton(onClick = { scope.launch { drawer.open() } }) { Icon(Icons.Default.Menu, "Open menu", tint = LF.Foreground) }
+                        if (rail) Spacer(Modifier.width(8.dp))
+                        else IconButton(onClick = { scope.launch { drawer.open() } }) { Icon(Icons.Default.Menu, "Open menu", tint = LF.Foreground) }
                         Text("LendFlow", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = LF.Navy)
                     }
                     Spacer(Modifier.weight(1f))
-                    if (showNewLoan && wc != WidthClass.Compact) {
+                    if (showNewLoan && wc != WidthClass.Compact && !rail) {
                         Btn("New loan", newLoan.open, icon = Icons.Default.AddCircle, small = true)
                         Spacer(Modifier.width(4.dp))
                     }
@@ -415,7 +418,7 @@ private fun ShellFrame(
                 }
             },
             bottomBar = {
-                if (!sidebar && bottomItems.isNotEmpty()) BottomNav(bottomItems, route, showNewLoan, newLoan, onMenu = { scope.launch { drawer.open() } }, onGo = navigate)
+                if (!sidebar && !rail && bottomItems.isNotEmpty()) BottomNav(bottomItems, route, showNewLoan, newLoan, onMenu = { scope.launch { drawer.open() } }, onGo = navigate)
             },
         ) { pad ->
             var refreshing by remember { mutableStateOf(false) }
@@ -460,7 +463,37 @@ private fun ShellFrame(
                     SidebarContent(sections, route, subtitle, footer, navigate)
                 }
             },
-        ) { body() }
+        ) {
+            if (rail) Row(Modifier.fillMaxSize()) {
+                SideNav(bottomItems, route, showNewLoan, newLoan, onMenu = { scope.launch { drawer.open() } }, onGo = navigate)
+                Box(Modifier.weight(1f)) {
+                    CompositionLocalProvider(LocalContentWidth provides config.screenWidthDp - RAIL_WIDTH) { body() }
+                }
+            } else body()
+        }
+    }
+}
+
+/** [BottomNav] at the side, for a phone held sideways. */
+@Composable
+private fun SideNav(items: List<NavItem>, route: Route, showNewLoan: Boolean, newLoan: NewLoanLauncher, onMenu: () -> Unit, onGo: (String) -> Unit) {
+    @Composable fun Item(label: String, icon: ImageVector, tint: Color, onClick: () -> Unit) = Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable(onClickLabel = label, onClick = onClick).padding(vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Icon(icon, null, Modifier.size(22.dp), tint = tint)
+        Text(label, fontSize = 11.sp, fontWeight = FontWeight.Medium, color = tint, maxLines = 1)
+    }
+    Column(
+        Modifier.width(RAIL_WIDTH.dp).fillMaxHeight().shadow(4.dp, clip = false).background(Color.White).statusBarsPadding().navigationBarsPadding()
+            .verticalScroll(rememberScrollState()).padding(horizontal = 4.dp, vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Item("Menu", Icons.Default.Menu, LF.Slate500, onMenu)
+        items.forEach { b ->
+            if (b.to == "/loans/new") { if (showNewLoan) Item(b.label, b.icon, LF.Blue) { newLoan.open() } }
+            else Item(b.label, b.icon, if (route.isUnder(b.to, b.end)) LF.Blue600 else LF.Slate500) { onGo(b.to) }
+        }
     }
 }
 
@@ -506,6 +539,7 @@ private fun BottomNav(items: List<NavItem>, route: Route, showNewLoan: Boolean, 
 
 private val BOTTOM_BAR_HEIGHT = 64.dp
 private const val SIDEBAR_WIDTH = 256
+private const val RAIL_WIDTH = 76
 
 /** Lender workspace: sidebar / drawer, header, bottom navigation and the routed screen. */
 @Composable

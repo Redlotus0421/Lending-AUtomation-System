@@ -144,6 +144,16 @@ fun ReceiptCard(paymentId: String, onClose: (() -> Unit)?) {
     }
 }
 
+/** The release receipt inside a page (the Release step of a new loan). */
+@Composable
+fun ReleaseReceiptCard(loanId: String, onClose: () -> Unit) {
+    val q = rememberLoad(loanId, live = false) { LoansService.releaseReceipt(loanId) }
+    val slip = remember(q.data) { q.data?.obj("data")?.let { releaseSlip(it) } }
+    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        ReceiptCardBody(slip, q.initialLoading, q.error, q.reload, "No release receipt is available for this loan.", onClose)
+    }
+}
+
 /** The receipt for the money released to the borrower when a loan (new, renewal, cash advance) is released. */
 @Composable
 fun ReleaseReceiptDialog(loanId: String, title: String = "Release receipt", description: String? = null, onClose: () -> Unit) {

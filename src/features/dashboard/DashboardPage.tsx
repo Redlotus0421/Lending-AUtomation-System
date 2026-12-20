@@ -6,7 +6,7 @@ import {
   Landmark, PackageCheck, PiggyBank, RefreshCw, TrendingUp, Users, Wallet,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { EmptyState, ErrorState, LoanStatusBadge, PageHeader, Panel, StatCard } from '@/components/common'
+import { CardGroup, EmptyState, ErrorState, LoanStatusBadge, PageHeader, Panel, StatCard } from '@/components/common'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useAuth } from '@/features/auth/AuthProvider'
 import { reportsService } from '@/services/payments'
@@ -131,71 +131,43 @@ export default function DashboardPage() {
         <DashboardSkeleton />
       ) : (
         <>
-          {/* financial summary */}
-          <section className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-            <StatCard label="Capital released" value={peso(d.financial.capital_released)} icon={<HandCoins />} tone="blue"
-              hint={<>In period · {peso(d.financial.capital_released_all_time, { compact: true })} all time{d.financial.migrated_loans ? ` · excludes ${d.financial.migrated_loans} migrated loan${d.financial.migrated_loans === 1 ? '' : 's'}` : ''}</>} />
-            <StatCard label="Outstanding principal" value={peso(d.financial.outstanding_principal)} icon={<Landmark />} tone="navy" hint="Unpaid principal on open loans" />
-            <StatCard label="Remaining receivables" value={peso(d.financial.remaining_receivables)} icon={<PiggyBank />} tone="teal"
-              hint="Principal + interest + charges + penalties" />
-            <StatCard label="Overdue amount" value={peso(d.overdue.amount)} icon={<AlertTriangle />} tone="red"
-              hint={`${d.overdue.installments} installment${d.overdue.installments === 1 ? '' : 's'} on ${d.overdue.loans} loan${d.overdue.loans === 1 ? '' : 's'}`}
-              onClick={can('payments.view') ? () => navigate('/overdue') : undefined} />
-          </section>
+          {/* what to do now */}
+          <CardGroup title="To do today" className="grid-cols-6 md:grid-cols-5">
+            <TaskCard label="Due today" value={peso(d.operational.due_today_amount)} sub={`${num(d.operational.due_today)} to collect`} icon={<CalendarClock />} to="/due" tone="amber" className="col-span-3 md:col-span-1" />
+            <TaskCard label="Overdue" value={peso(d.overdue.amount)} sub={`${num(d.overdue.loans)} loan${d.overdue.loans === 1 ? '' : 's'} late`} icon={<AlertTriangle />} to="/overdue" tone="red" className="col-span-3 md:col-span-1" />
+            <TaskCard label="To finish" value={num(d.operational.pending_applications)} icon={<ClipboardList />} to="/applications" className="col-span-2 md:col-span-1" />
+            <TaskCard label="To sign" value={num(d.operational.awaiting_signature)} icon={<FileSignature />} to="/applications" className="col-span-2 md:col-span-1" />
+            <TaskCard label="To release" value={num(d.operational.ready_for_release)} icon={<PackageCheck />} to="/applications" className="col-span-2 md:col-span-1" />
+          </CardGroup>
 
-          <section className="grid gap-3 lg:grid-cols-[1fr_1.4fr]">
-            <StatCard label="Payments collected" value={peso(d.collections.total)} icon={<Wallet />} tone="green"
-              hint={`${d.collections.count} posted payment${d.collections.count === 1 ? '' : 's'} in period`}
+          <CardGroup title="Money in and out" note={periodLabel} className="grid-cols-2 lg:grid-cols-[1fr_1fr_2fr]">
+            <StatCard label="Collected" value={peso(d.collections.total)} icon={<Wallet />} tone="green"
+              hint={`${d.collections.count} payment${d.collections.count === 1 ? '' : 's'}`}
               onClick={can('payments.view') ? () => navigate('/payments') : undefined} />
-            <div className="rounded-xl border bg-card p-4 shadow-card">
+            <StatCard label="Released" value={peso(d.financial.capital_released)} icon={<HandCoins />} tone="blue"
+              hint={<>{peso(d.financial.capital_released_all_time, { compact: true })} all time{d.financial.migrated_loans ? ` · excludes ${d.financial.migrated_loans} migrated` : ''}</>} />
+            <div className="col-span-2 rounded-xl border bg-card p-4 shadow-card lg:col-span-1">
               <div className="flex items-start justify-between gap-2">
-                <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Interest — three different measures</p>
+                <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Interest</p>
                 <span className="grid size-8 place-items-center rounded-lg bg-teal-50 text-teal-600 [&_svg]:size-4"><TrendingUp /></span>
               </div>
-              <div className="mt-2 grid grid-cols-3 divide-x">
-                <InterestMeasure label="Expected" sub="Remaining contractual, not yet paid" value={d.financial.interest_expected_remaining} />
-                <InterestMeasure label="Accrued" sub="Fell due in period (earned)" value={d.interest_accrued} />
-                <InterestMeasure label="Collected" sub="Actually received in period" value={d.collections.interest} strong />
+              <div className="mt-1 grid grid-cols-3 divide-x">
+                <InterestMeasure label="Collected" sub="Received" value={d.collections.interest} strong />
+                <InterestMeasure label="Accrued" sub="Fell due" value={d.interest_accrued} />
+                <InterestMeasure label="Expected" sub="Still to come" value={d.financial.interest_expected_remaining} />
               </div>
             </div>
-          </section>
+          </CardGroup>
 
-          {/* operational */}
-          <section className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-7">
-            <OpCard label="Borrowers" value={d.operational.borrowers} icon={<Users />} to="/borrowers" />
-            <OpCard label="Active loans" value={d.operational.active_loans} icon={<Banknote />} to="/loans" />
-            <OpCard label="Pending applications" value={d.operational.pending_applications} icon={<ClipboardList />} to="/applications" />
-            <OpCard label="Awaiting signature" value={d.operational.awaiting_signature} icon={<FileSignature />} to="/applications" />
-            <OpCard label="Ready for release" value={d.operational.ready_for_release} icon={<PackageCheck />} to="/applications" />
-            <OpCard label="Due today" value={d.operational.due_today} sub={peso(d.operational.due_today_amount)} icon={<CalendarClock />} to="/due" tone="amber" />
-            <OpCard label="Overdue loans" value={d.overdue.loans} icon={<AlertTriangle />} to="/overdue" tone="red" />
-          </section>
+          <CardGroup title="Loans now" note={`as of ${fmtDate(d.range.today)}`} className="grid-cols-2 md:grid-cols-4">
+            <StatCard label="Still owed to you" value={peso(d.financial.remaining_receivables)} icon={<PiggyBank />} tone="teal" hint="Principal, interest, charges, penalties" />
+            <StatCard label="Unpaid principal" value={peso(d.financial.outstanding_principal)} icon={<Landmark />} tone="navy" hint="On open loans" />
+            <StatCard label="Active loans" value={num(d.operational.active_loans)} icon={<Banknote />} tone="blue" onClick={can('loans.view') ? () => navigate('/loans') : undefined} />
+            <StatCard label="Borrowers" value={num(d.operational.borrowers)} icon={<Users />} tone="navy" onClick={can('borrowers.view') ? () => navigate('/borrowers') : undefined} />
+          </CardGroup>
 
-          {/* charts */}
-          <section className="grid gap-4 xl:grid-cols-2">
-            <Panel title="Monthly loan releases" description="Principal released per month">
-              {d.monthly.some((m) => m.released > 0) ? <ReleasesChart data={d.monthly} /> : <ChartEmpty text="No loans were released in this period." />}
-            </Panel>
-            <Panel title="Monthly collections" description="Total posted payments per month">
-              {d.monthly.some((m) => m.collected > 0) ? <CollectionsChart data={d.monthly} /> : <ChartEmpty text="No payments were collected in this period." />}
-            </Panel>
-            <Panel title="Principal vs interest collected" description="Where each month's collections were applied">
-              {d.monthly.some((m) => m.collected > 0) ? <ComponentsChart data={d.monthly} /> : <ChartEmpty text="No payments were collected in this period." />}
-            </Panel>
-            <Panel title="Payment performance" description={<PerformanceSummary data={d.monthly} />}>
-              {d.monthly.some((m) => m.scheduled_due > 0) ? <PerformanceChart data={d.monthly} /> : <ChartEmpty text="No installments were scheduled in this period." />}
-            </Panel>
-          </section>
-
-          <section className="grid gap-4 xl:grid-cols-[1fr_1.6fr]">
-            <Panel title="Outstanding portfolio" description="Outstanding principal by days past due (portfolio at risk)">
-              {d.portfolio_aging.length ? (
-                <>
-                  <AgingChart data={d.portfolio_aging} />
-                  <PortfolioAtRisk data={d.portfolio_aging} />
-                </>
-              ) : <ChartEmpty text="No open loans yet." />}
-            </Panel>
+          {/* who to follow up, then what happened last */}
+          <section className="grid items-start gap-4 md:grid-cols-2">
             <Panel title="Overdue borrowers" description="Largest overdue balances"
               actions={can('payments.view') && <ViewAll to="/overdue" />} bodyClassName="p-0 sm:p-0">
               <MiniList empty="No overdue accounts — great job!" rows={d.overdue_borrowers.map((r) => ({
@@ -205,15 +177,6 @@ export default function DashboardPage() {
                 sub: `${r.loan_number} · ${r.days_overdue} day${r.days_overdue === 1 ? '' : 's'} overdue`,
                 value: peso(r.overdue_amount),
                 valueClass: 'text-red-600',
-              }))} />
-            </Panel>
-          </section>
-
-          <section className="grid gap-4 lg:grid-cols-2 xl:grid-cols-3">
-            <Panel title="Recent loan applications" actions={can('loans.view') && <ViewAll to="/applications" />} bodyClassName="p-0 sm:p-0">
-              <MiniList empty="No applications in the pipeline." rows={d.recent_applications.map((r) => ({
-                key: r.id, to: `/loans/${r.id}`, title: r.borrower_name, sub: `${r.loan_number} · ${fmtDate(r.created_at)}`,
-                value: peso(r.principal), badge: <LoanStatusBadge status={r.status} />,
               }))} />
             </Panel>
             <Panel title="Upcoming payments" description="Next 7 days" actions={can('payments.view') && <ViewAll to="/due" />} bodyClassName="p-0 sm:p-0">
@@ -228,7 +191,37 @@ export default function DashboardPage() {
                 sub: `${r.payment_number} · ${titleCase(r.method)} · ${fmtDate(r.payment_date)}`, value: peso(r.amount), valueClass: 'text-green-700',
               }))} />
             </Panel>
-            <Panel title="Recently signed agreements" actions={can('agreements.view') && <ViewAll to="/agreements" />} bodyClassName="p-0 sm:p-0" className="lg:col-span-2 xl:col-span-3">
+            <Panel title="Recent loan applications" actions={can('loans.view') && <ViewAll to="/applications" />} bodyClassName="p-0 sm:p-0">
+              <MiniList empty="No applications in the pipeline." rows={d.recent_applications.map((r) => ({
+                key: r.id, to: `/loans/${r.id}`, title: r.borrower_name, sub: `${r.loan_number} · ${fmtDate(r.created_at)}`,
+                value: peso(r.principal), badge: <LoanStatusBadge status={r.status} />,
+              }))} />
+            </Panel>
+          </section>
+
+          {/* charts */}
+          <section className="grid items-start gap-4 lg:grid-cols-2">
+            <Panel title="Monthly loan releases" description="Principal released per month">
+              {d.monthly.some((m) => m.released > 0) ? <ReleasesChart data={d.monthly} /> : <ChartEmpty text="No loans were released in this period." />}
+            </Panel>
+            <Panel title="Monthly collections" description="Total posted payments per month">
+              {d.monthly.some((m) => m.collected > 0) ? <CollectionsChart data={d.monthly} /> : <ChartEmpty text="No payments were collected in this period." />}
+            </Panel>
+            <Panel title="Principal vs interest collected" description="Where each month's collections were applied">
+              {d.monthly.some((m) => m.collected > 0) ? <ComponentsChart data={d.monthly} /> : <ChartEmpty text="No payments were collected in this period." />}
+            </Panel>
+            <Panel title="Payment performance" description={<PerformanceSummary data={d.monthly} />}>
+              {d.monthly.some((m) => m.scheduled_due > 0) ? <PerformanceChart data={d.monthly} /> : <ChartEmpty text="No installments were scheduled in this period." />}
+            </Panel>
+            <Panel title="Outstanding portfolio" description="Outstanding principal by days past due (portfolio at risk)">
+              {d.portfolio_aging.length ? (
+                <>
+                  <AgingChart data={d.portfolio_aging} />
+                  <PortfolioAtRisk data={d.portfolio_aging} />
+                </>
+              ) : <ChartEmpty text="No open loans yet." />}
+            </Panel>
+            <Panel title="Recently signed agreements" actions={can('agreements.view') && <ViewAll to="/agreements" />} bodyClassName="p-0 sm:p-0">
               <MiniList empty="No fully signed agreements yet." rows={d.recently_signed.map((r) => ({
                 key: r.agreement_id, to: `/loans/${r.loan_id}`, title: r.borrower_name,
                 sub: `${r.agreement_number} · ${r.loan_number}`, value: <span className="text-xs font-normal text-muted-foreground">{fmtDateTime(r.fully_signed_at)}</span>,
@@ -236,6 +229,7 @@ export default function DashboardPage() {
               }))} />
             </Panel>
           </section>
+
           <p className="text-center text-[11px] text-muted-foreground">
             Period figures cover {periodLabel}; balances and overdue figures are as of {fmtDate(d.range.today, 'long')} (Asia/Manila).
           </p>
@@ -255,17 +249,16 @@ function InterestMeasure({ label, sub, value, strong }: { label: string; sub: st
   )
 }
 
-function OpCard({ label, value, sub, icon, to, tone = 'slate' }: { label: string; value: number; sub?: string; icon: ReactNode; to: string; tone?: 'slate' | 'amber' | 'red' }) {
+function TaskCard({ label, value, sub, icon, to, tone = 'slate', className }: {
+  label: string; value: string; sub?: string; icon: ReactNode; to: string; tone?: 'slate' | 'amber' | 'red'; className?: string
+}) {
   const tones = { slate: 'text-[#142B4A] bg-[#142B4A]/8', amber: 'text-amber-700 bg-amber-50', red: 'text-red-600 bg-red-50' }
   return (
-    <Link to={to} className="group rounded-xl border bg-card p-3 shadow-card transition hover:border-blue-200 hover:shadow-md">
-      <div className="flex items-center justify-between">
-        <span className={cn('grid size-8 place-items-center rounded-lg [&_svg]:size-4', tones[tone])}>{icon}</span>
-        <ArrowRight className="size-3.5 text-muted-foreground opacity-0 transition group-hover:opacity-100" />
-      </div>
-      <p className="tabular mt-2 text-xl font-semibold text-[#0f1b2d]">{num(value)}</p>
-      <p className="text-xs text-muted-foreground">{label}</p>
-      {sub && <p className="tabular text-[11px] font-medium text-amber-700">{sub}</p>}
+    <Link to={to} className={cn('@container flex min-w-0 flex-col rounded-xl border bg-card p-3 shadow-card transition hover:border-blue-200 hover:shadow-md sm:p-4', className)}>
+      <span className={cn('grid size-8 place-items-center rounded-lg [&_svg]:size-4', tones[tone])}>{icon}</span>
+      <span className="tabular mt-2 whitespace-nowrap text-[clamp(0.95rem,11.5cqi,1.35rem)] font-semibold leading-tight text-[#0f1b2d]">{value}</span>
+      <span className="text-sm font-medium">{label}</span>
+      {sub && <span className="text-xs text-muted-foreground">{sub}</span>}
     </Link>
   )
 }
@@ -340,11 +333,10 @@ function PortfolioAtRisk({ data }: { data: AgingPoint[] }) {
 
 function DashboardSkeleton() {
   return (
-    <div className="space-y-4">
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">{Array.from({ length: 4 }).map((_, i) => <Skeleton key={i} className="h-28 rounded-xl" />)}</div>
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-7">{Array.from({ length: 7 }).map((_, i) => <Skeleton key={i} className="h-24 rounded-xl" />)}</div>
-      <div className="grid gap-4 xl:grid-cols-2">{Array.from({ length: 4 }).map((_, i) => <Skeleton key={i} className="h-72 rounded-xl" />)}</div>
+    <div className="space-y-5">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">{Array.from({ length: 5 }).map((_, i) => <Skeleton key={i} className="h-28 rounded-xl" />)}</div>
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">{Array.from({ length: 8 }).map((_, i) => <Skeleton key={i} className="h-28 rounded-xl" />)}</div>
+      <div className="grid gap-4 md:grid-cols-2">{Array.from({ length: 4 }).map((_, i) => <Skeleton key={i} className="h-72 rounded-xl" />)}</div>
     </div>
   )
 }
-

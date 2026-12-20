@@ -1,10 +1,10 @@
 {
-  "versionCode": 13,
-  "versionName": "1.12",
-  "url": "/downloads/LendFlow-v1.12.apk",
-  "sha256": "d8e0adfd4d52e4763321aa7a44e69a457cc2adeb86bd7d46d4cd11c2cebc2e4a",
-  "size": 2716909,
+  "versionCode": 14,
+  "versionName": "1.13",
+  "url": "/downloads/LendFlow-v1.13.apk",
+  "sha256": "fce857eb4038a58c6325cfceda2df205566374845bc7bb3bd4de7e995ed88a63",
+  "size": 2733293,
   "minVersionCode": 1,
-  "notes": "• Phones and tablets: turning the device no longer clears what you typed, a receipt that is open, or a signature already drawn.\n• The release receipt now also appears when you release a loan from the last step of New loan, Reloan / Renew or Cash advance.\n• Payment schedules fit the screen: on phones the due date and payment come first; on tablets no column is cut off.\n• Receipts on 58 mm paper: long lines show the amount on the next line, the same as the printout.\n• Cash advances show their interest as one-time, not per month.",
-  "publishedAt": "2026-12-18T13:52:42.218Z"
+  "notes": "• Making a loan is shorter: Borrower, Loan details, Agreement & signature, Release. The Review step is gone; you check the figures beside the loan details and in the agreement.\n• The borrower signs right after reading the agreement, with no separate confirmation. After the last signature the Release step opens by itself, then the receipt.\n• ATM money not enough? Enter what was withdrawn: all of it is deducted, the oldest due loan first. The app shows what stays unpaid and the late penalty that follows.\n• The amount due is filled in when you record a payment.\n• Dashboard and Payments & Collections: cards are grouped (To do today, Money in and out, Loans now, To collect, Collected).\n• Phone held sideways: the menu moves to the side and pages use two columns. Tablets use the full width.",
+  "publishedAt": "2026-12-20T04:40:46.577Z"
 }

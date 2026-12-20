@@ -1,5 +1,6 @@
 package com.lendflow.app.ui.components
 
+import androidx.compose.ui.layout.Layout
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.movableContentOf
@@ -73,6 +74,23 @@ import com.lendflow.app.util.titleCase
 // Screen size: phones (compact), small tablets / landscape phones (medium), tablets (expanded)
 // ---------------------------------------------------------------------------
 enum class WidthClass { Compact, Medium, Expanded }
+
+/** Room for two panes next to each other: tablets, and phones held sideways (stacked there, the page is endless). */
+@Composable
+fun twoPanes(): Boolean {
+    val c = LocalConfiguration.current
+    val w = LocalContentWidth.current ?: c.screenWidthDp
+    return widthClass() == WidthClass.Expanded || (w >= 620 && c.screenWidthDp > c.screenHeightDp)
+}
+
+/** Title above a group of cards, so related figures stay together. */
+@Composable
+fun GroupTitle(title: String, note: String? = null) {
+    Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = LF.Foreground)
+        if (note != null) Text(note, Modifier.padding(start = 8.dp), fontSize = 12.sp, color = LF.MutedForeground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
 
 /** A phone held sideways: wide enough for a tablet layout, but with very little height. */
 const val SHORT_SCREEN_DP = 480
@@ -173,7 +191,8 @@ fun Btn(
             Icon(icon, null, Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
         }
-        Text(text, fontSize = if (small) 13.sp else 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        // its own colour: a surrounding text style (list cards) must not grey it out
+        Text(text, color = androidx.compose.material3.LocalContentColor.current, fontSize = if (small) 13.sp else 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
     val m = modifier.heightIn(min = h)
     val en = enabled && !loading
@@ -236,15 +255,36 @@ fun PageHeader(
             }
             Spacer(Modifier.height(6.dp))
         }
-        Text(title, style = MaterialTheme.typography.headlineSmall, color = LF.Foreground)
-        if (description != null) {
-            Spacer(Modifier.height(4.dp))
-            Text(description, fontSize = 14.sp, color = LF.MutedForeground)
+        val heading: @Composable () -> Unit = {
+            Column {
+                Text(title, style = MaterialTheme.typography.headlineSmall, color = LF.Foreground)
+                if (description != null) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(description, fontSize = 14.sp, color = LF.MutedForeground)
+                }
+            }
         }
-        if (actions != null) {
-            Spacer(Modifier.height(12.dp))
+        if (actions == null) { heading(); return@Column }
+        val buttons: @Composable () -> Unit = {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) { actions() }
+            }
+        }
+        if (isCompact()) {
+            heading()
+            Spacer(Modifier.height(12.dp))
+            buttons()
+        } else Layout(contents = listOf(heading, buttons), modifier = Modifier.fillMaxWidth()) { (head, btns), c ->
+            // beside the title when they leave it enough room, otherwise below it
+            val loose = c.copy(minWidth = 0, minHeight = 0)
+            val b = btns.first().measure(loose)
+            val gap = 16.dp.roundToPx()
+            val side = b.width <= c.maxWidth * 0.55f
+            val h = head.first().measure(if (side) loose.copy(maxWidth = (c.maxWidth - b.width - gap).coerceAtLeast(0)) else loose)
+            val below = 12.dp.roundToPx()
+            layout(c.maxWidth, if (side) maxOf(h.height, b.height) else h.height + below + b.height) {
+                if (side) { h.place(0, (maxOf(h.height, b.height) - h.height) / 2); b.place(c.maxWidth - b.width, (maxOf(h.height, b.height) - b.height) / 2) }
+                else { h.place(0, 0); b.place(0, h.height + below) }
             }
         }
     }

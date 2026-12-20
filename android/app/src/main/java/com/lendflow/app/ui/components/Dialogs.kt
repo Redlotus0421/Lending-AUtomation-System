@@ -278,7 +278,7 @@ fun <T> DataTable(
     else BoxWithConstraints(modifier.fillMaxWidth()) {
         val available = maxWidth
         // small tablets: rather than hiding columns behind a sideways scroll, use the phone's cards
-        if (totalMin > available * 1.2f && columns.any { it.mobile == CellRole.Title }) return@BoxWithConstraints cards(if (available >= 520.dp) 2 else 1, Modifier)
+        if (totalMin > available && columns.any { it.mobile == CellRole.Title }) return@BoxWithConstraints cards(if (available >= 520.dp) 2 else 1, Modifier)
         val scroll = rememberScrollState()
         // The table needs a definite width: inside a horizontal scroller the space is unlimited, weighted
         // columns then measure to nothing and the whole list looked empty on tablets.

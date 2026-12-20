@@ -1,5 +1,7 @@
 package com.lendflow.app.feature.payments
 
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -64,7 +66,7 @@ fun collectorOpts(staff: List<Row>, allLabel: String = "All collectors", withUna
 @Composable
 fun PostedPill(status: String?) = if (status == "reversed") Pill("Reversed", Tone.red) else Pill("Posted", Tone.green)
 
-/** Stat-card grid like the web's `grid-cols-2 md:grid-cols-4 …`: cells are (span, content). */
+/** Stat-card grid like the web's `grid-cols-2 md:grid-cols-4 …`: cells are (span, content); a row's cards are equally tall. */
 @Composable
 fun StatGrid(columns: Int, cells: List<Pair<Int, @Composable (Modifier) -> Unit>>) {
     val rows = mutableListOf<MutableList<Pair<Int, @Composable (Modifier) -> Unit>>>()
@@ -75,13 +77,27 @@ fun StatGrid(columns: Int, cells: List<Pair<Int, @Composable (Modifier) -> Unit>
         rows.last() += span to c.second
         used += span
     }
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        rows.forEach { r ->
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                r.forEach { (span, content) -> content(Modifier.weight(span.toFloat())) }
-                val rest = columns - r.sumOf { it.first }
-                if (rest > 0) Spacer(Modifier.weight(rest.toFloat()))
-            }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) { rows.forEach { EqualRow(columns, it) } }
+}
+
+/**
+ * One row of cards, all as tall as the tallest. The cards are measured first and the shorter ones again at the
+ * full height (IntrinsicSize cannot be used: the amounts measure their own width to fit).
+ */
+@Composable
+private fun EqualRow(columns: Int, cells: List<Pair<Int, @Composable (Modifier) -> Unit>>) {
+    SubcomposeLayout(Modifier.fillMaxWidth()) { c ->
+        val gap = 12.dp.roundToPx()
+        val unit = (c.maxWidth - gap * (columns - 1)) / columns.toFloat()
+        val widths = cells.map { (span, _) -> (unit * span + gap * (span - 1)).toInt().coerceAtLeast(0) }
+        fun measure(slot: String, i: Int, height: Int) =
+            subcompose("$slot$i") { cells[i].second(Modifier.fillMaxWidth()) }.first().measure(Constraints(widths[i], widths[i], height, Constraints.Infinity))
+        val first = cells.indices.map { measure("natural", it, 0) }
+        val height = first.maxOf { it.height }
+        val all = first.mapIndexed { i, p -> if (p.height == height) p else measure("full", i, height) }
+        layout(c.maxWidth, height) {
+            var x = 0
+            all.forEachIndexed { i, p -> p.place(x, 0); x += widths[i] + gap }
         }
     }
 }

@@ -3,6 +3,14 @@
 Each section is shown in the in-app update prompt (scripts/publish-android.mjs reads the section
 matching versionName in app/build.gradle.kts). Keep it short and in plain language.
 
+## 1.13
+• Making a loan is shorter: Borrower, Loan details, Agreement & signature, Release. The Review step is gone; you check the figures beside the loan details and in the agreement.
+• The borrower signs right after reading the agreement, with no separate confirmation. After the last signature the Release step opens by itself, then the receipt.
+• ATM money not enough? Enter what was withdrawn: all of it is deducted, the oldest due loan first. The app shows what stays unpaid and the late penalty that follows.
+• The amount due is filled in when you record a payment.
+• Dashboard and Payments & Collections: cards are grouped (To do today, Money in and out, Loans now, To collect, Collected).
+• Phone held sideways: the menu moves to the side and pages use two columns. Tablets use the full width.
+
 ## 1.12
 • Phones and tablets: turning the device no longer clears what you typed, a receipt that is open, or a signature already drawn.
 • The release receipt now also appears when you release a loan from the last step of New loan, Reloan / Renew or Cash advance.

@@ -1,8 +1,15 @@
 package com.lendflow.app.feature.loans.simplified
 
 // Agreement & in-person signature step of SimplifiedLoanPage.tsx: the generated PDF, the borrower and
-// co-maker sign on this device, then the lender; release when the loan is ready.
+// co-maker sign on this device, then the lender. Then the last step: the release and its receipt.
 
+import com.lendflow.app.ui.components.twoPanes
+import com.lendflow.app.util.fmtDate
+import com.lendflow.app.data.int
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -59,7 +66,9 @@ import com.lendflow.app.data.str
 import com.lendflow.app.data.strOrNull
 import com.lendflow.app.data.strings
 import com.lendflow.app.feature.agreements.SigningLinkDialog
-import com.lendflow.app.feature.loans.ReleaseDialog
+import com.lendflow.app.feature.loans.ApproveDialog
+import com.lendflow.app.feature.loans.ReleaseForm
+import com.lendflow.app.feature.payments.receipt.ReleaseReceiptCard
 import com.lendflow.app.ui.components.Btn
 import com.lendflow.app.ui.components.BtnVariant
 import com.lendflow.app.ui.components.CheckboxRow
@@ -104,16 +113,17 @@ internal fun AgreementStep(
     loan: Row,
     agreementId: String,
     borrowerName: String,
-    /** go back to review (and edit) — only while the terms can still change */
+    /** go back to the loan details — only while the terms can still change */
     onPrevious: (() -> Unit)? = null,
     busy: Boolean = false,
     /** leave the co-maker out of this loan — only while the terms can still change */
     onWithoutCoMaker: (() -> Unit)? = null,
     onConfirmed: () -> Unit = {},
+    /** everyone signed: on to the release */
+    onRelease: () -> Unit,
     onFinished: () -> Unit,
 ) {
     val auth by AppState.state.collectAsState()
-    val router = LocalRouter.current
     val loanId = loan.str("id")
     val agreement = rememberLoad(agreementId) { AgreementsService.get(agreementId) }
     val signatures = rememberLoad(agreementId, "signatures") { AgreementsService.signatures(agreementId) }
@@ -126,12 +136,28 @@ internal fun AgreementStep(
     val borrowerId = loanView.data.strOrNull("borrower_id")
     val guarantors = rememberLoad(borrowerId, enabled = borrowerId != null) { BorrowersService.guarantors(borrowerId!!) }
     val coMakerName = guarantors.data?.lastOrNull().str("full_name")
-    var releaseOpen by remember { mutableStateOf(false) }
     var linkFor by remember { mutableStateOf<String?>(null) }
-    var agree by remember { mutableStateOf(false) }
     val confirmRunner = rememberRunner()
+    /**
+     * A draft cannot be signed yet. Signing (or sending the link) is what confirms the loan, so nobody has to
+     * confirm it separately first; repeating it after a failed signature is harmless.
+     */
+    suspend fun confirmLoan() {
+        if ((loanView.data?.str("status") ?: loan.str("status")) != "draft") return
+        SimplifiedService.confirm(loanId, agreementId)
+        loanView.reload()
+        onConfirmed()
+    }
+    fun openLink(role: String) = confirmRunner.run { confirmLoan(); linkFor = role }
     val fullySigned = a.str("status") == "fully_signed"
-    LaunchedEffect(fullySigned) { if (fullySigned) onFinished() }
+    // the last signature opens the release; coming back to read the signed agreement does not
+    var before by rememberSaveable(agreementId) { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(fullySigned, a != null) {
+        if (a == null) return@LaunchedEffect
+        if (fullySigned) onFinished()
+        if (fullySigned && before == false) onRelease()
+        before = fullySigned
+    }
 
     if ((a == null && agreement.error == null) || (signatures.data == null && signatures.error == null)) return PageLoader("Preparing the agreement…")
     if (agreement.error != null || a == null) return ErrorState(agreement.error ?: "Agreement not found", agreement.reload)
@@ -149,11 +175,13 @@ internal fun AgreementStep(
     val number = a.str("agreement_number")
     val renewalDeduction = loan.num("renewal_deduction")
 
+    // on a phone held sideways the pages fit the screen, so the rest can still be scrolled
+    val pdfHeight = (LocalConfiguration.current.screenHeightDp - 130).coerceIn(250, 620).dp
     val document: @Composable ColumnScope.() -> Unit = {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(number, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.align(Alignment.CenterVertically))
             Pill(
-                when { done -> "Fully signed"; isDraft -> "Draft — review before confirming"; else -> "Awaiting signatures" },
+                when { done -> "Fully signed"; isDraft -> "Read it, then sign"; else -> "Awaiting signatures" },
                 when { done -> Tone.green; isDraft -> Tone.slate; else -> Tone.amber }, modifier = Modifier.align(Alignment.CenterVertically),
             )
             Text("Loan ${loan.str("loan_number")} · ${a.strOrNull("page_count") ?: "—"} pages", fontSize = 12.sp, color = LF.MutedForeground, modifier = Modifier.align(Alignment.CenterVertically))
@@ -162,7 +190,7 @@ internal fun AgreementStep(
             }
         }
         val shape = RoundedCornerShape(12.dp)
-        Box(Modifier.fillMaxWidth().height(620.dp).clip(shape).background(LF.Slate100).border(1.dp, LF.Border, shape).padding(8.dp)) {
+        Box(Modifier.fillMaxWidth().height(pdfHeight).clip(shape).background(LF.Slate100).border(1.dp, LF.Border, shape).padding(8.dp)) {
             val bytes = pdf.data
             when {
                 pdfPath == null -> Text("The PDF is not available yet.", Modifier.align(Alignment.Center), fontSize = 14.sp, color = LF.MutedForeground)
@@ -174,18 +202,7 @@ internal fun AgreementStep(
     }
 
     val side: @Composable ColumnScope.() -> Unit = {
-        Panel(title = if (isDraft) "Draft saved" else "Loan saved") {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    Cell("Loan number", Modifier.weight(1f)) { Text(loan.str("loan_number"), fontSize = 14.sp, fontWeight = FontWeight.Medium) }
-                    Cell("Status", Modifier.weight(1f)) { LoanStatusBadge(lv?.str("status") ?: loan.str("status")) }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    Cell("Net to release", Modifier.weight(1f)) { Text(peso(loan.num("net_release")), fontSize = 14.sp, fontWeight = FontWeight.Medium) }
-                    Cell("Deducted balance", Modifier.weight(1f)) { Text(peso(renewalDeduction), fontSize = 14.sp, fontWeight = FontWeight.Medium) }
-                }
-            }
-        }
+        LoanSummary(lv, borrowerName, loan.num("net_release"), renewalDeduction)
 
         if (onWithoutCoMaker != null && !done && "co_maker" in required && "co_maker" !in signed && isDraft) {
             Panel(title = "Co-maker (optional)", description = "${coMakerName.ifBlank { "The co-maker" }} is asked to sign this agreement. You can leave the co-maker out.") {
@@ -193,31 +210,7 @@ internal fun AgreementStep(
             }
         }
 
-        if (isDraft) {
-            Panel(title = "Confirm loan & agreement", description = "Nothing is signed until you confirm. You can still go back and change anything.") {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    CheckboxRow(
-                        agree, { agree = it },
-                        "The borrower reviewed the loan details and agreement $number — amount, interest, total repayment" +
-                            (if (renewalDeduction > 0) ", the deduction of the renewed loan balance" else "") +
-                            " and the payment schedule — and agrees to the terms.",
-                    )
-                    Btn(
-                        "Confirm & start signing",
-                        { confirmRunner.run(success = "Loan ${loan.str("loan_number")} confirmed — ready for signatures") { SimplifiedService.confirm(loanId, a.str("id")); loanView.reload(); onConfirmed() } },
-                        Modifier.fillMaxWidth().height(48.dp),
-                        enabled = agree && !busy && a.str("status") == "pending_signatures", loading = confirmRunner.busy, icon = Icons.Default.Badge,
-                    )
-                    Text(
-                        "The loan then becomes Awaiting signature" + (if (auth.can("loans.approve")) " (approved now if your settings allow it)" else " and goes for approval") +
-                            ". No money moves and no schedule starts until it is fully signed, approved and released.",
-                        fontSize = 12.sp, color = LF.MutedForeground,
-                    )
-                }
-            }
-        }
-
-        if (!done && !isDraft && next == "borrower") {
+        if (!done && next == "borrower") {
             if (auth.can("agreements.generate")) key("borrower") {
                 SignBox(
                     title = "Borrower signature", signerName = borrowerName, agreementNumber = number,
@@ -225,33 +218,36 @@ internal fun AgreementStep(
                         (if (renewalDeduction > 0) ", the deduction of my previous loan balance" else "") +
                         " and the payment schedule, and I sign it electronically. My electronic signature has the same legal effect as a handwritten signature (R.A. 8792).",
                     hint = "Sign in person: hand the device to the borrower to review the agreement and sign with a finger or stylus.",
-                    onLink = { linkFor = "borrower" },
-                ) { png -> AgreementsService.signInApp(a.str("id"), "borrower", png, inPerson = true) }
+                    onLink = { openLink("borrower") },
+                ) { png -> confirmLoan(); AgreementsService.signInApp(a.str("id"), "borrower", png, inPerson = true) }
             } else NoteSign("Borrower signature", "Your role cannot collect signatures.")
         }
 
-        if (!done && !isDraft && next == "co_maker") {
+        if (!done && next == "co_maker") {
             if (auth.can("agreements.generate")) key("co_maker") {
                 SignBox(
                     title = "Co-maker signature", signerName = coMakerName, agreementNumber = number,
                     consent = "I, ${coMakerName.ifBlank { "the co-maker" }}, have reviewed loan agreement $number of $borrowerName, including the loan amount, interest, total repayment and the payment schedule, and I sign it electronically as co-maker. My electronic signature has the same legal effect as a handwritten signature (R.A. 8792).",
                     hint = "Sign in person: hand the device to the co-maker to review the agreement and sign with a finger or stylus.",
-                    onLink = { linkFor = "co_maker" }, onSkip = onWithoutCoMaker, skipping = busy,
-                ) { png -> AgreementsService.signInApp(a.str("id"), "co_maker", png, inPerson = true) }
+                    onLink = { openLink("co_maker") }, onSkip = onWithoutCoMaker, skipping = busy,
+                ) { png -> confirmLoan(); AgreementsService.signInApp(a.str("id"), "co_maker", png, inPerson = true) }
             } else NoteSign("Co-maker signature", "Your role cannot collect signatures.")
         }
 
-        if (!done && !isDraft && next == "lender") {
+        if (!done && next == "lender") {
             if (auth.can("agreements.sign_lender")) key("lender") {
                 SignBox(
                     title = "Lender signature", signerName = auth.access.strOrNull("full_name") ?: "", agreementNumber = number,
                     consent = "I have reviewed agreement $number and agree to sign it electronically on behalf of the lender (R.A. 8792).",
                     hint = null,
-                ) { png -> AgreementsService.signInApp(a.str("id"), "lender", png) }
-            } else NoteSign("Lender signature", "The borrower has signed. A user with lender-signing rights completes the agreement from the loan page.")
+                ) { png -> confirmLoan(); AgreementsService.signInApp(a.str("id"), "lender", png) }
+            } else {
+                NoteSign("Lender signature", "A user with lender-signing rights signs the agreement from the loan page.")
+                if (isDraft) Btn("Send for the lender's signature", { confirmRunner.run { confirmLoan() } }, Modifier.fillMaxWidth().height(48.dp), loading = confirmRunner.busy, enabled = !busy, icon = Icons.Default.Draw)
+            }
         }
 
-        if (!done && !isDraft && next == null && othersPending.isNotEmpty()) {
+        if (!done && next == null && othersPending.isNotEmpty()) {
             NoteSign("Witness signatures", "Witness signatures are collected from the loan's Agreement tab.")
         }
 
@@ -260,34 +256,24 @@ internal fun AgreementStep(
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.CheckCircle, null, Modifier.size(20.dp), tint = LF.Green700)
-                        Text("Signed agreement saved to the borrower's loan record.", Modifier.padding(start = 8.dp), fontSize = 14.sp, color = LF.Green700)
+                        Text("Everyone has signed. It is saved to the borrower's loan record.", Modifier.padding(start = 8.dp), fontSize = 14.sp, color = LF.Green700)
                     }
-                    val st = lv?.str("status")
-                    Text(
-                        if (st == "ready_for_release") "The loan is approved and fully signed — ready for disbursement."
-                        else "Next: ${if (st == "fully_signed") "approval by a user with approval rights, then release." else "continue on the loan page."}",
-                        fontSize = 14.sp, color = LF.MutedForeground,
-                    )
-                    if (st == "ready_for_release" && auth.can("loans.release")) {
-                        Btn("Release ${peso(loan.num("net_release"))}", { releaseOpen = true }, Modifier.fillMaxWidth().height(48.dp), icon = Icons.Default.Payments)
-                    }
+                    Btn("Continue to release", onRelease, Modifier.fillMaxWidth().height(48.dp), icon = Icons.AutoMirrored.Filled.ArrowForward)
                 }
             }
         }
 
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (onPrevious != null) Btn("Previous: review & edit", onPrevious, Modifier.fillMaxWidth(), variant = BtnVariant.Outline, icon = Icons.AutoMirrored.Filled.ArrowBack)
-            Btn("Open loan ${loan.str("loan_number")}", { router.go("/loans/$loanId") }, Modifier.fillMaxWidth(), variant = BtnVariant.Outline, icon = Icons.AutoMirrored.Filled.ArrowForward)
-        }
+        if (onPrevious != null) Btn("Change the loan details", onPrevious, Modifier.fillMaxWidth(), variant = BtnVariant.Outline, enabled = !busy && !confirmRunner.busy, icon = Icons.AutoMirrored.Filled.ArrowBack)
     }
 
     // a signature drawn so far stays when the tablet is turned for the next signer
     val documentPart = rememberMovableColumn(document)
     val sidePart = rememberMovableColumn(side)
-    if (widthClass() == WidthClass.Expanded) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+    if (twoPanes()) {
+        val expanded = widthClass() == WidthClass.Expanded
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(if (expanded) 20.dp else 12.dp)) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) { documentPart() }
-            Column(Modifier.width(400.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) { sidePart() }
+            Column(if (expanded) Modifier.width(400.dp) else Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(16.dp)) { sidePart() }
         }
     } else {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -300,18 +286,97 @@ internal fun AgreementStep(
     if (role != null && lv != null) {
         SigningLinkDialog(a, lv, role, guarantors.data?.lastOrNull()) { linkFor = null; signatures.reload(); agreement.reload() }
     }
-    if (releaseOpen && lv != null) {
-        // the receipt is shown first; the loan's page opens when it is closed
-        ReleaseDialog(lv, onDismiss = { releaseOpen = false }, onDone = { DataBus.bump(0) }, onReceiptClosed = { releaseOpen = false; router.go("/loans/$loanId") })
+}
+
+/** The figures to read out to the borrower before signing. */
+@Composable
+private fun LoanSummary(loan: Row?, borrowerName: String, netRelease: Double, deducted: Double) {
+    val ca = loan.str("loan_type") == "cash_advance"
+    val rows = if (loan == null) emptyList() else buildList {
+        add("Loan amount" to peso(loan.num("principal")))
+        if (deducted > 0) add("Previous balance deducted" to "− ${peso(deducted)}")
+        add(if (ca) "One payment" to peso(loan.num("total_repayment")) else paymentLabel(loan.str("repayment_frequency")) to "${peso(loan.num("installment_amount"))} × ${loan.int("installment_count")}")
+        add((if (ca) "Collection date" else "First payment") to fmtDate(loan.strOrNull("first_due_date")))
+        if (!ca) add("Total to pay back" to peso(loan.num("total_repayment")))
+    }
+    val shape = RoundedCornerShape(12.dp)
+    Column(Modifier.fillMaxWidth().clip(shape).background(Color.White).border(1.dp, LF.Border, shape)) {
+        Column(Modifier.fillMaxWidth().background(LF.Navy).padding(horizontal = 16.dp, vertical = 12.dp)) {
+            Text("${borrowerName.ifBlank { loan.str("borrower_name") }} receives", fontSize = 14.sp, color = Color.White.copy(alpha = 0.8f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(peso(netRelease), fontSize = 28.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+        }
+        rows.forEachIndexed { i, (k, v) ->
+            if (i > 0) HorizontalDivider(color = LF.Border)
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
+                Text(k, Modifier.weight(1f).padding(end = 8.dp), fontSize = 14.sp, color = LF.MutedForeground)
+                Text(v, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            }
+        }
     }
 }
 
+/** Last step: hand over the money, then print the receipt. [quote]: the saved application (what is deducted is written on the loan only at the release). */
 @Composable
-private fun Cell(label: String, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
-    Column(modifier) {
-        Text(label, fontSize = 12.sp, color = LF.MutedForeground)
-        Box(Modifier.padding(top = 2.dp)) { content() }
+internal fun ReleaseStep(quote: Row, borrowerName: String, onAgreement: () -> Unit) {
+    val auth by AppState.state.collectAsState()
+    val router = LocalRouter.current
+    val loanId = quote.str("id")
+    val q = rememberLoad(loanId) { LoansService.get(loanId) }
+    var released by rememberSaveable(loanId) { mutableStateOf(false) }
+    var approveOpen by remember { mutableStateOf(false) }
+    val loan = q.data
+    if (loan == null) { if (q.error != null) ErrorState(q.error, q.reload) else PageLoader(); return }
+    val status = loan.str("status")
+    val isReleased = released || status in listOf("active", "defaulted", "completed")
+    val openLoan = { router.root("/loans/$loanId") }
+
+    @Composable fun Waiting(title: String, text: String, action: @Composable () -> Unit = {}) = Panel(title = title) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(text, fontSize = 14.sp, color = LF.MutedForeground)
+            action()
+            Btn("Open loan ${loan.str("loan_number")}", openLoan, Modifier.fillMaxWidth(), variant = BtnVariant.Outline, icon = Icons.AutoMirrored.Filled.ArrowForward)
+        }
     }
+
+    val summary = rememberMovableColumn {
+        LoanSummary(
+            loan, borrowerName, if (isReleased) loan.num("net_proceeds") - loan.num("renewal_deduction") else quote.num("net_release"),
+            if (isReleased) loan.num("renewal_deduction") else quote.num("renewal_deduction"),
+        )
+        Btn("View the signed agreement", onAgreement, Modifier.fillMaxWidth(), variant = BtnVariant.Outline, icon = Icons.Default.Draw)
+    }
+    val action = rememberMovableColumn {
+        when {
+            isReleased -> Panel(title = "Loan released", description = "Print the receipt for the borrower. It can be printed again later from the loan's page.") {
+                ReleaseReceiptCard(loanId, onClose = openLoan)
+            }
+            status == "ready_for_release" ->
+                if (auth.can("loans.release")) Panel(title = "Release the loan", description = "Hand the money to the borrower, then tap Release. The payment schedule starts.") {
+                    ReleaseForm(loan, hideAmount = true) { released = true; DataBus.bump(0) }
+                } else Waiting("Ready for release", "The loan is approved and signed. A user with release rights gives the money to the borrower.")
+            status == "fully_signed" -> {
+                val can = auth.can("loans.approve")
+                Waiting("Waiting for approval", if (can) "Everyone has signed. Approve the loan to release it." else "Everyone has signed. A user with approval rights approves the loan, then it can be released.") {
+                    if (can) Btn("Approve the loan", { approveOpen = true }, Modifier.fillMaxWidth().height(48.dp), icon = Icons.Default.CheckCircle)
+                }
+            }
+            else -> Waiting("Not signed yet", "The agreement must be signed by everyone before the money is released.") {
+                Btn("Go to the signatures", onAgreement, Modifier.fillMaxWidth().height(48.dp), icon = Icons.Default.Draw)
+            }
+        }
+    }
+    if (twoPanes()) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) { summary() }
+            Column(Modifier.weight(1f)) { action() }
+        }
+    } else {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            // after the release the receipt comes first on a phone
+            if (isReleased) { action(); summary() } else { summary(); action() }
+        }
+    }
+    if (approveOpen) ApproveDialog(loan, { approveOpen = false }) { q.reload(); DataBus.bump(0) }
 }
 
 @Composable
