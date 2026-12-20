@@ -44,22 +44,25 @@ export function SummaryGrid({ calc, compact }: { calc: LoanCalculation; compact?
 
 export function HeadlineFigures({ calc }: { calc: LoanCalculation }) {
   const s = calc.summary
+  const figures: [string, string, string, boolean?][] = [
+    ['Installment', peso(s.installment_amount), `× ${s.installment_count} ${FREQUENCY_LABEL[s.repayment_frequency] ?? s.repayment_frequency}`],
+    ['Total interest', peso(s.total_interest), METHOD_LABEL[s.interest_method]],
+    ['Total repayment', peso(s.total_repayment), `Net proceeds ${peso(s.net_proceeds, { compact: true })}`, true],
+  ]
   return (
-    <div className="grid grid-cols-3 gap-2 rounded-xl bg-[#142B4A] p-4 text-white">
-      <div>
-        <p className="text-[11px] uppercase tracking-wide text-white/60">Installment</p>
-        <p className="tabular text-lg font-semibold sm:text-xl">{peso(s.installment_amount)}</p>
-        <p className="text-[11px] text-white/60">× {s.installment_count} {(FREQUENCY_LABEL[s.repayment_frequency] ?? s.repayment_frequency)}</p>
-      </div>
-      <div>
-        <p className="text-[11px] uppercase tracking-wide text-white/60">Total interest</p>
-        <p className="tabular text-lg font-semibold sm:text-xl">{peso(s.total_interest)}</p>
-        <p className="text-[11px] text-white/60">{METHOD_LABEL[s.interest_method]}</p>
-      </div>
-      <div>
-        <p className="text-[11px] uppercase tracking-wide text-white/60">Total repayment</p>
-        <p className="tabular text-lg font-semibold text-teal sm:text-xl">{peso(s.total_repayment)}</p>
-        <p className="text-[11px] text-white/60">Net proceeds {peso(s.net_proceeds, { compact: true })}</p>
+    // three columns where the amounts fit, one line each in a narrow panel
+    <div className="@container rounded-xl bg-[#142B4A] p-4 text-white">
+      <div className="grid gap-2.5 @md:grid-cols-3">
+        {figures.map(([label, value, note, teal]) => (
+          <div key={label} className="flex items-center justify-between gap-2 @md:block">
+            <div>
+              <p className="text-[11px] uppercase tracking-wide text-white/60">{label}</p>
+              <p className="text-[11px] text-white/60 @md:hidden">{note}</p>
+            </div>
+            <p className={`tabular text-lg font-semibold sm:text-xl ${teal ? 'text-teal' : ''}`}>{value}</p>
+            <p className="hidden text-[11px] text-white/60 @md:block">{note}</p>
+          </div>
+        ))}
       </div>
     </div>
   )

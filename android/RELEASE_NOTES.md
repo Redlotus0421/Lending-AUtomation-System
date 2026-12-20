@@ -3,6 +3,10 @@
 Each section is shown in the in-app update prompt (scripts/publish-android.mjs reads the section
 matching versionName in app/build.gradle.kts). Keep it short and in plain language.
 
+## 1.14
+• Complete Lending: the Preview step is removed. Making a loan is now Borrower, Loan details, Agreement. The payment schedule and rate disclosure are beside the loan details.
+• The keyboard no longer covers the borrower list when you start a loan.
+
 ## 1.13
 • Making a loan is shorter: Borrower, Loan details, Agreement & signature, Release. The Review step is gone; you check the figures beside the loan details and in the agreement.
 • The borrower signs right after reading the agreement, with no separate confirmation. After the last signature the Release step opens by itself, then the receipt.

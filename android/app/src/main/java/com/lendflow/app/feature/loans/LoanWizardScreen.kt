@@ -27,7 +27,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.filled.Calculate
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Draw
@@ -35,7 +34,6 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.PersonAdd
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -55,8 +53,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -298,7 +294,7 @@ internal fun loanPayload(v: LoanForm): Map<String, Any?> {
     return m
 }
 
-private val STEPS = listOf("Borrower", "Loan details", "Preview", "Agreement")
+private val STEPS = listOf("Borrower", "Loan details", "Agreement")
 private val EDITABLE = listOf("draft", "pending_review", "approved", "awaiting_borrower_signature", "awaiting_lender_signature")
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
@@ -338,19 +334,21 @@ fun LoanWizardScreen(editId: String?, borrowerId: String?) {
     val initial: JsonObject? = remember {
         if (editId != null) null else {
             val d = Drafts.load(ctx, draftKey)
-            if (d == null || d.int("v") != 1) null
+            if (d == null || d.int("v") !in 1..2) null
             else if (borrowerId != null && d.strOrNull("borrowerId") != null && d.strOrNull("borrowerId") != borrowerId) { Drafts.clear(ctx, draftKey); null }
             else d
         }
     }
-    val initialStep = initial.int("step")
-    var step by remember { mutableIntStateOf(if (editId != null) 1 else initialStep.coerceIn(0, 3)) }
+    // version 1 had a Preview step between the loan details and the agreement
+    val initialStep = initial.int("step").let { if (initial.int("v") == 1 && it >= 2) it - 1 else it }
+    var step by remember { mutableIntStateOf(if (editId != null) 1 else initialStep.coerceIn(0, 2)) }
     var restored by remember { mutableStateOf(initial != null && initialStep > 0) }
     var form by remember { mutableStateOf(if (initial != null) LoanForm.revive(initial.obj("values"), defaults) else defaults) }
     var touched by remember { mutableStateOf(setOf<String>()) }
     var submitted by remember { mutableStateOf(false) }
     var borrower by remember { mutableStateOf<Row?>(null) }
     var approveNow by remember { mutableStateOf(initial.bool("approveNow")) }
+    var scheduleOpen by remember { mutableStateOf(false) }
     var savingMode by remember { mutableStateOf<String?>(null) }
     val top = remember { BringIntoViewRequester() }
     ScrollToTopOnChange(step, top)
@@ -456,7 +454,7 @@ fun LoanWizardScreen(editId: String?, borrowerId: String?) {
     // autosave new-loan entries (cleared on sign-out)
     val saver = rememberDraftSaver(
         draftKey, enabled = editId == null,
-        value = jsonOf("v" to 1, "step" to step, "values" to form.toJson(), "borrowerId" to borrower.strOrNull("id"), "approveNow" to approveNow),
+        value = jsonOf("v" to 2, "step" to step, "values" to form.toJson(), "borrowerId" to borrower.strOrNull("id"), "approveNow" to approveNow),
     )
 
     fun save(mode: String) {
@@ -528,9 +526,11 @@ fun LoanWizardScreen(editId: String?, borrowerId: String?) {
         )
     }
 
-    fun goPreview() {
+    fun goAgreement() {
         submitted = true
         if (!formValid) { Toasts.error("Please fix the highlighted fields"); return }
+        preview.error?.let { Toasts.error(it); return }
+        if (!previewFresh) return // still calculating: the button is off until the figures are up to date
         step = 2
     }
 
@@ -538,7 +538,7 @@ fun LoanWizardScreen(editId: String?, borrowerId: String?) {
         Box(Modifier.bringIntoViewRequester(top)) {
             PageHeader(
                 title = if (editId != null) "Edit loan ${el.str("loan_number")}" else "New loan",
-                description = if (editId != null) "Editing returns the loan to draft and voids any unsigned agreement." else "Create a loan in four guided steps. Figures are calculated and validated on the server.",
+                description = if (editId != null) "Editing returns the loan to draft and voids any unsigned agreement." else "Create a loan in three guided steps. Figures are calculated and validated on the server.",
                 onBack = { if (!router.back()) router.root("/loans") },
                 actions = when {
                     el != null -> ({ LoanStatusBadge(el.str("status")) })
@@ -550,7 +550,7 @@ fun LoanWizardScreen(editId: String?, borrowerId: String?) {
 
         if (restored) RestoredBanner("Your unsaved loan entries were restored.", ::startOver) { restored = false }
 
-        WizardStepper(STEPS, step, enabled = { i -> i <= step && !(i == 0 && editId != null) }, onClick = { i -> step = i })
+        WizardStepper(STEPS, step, enabled = { i -> i <= step && !(i == 0 && editId != null) }, onClick = { i -> step = i }, showLabels = true)
 
         if (step == 0) BorrowerStep(borrower) { b -> borrower = b; step = 1 }
 
@@ -576,10 +576,6 @@ fun LoanWizardScreen(editId: String?, borrowerId: String?) {
                         form = form, set = ::set, err = ::err, products = products.data.orEmpty(), product = product, onProduct = ::applyProduct,
                         staff = staff.data.orEmpty(), unit = unit, autoFirstDue = autoFirstDue,
                     )
-                    ActionBar {
-                        if (editId == null) Btn("Back", { step = 0 }, Modifier.height(48.dp), variant = BtnVariant.Outline, icon = Icons.AutoMirrored.Filled.ArrowBack)
-                        Btn("PREVIEW LOAN", ::goPreview, Modifier.weight(1f).height(48.dp), variant = BtnVariant.Blue, icon = Icons.Default.Calculate)
-                    }
                 },
                 aside = {
                     Panel(
@@ -597,49 +593,35 @@ fun LoanWizardScreen(editId: String?, borrowerId: String?) {
                             Column(Modifier.alpha(if (previewFresh) 1f else 0.6f), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                                 HeadlineFigures(pd)
                                 SummaryGrid(pd, compact = true)
+                                val rows = pd.objs("schedule")
+                                val shape = RoundedCornerShape(8.dp)
+                                Row(
+                                    Modifier.fillMaxWidth().clip(shape).border(1.dp, LF.Border, shape).clickable { scheduleOpen = !scheduleOpen }.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text("Payment schedule (${rows.size} payment${if (rows.size == 1) "" else "s"})", Modifier.weight(1f), fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                                    Icon(if (scheduleOpen) Icons.Default.ExpandLess else Icons.Default.ExpandMore, null, Modifier.size(16.dp), tint = LF.MutedForeground)
+                                }
+                                if (scheduleOpen) ScheduleTable(rows, 360.dp)
+                                Disclosures(pd)
                             }
                         } else {
                             Text("Enter the loan amount and terms to see the calculation.", Modifier.fillMaxWidth().padding(vertical = 24.dp), fontSize = 14.sp, color = LF.MutedForeground, textAlign = TextAlign.Center)
                         }
                     }
+                    ActionBar {
+                        if (editId == null) Btn("Back", { step = 0 }, Modifier.height(48.dp), variant = BtnVariant.Outline, icon = Icons.AutoMirrored.Filled.ArrowBack)
+                        Btn("Continue to agreement", ::goAgreement, Modifier.weight(1f).height(48.dp), enabled = !formValid || previewFresh || preview.error != null, icon = Icons.Default.Draw)
+                    }
                 },
             )
         }
 
-        if (step == 2) {
-            Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
-                val pd = preview.data
-                if (preview.fetching && pd == null) PageLoader("Calculating on the server…")
-                if (preview.error != null) ErrorState(preview.error, preview.refetch)
-                if (pd != null) {
-                    Panel(
-                        title = "Loan calculation preview",
-                        description = "Server-calculated with decimal-safe arithmetic. Nothing has been saved yet.",
-                        actions = {
-                            Btn("Recalculate", preview.refetch, variant = BtnVariant.Outline, small = true, icon = Icons.Default.Refresh, loading = preview.fetching)
-                        },
-                    ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
-                            HeadlineFigures(pd)
-                            SummaryGrid(pd)
-                            Disclosures(pd)
-                        }
-                    }
-                    val sum = pd.obj("summary")
-                    Panel(
-                        title = "Amortization schedule",
-                        description = "${pd.objs("schedule").size} installments · ${fmtDate(sum.strOrNull("first_due_date"))} to ${fmtDate(sum.strOrNull("last_due_date"))}",
-                    ) { ScheduleTable(pd.objs("schedule"), 520.dp) }
-                    ActionBar {
-                        Btn("Edit loan details", { step = 1 }, Modifier.height(48.dp), variant = BtnVariant.Outline, icon = Icons.Default.Edit)
-                        Btn("Continue to agreement", { step = 3 }, Modifier.weight(1f).height(48.dp), icon = Icons.AutoMirrored.Filled.ArrowForward, enabled = previewFresh)
-                    }
-                }
-            }
-        }
-
         val pd = preview.data
-        if (step == 3 && pd != null && b != null) {
+        if (step == 2 && pd == null) {
+            if (preview.error != null) ErrorState(preview.error, preview.refetch) else PageLoader("Calculating on the server…")
+        }
+        if (step == 2 && pd != null && b != null) {
             MainAside(
                 asideWidth = 360.dp,
                 main = {
@@ -720,7 +702,7 @@ fun LoanWizardScreen(editId: String?, borrowerId: String?) {
                                 Btn("Save as draft", { save("draft") }, Modifier.fillMaxWidth(), variant = BtnVariant.Ghost,
                                     enabled = !runner.busy, loading = runner.busy && savingMode == "draft")
                             }
-                            Btn("Back to preview", { step = 2 }, Modifier.fillMaxWidth(), variant = BtnVariant.Ghost, icon = Icons.AutoMirrored.Filled.ArrowBack)
+                            Btn("Change the loan details", { step = 1 }, Modifier.fillMaxWidth(), variant = BtnVariant.Ghost, enabled = !runner.busy, icon = Icons.AutoMirrored.Filled.ArrowBack)
                         }
                     }
                 },
@@ -781,7 +763,7 @@ private fun LoanDetailsForm(
         }
     }
 
-    Panel(title = "Interest", description = "The entered rate is a nominal rate for the chosen period. Conversions are disclosed in the preview.") {
+    Panel(title = "Interest", description = "The entered rate is a nominal rate for the chosen period. Conversions are disclosed below the calculation.") {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             val methods = listOf(
                 Triple("flat", "Flat interest", "Interest on the original principal for the whole term. Equal installments."),
@@ -1017,8 +999,6 @@ private fun BorrowerStep(borrower: Row?, onSelect: (Row) -> Unit) {
     var picked by remember { mutableStateOf(borrower) }
     val pickedId = picked.strOrNull("id")
     val history = rememberLoad(pickedId, enabled = pickedId != null) { BorrowersService.loans(pickedId!!) }
-    val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { try { focus.requestFocus() } catch (_: Exception) { } }
 
     MainAside(
         main = {
@@ -1029,7 +1009,7 @@ private fun BorrowerStep(borrower: Row?, onSelect: (Row) -> Unit) {
                     Btn("Register new", { router.go("/borrowers/new?return=/loans/new") }, variant = BtnVariant.Outline, small = true, icon = Icons.Default.PersonAdd)
                 }) else null,
             ) {
-                SearchField(term, { term = it }, Modifier.padding(bottom = 12.dp).focusRequester(focus), placeholder = "e.g. Dela Cruz, BRW-000012, 0917…")
+                SearchField(term, { term = it }, Modifier.padding(bottom = 12.dp), placeholder = "e.g. Dela Cruz, BRW-000012, 0917…")
                 when {
                     list == null -> PageLoader()
                     list.isEmpty() -> EmptyState(
