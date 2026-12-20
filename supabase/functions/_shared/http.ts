@@ -4,6 +4,8 @@ export const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
   'Access-Control-Allow-Methods': 'POST, GET, OPTIONS',
+  // browsers may remember the permission check instead of repeating it before every call
+  'Access-Control-Max-Age': '86400',
 }
 
 export class HttpError extends Error {
@@ -40,11 +42,10 @@ export async function requireUser(req: Request): Promise<{ client: SupabaseClien
   const auth = req.headers.get('Authorization') ?? ''
   const token = auth.replace(/^Bearer\s+/i, '')
   if (!token) throw new HttpError(401, 'Missing authorization')
-  const admin = adminClient()
-  const { data: u, error } = await admin.auth.getUser(token)
-  if (error || !u?.user) throw new HttpError(401, 'Invalid or expired session')
   const client = userClient(req)
-  const { data: access, error: e2 } = await client.rpc('my_access')
+  // asked at the same time; both must pass before anything else happens
+  const [{ data: u, error }, { data: access, error: e2 }] = await Promise.all([adminClient().auth.getUser(token), client.rpc('my_access')])
+  if (error || !u?.user) throw new HttpError(401, 'Invalid or expired session')
   if (e2 || !access?.organization_id) throw new HttpError(403, 'You are not a member of an organization')
   return { client, access: access as Access, userId: u.user.id }
 }
@@ -105,6 +106,27 @@ export async function uploadOnce(admin: SupabaseClient, bucket: string, path: st
   if (error && !/exists|duplicate/i.test(error.message)) {
     throw new HttpError(500, `Upload failed (${bucket}/${path}): ${error.message}`)
   }
+}
+
+/**
+ * Finishes `work` after the response was sent, so the caller does not wait for it. Where the runtime
+ * cannot do that (local tools), it is simply awaited.
+ */
+export async function afterResponse(work: () => Promise<unknown>) {
+  const run = async () => {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await work()
+      } catch (e) {
+        console.error(`background work failed (attempt ${attempt})`, e)
+        if (attempt >= 3) return
+        await new Promise((r) => setTimeout(r, attempt * 1000))
+      }
+    }
+  }
+  const runtime = (globalThis as { EdgeRuntime?: { waitUntil?: (p: Promise<unknown>) => void } }).EdgeRuntime
+  if (runtime?.waitUntil) runtime.waitUntil(run())
+  else await run()
 }
 
 export function decodeDataUrlPng(dataUrl: string): Uint8Array {

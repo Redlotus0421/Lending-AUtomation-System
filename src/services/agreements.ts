@@ -2,7 +2,7 @@ import { supabase } from '@/lib/supabase'
 import type {
   Agreement, AgreementEvent, AgreementSignature, AgreementTemplate, AgreementTemplateVersion, SigningSession,
 } from '@/types/db'
-import { invoke, must, rpc, signedUrl } from './api'
+import { invoke, must, rpc, signedUrl, wakeFunction } from './api'
 
 export type AgreementListItem = Agreement & {
   loans: { loan_number: string; borrower_id: string; status: string; borrowers: { full_name: string } | null } | null
@@ -62,7 +62,7 @@ export const agreementsService = {
   },
   /** `details` (the collateral and the place of the loan, printed on the agreement form) are saved on the loan before the PDF is made. */
   generate: (loanId: string, details?: { collateral?: string | null; loan_place?: string | null }) =>
-    invoke<{ id: string; agreement_number: string; status: string; missing_placeholders: string[] }>('agreement-generate', { loan_id: loanId, ...(details ? { details } : {}) }),
+    invoke<{ id: string; agreement_number: string; status: string; missing_placeholders: string[]; unsigned_pdf_path?: string }>('agreement-generate', { loan_id: loanId, ...(details ? { details } : {}) }),
   void: (id: string, reason: string) => rpc('agreement_void', { p_agreement_id: id, p_reason: reason }),
   createLink: (agreementId: string, role: string, signerName?: string, contact?: string, expiryHours?: number) =>
     rpc<{ session_id: string; token: string; expires_at: string; verification_method: string; signer_name: string }>('signing_session_create', {
@@ -71,7 +71,9 @@ export const agreementsService = {
   revokeLink: (sessionId: string) => rpc('signing_session_revoke', { p_session_id: sessionId }),
   /** Staff signatures, or the borrower signing in person on this device (`in_person: true`). */
   signInApp: (p: { agreement_id: string; role: string; signature: string; signer_name?: string; in_person?: boolean }) =>
-    invoke<{ commit: Record<string, unknown>; result: Record<string, unknown> }>('agreement-sign', { action: 'sign', consent: true, ...p }),
+    invoke<{ commit: Record<string, unknown>; result: { finalized?: boolean; path?: string } & Record<string, unknown> }>('agreement-sign', { action: 'sign', consent: true, ...p }),
+  /** call when a screen that will make or sign an agreement opens */
+  wake: (what: 'agreement-generate' | 'agreement-sign') => wakeFunction(what),
   rebuild: (agreementId: string) => invoke('agreement-sign', { action: 'rebuild', agreement_id: agreementId }),
   pdfUrl: (path: string, download?: string) => signedUrl('agreements', path, 900, download),
   signatureUrl: (path: string) => signedUrl('agreements', path, 600),

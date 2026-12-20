@@ -3,6 +3,8 @@ package com.lendflow.app.feature.loans.simplified
 // Agreement & in-person signature step of SimplifiedLoanPage.tsx: the generated PDF, the borrower and
 // co-maker sign on this device, then the lender. Then the last step: the release and its receipt.
 
+import com.lendflow.app.data.obj
+import com.lendflow.app.data.bool
 import com.lendflow.app.ui.components.twoPanes
 import com.lendflow.app.util.fmtDate
 import com.lendflow.app.data.int
@@ -129,8 +131,14 @@ internal fun AgreementStep(
     val signatures = rememberLoad(agreementId, "signatures") { AgreementsService.signatures(agreementId) }
     val a = agreement.data
     val pdfPath = a?.let { it.strOrNull("signed_pdf_path") ?: it.strOrNull("current_pdf_path") ?: it.strOrNull("unsigned_pdf_path") }
-    // re-read after every signature (the signed PDF may be written to the same path)
-    val pdf = rememberLoad(pdfPath, signatures.data?.size, a.str("status"), live = false, enabled = pdfPath != null) { Supa.download(AgreementsService.pdfUrl(pdfPath!!)) }
+    // every version of the PDF has its own path (it contains the file's hash), so it is downloaded once
+    val pdf = rememberLoad(pdfPath, live = false, enabled = pdfPath != null) { Supa.download(AgreementsService.pdfUrl(pdfPath!!)) }
+    // the document on screen stays while the signed one is fetched
+    var shownPdf by remember(agreementId) { mutableStateOf<ByteArray?>(null) }
+    LaunchedEffect(pdf.data) { pdf.data?.let { shownPdf = it } }
+    LaunchedEffect(Unit) { Supa.wake("agreement-sign") }
+    // signatures saved from this screen: the next signer is shown without waiting for the list to reload
+    var justSigned by remember(agreementId) { mutableStateOf(setOf<String>()) }
     val viewer = rememberPdfViewer()
     val loanView = rememberLoad(loanId) { LoansService.get(loanId) }
     val borrowerId = loanView.data.strOrNull("borrower_id")
@@ -148,6 +156,13 @@ internal fun AgreementStep(
         loanView.reload()
         onConfirmed()
     }
+    suspend fun signAs(role: String, png: String) {
+        confirmLoan()
+        val result = AgreementsService.signInApp(agreementId, role, png, inPerson = role != "lender").obj("result")
+        justSigned = justSigned + role
+        // the final PDF is sealed: on to the release
+        if (result.bool("finalized")) { onFinished(); onRelease() }
+    }
     fun openLink(role: String) = confirmRunner.run { confirmLoan(); linkFor = role }
     val fullySigned = a.str("status") == "fully_signed"
     // the last signature opens the release; coming back to read the signed agreement does not
@@ -162,7 +177,7 @@ internal fun AgreementStep(
     if ((a == null && agreement.error == null) || (signatures.data == null && signatures.error == null)) return PageLoader("Preparing the agreement…")
     if (agreement.error != null || a == null) return ErrorState(agreement.error ?: "Agreement not found", agreement.reload)
 
-    val signed = signatures.data.orEmpty().map { it.str("signer_role") }.toSet()
+    val signed = signatures.data.orEmpty().map { it.str("signer_role") }.toSet() + justSigned
     val required = a.strings("required_signers")
     // the co-maker signs right after the borrower, while the device is still with them
     val order = if (a.str("signing_order") == "lender_first") listOf("lender", "borrower", "co_maker") else listOf("borrower", "co_maker", "lender")
@@ -191,12 +206,12 @@ internal fun AgreementStep(
         }
         val shape = RoundedCornerShape(12.dp)
         Box(Modifier.fillMaxWidth().height(pdfHeight).clip(shape).background(LF.Slate100).border(1.dp, LF.Border, shape).padding(8.dp)) {
-            val bytes = pdf.data
+            val bytes = pdf.data ?: shownPdf
             when {
                 pdfPath == null -> Text("The PDF is not available yet.", Modifier.align(Alignment.Center), fontSize = 14.sp, color = LF.MutedForeground)
                 pdf.error != null -> ErrorState(pdf.error, pdf.reload)
                 bytes == null -> PageLoader("Loading document…")
-                else -> key(bytes) { PdfPages(bytes) }
+                else -> PdfPages(bytes)
             }
         }
     }
@@ -219,7 +234,7 @@ internal fun AgreementStep(
                         " and the payment schedule, and I sign it electronically. My electronic signature has the same legal effect as a handwritten signature (R.A. 8792).",
                     hint = "Sign in person: hand the device to the borrower to review the agreement and sign with a finger or stylus.",
                     onLink = { openLink("borrower") },
-                ) { png -> confirmLoan(); AgreementsService.signInApp(a.str("id"), "borrower", png, inPerson = true) }
+                ) { png -> signAs("borrower", png) }
             } else NoteSign("Borrower signature", "Your role cannot collect signatures.")
         }
 
@@ -230,7 +245,7 @@ internal fun AgreementStep(
                     consent = "I, ${coMakerName.ifBlank { "the co-maker" }}, have reviewed loan agreement $number of $borrowerName, including the loan amount, interest, total repayment and the payment schedule, and I sign it electronically as co-maker. My electronic signature has the same legal effect as a handwritten signature (R.A. 8792).",
                     hint = "Sign in person: hand the device to the co-maker to review the agreement and sign with a finger or stylus.",
                     onLink = { openLink("co_maker") }, onSkip = onWithoutCoMaker, skipping = busy,
-                ) { png -> confirmLoan(); AgreementsService.signInApp(a.str("id"), "co_maker", png, inPerson = true) }
+                ) { png -> signAs("co_maker", png) }
             } else NoteSign("Co-maker signature", "Your role cannot collect signatures.")
         }
 
@@ -240,7 +255,7 @@ internal fun AgreementStep(
                     title = "Lender signature", signerName = auth.access.strOrNull("full_name") ?: "", agreementNumber = number,
                     consent = "I have reviewed agreement $number and agree to sign it electronically on behalf of the lender (R.A. 8792).",
                     hint = null,
-                ) { png -> confirmLoan(); AgreementsService.signInApp(a.str("id"), "lender", png) }
+                ) { png -> signAs("lender", png) }
             } else {
                 NoteSign("Lender signature", "A user with lender-signing rights signs the agreement from the loan page.")
                 if (isDraft) Btn("Send for the lender's signature", { confirmRunner.run { confirmLoan() } }, Modifier.fillMaxWidth().height(48.dp), loading = confirmRunner.busy, enabled = !busy, icon = Icons.Default.Draw)
@@ -396,9 +411,9 @@ private fun SignBox(title: String, signerName: String, agreementNumber: String, 
             SignaturePad(sig)
             CheckboxRow(ok, { ok = it }, consent)
             Btn(
-                "Sign agreement",
+                if (runner.busy) "Saving the signature…" else "Sign agreement",
                 {
-                    runner.run(success = "$title embedded in $agreementNumber") {
+                    runner.run(success = "$title saved on $agreementNumber") {
                         val png = sig.toDataUrl() ?: throw IllegalStateException("Draw the signature first")
                         sign(png)
                     }

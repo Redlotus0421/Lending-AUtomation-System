@@ -395,6 +395,22 @@ object Supa {
         return res
     }
 
+    private val woken = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    /**
+     * Wakes an Edge Function before it is needed: one that has been idle first has to start. Sends an empty
+     * OPTIONS request, which runs nothing. Call it when the screen that will use the function opens.
+     */
+    fun wake(fn: String) {
+        val now = System.currentTimeMillis()
+        if (now - (woken[fn] ?: 0L) < 60_000) return
+        woken[fn] = now
+        http.newCall(Request.Builder().url("$url/functions/v1/$fn").method("OPTIONS", null).build()).enqueue(object : okhttp3.Callback {
+            override fun onFailure(call: okhttp3.Call, e: IOException) {}
+            override fun onResponse(call: okhttp3.Call, response: Response) = response.close()
+        })
+    }
+
     suspend fun invokeObj(fn: String, body: Map<String, Any?>): Row = invoke(fn, body) as? JsonObject ?: EmptyRow
 
     // -----------------------------------------------------------------------
@@ -501,7 +517,9 @@ fun Throwable.readable(): String = when (this) {
 fun safeFileName(name: String): String {
     val ext = if (name.contains('.')) name.substringAfterLast('.').lowercase().replace(Regex("[^a-z0-9]"), "") else "bin"
     val base = name.replace(Regex("\\.[^.]+$"), "").lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-').take(40).ifEmpty { "file" }
-    return "$base-${System.currentTimeMillis().toString(36)}.${ext.ifEmpty { "bin" }}"
+    // random part: files with the same name may be uploaded at the same moment
+    val unique = System.currentTimeMillis().toString(36) + java.util.UUID.randomUUID().toString().take(6)
+    return "$base-$unique.${ext.ifEmpty { "bin" }}"
 }
 
 fun newIdempotencyKey(): String = java.util.UUID.randomUUID().toString()

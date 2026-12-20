@@ -341,7 +341,7 @@ internal fun LoanStep(
             ActionBar {
                 Btn("Back", onBack, Modifier.height(48.dp), variant = BtnVariant.Outline, enabled = !busy, icon = Icons.AutoMirrored.Filled.ArrowBack)
                 Btn(
-                    if (busy) "Preparing…" else "Continue to agreement", onNext, Modifier.weight(1f).height(48.dp),
+                    if (busy) s.progress.ifEmpty { "Preparing…" } else "Continue to agreement", onNext, Modifier.weight(1f).height(48.dp),
                     enabled = fresh && preview != null && previewError == null && canGenerate, loading = busy, icon = Icons.Default.Draw,
                 )
             }

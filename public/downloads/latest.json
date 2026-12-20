@@ -1,10 +1,10 @@
 {
-  "versionCode": 15,
-  "versionName": "1.14",
-  "url": "/downloads/LendFlow-v1.14.apk",
-  "sha256": "d6df5cb4e2da22bb285ba6c4682d6e3ead568903eb48382563cf7322b6672bc2",
+  "versionCode": 16,
+  "versionName": "1.15",
+  "url": "/downloads/LendFlow-v1.15.apk",
+  "sha256": "468264519c53c612230abaeb0e62ed8cc6e6e21db93f7349b5cdaf6c75c0b421",
   "size": 2733293,
   "minVersionCode": 1,
-  "notes": "• Complete Lending: the Preview step is removed. Making a loan is now Borrower, Loan details, Agreement. The payment schedule and rate disclosure are beside the loan details.\n• The keyboard no longer covers the borrower list when you start a loan.",
-  "publishedAt": "2026-12-20T04:53:02.228Z"
+  "notes": "• Faster agreements: photos are made smaller and sent together, and the button shows what is being done.\n• Faster signing: the next signature box appears as soon as a signature is saved.\n• The agreement stays on screen while the signed copy is being prepared; its first page shows sooner.",
+  "publishedAt": "2026-12-20T05:46:40.173Z"
 }

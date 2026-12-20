@@ -324,6 +324,8 @@ export default function LoanWizardPage() {
   const draft: CompleteDraft = { v: 2, step, values, borrowerId: borrower?.id ?? null, approveNow }
   useAutosave(!editId && !saved, draft, () => saveDraft(draftKey, draft))
 
+  useEffect(() => { if (step >= 1) agreementsService.wake('agreement-generate') }, [step])
+
   // Browser history can land on any step: send it to the nearest step whose data exists.
   const formValid = parsed.success
   useEffect(() => {

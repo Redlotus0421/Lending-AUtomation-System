@@ -24,7 +24,7 @@ import {
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { FileDrop } from '@/components/common/FileDrop'
 import { MoneyInput } from '@/components/common/MoneyInput'
-import { PdfViewer } from '@/components/common/PdfViewer'
+import { PdfViewer, preparePdfViewer } from '@/components/common/PdfViewer'
 import { SignaturePad, type SignaturePadHandle } from '@/components/common/SignaturePad'
 import { useAuth } from '@/features/auth/AuthProvider'
 import { borrowersService } from '@/services/borrowers'
@@ -37,8 +37,9 @@ import { PH_ID_TYPES, RELATIONSHIPS } from '@/lib/constants'
 import { fmtDate, FREQUENCY_LABEL, initials, METHOD_LABEL, normalizePhMobile, peso, phMobile, toNumber, trimNumber } from '@/lib/format'
 import { FREQUENCIES } from '@/lib/constants'
 import { errorMessage } from '@/lib/errors'
+import { shrinkPhoto } from '@/lib/image'
 import { cn } from '@/lib/utils'
-import type { Borrower, LoanType, LoanView, Money, SimplifiedBorrowerStatus, SimplifiedPreview } from '@/types/db'
+import type { Agreement, AgreementSignature, Borrower, LoanType, LoanView, Money, SimplifiedBorrowerStatus, SimplifiedPreview } from '@/types/db'
 import { addDays, differenceInCalendarDays, format, parseISO } from 'date-fns'
 import { ScheduleTable } from '../LoanPreview'
 import { ReleaseReceiptCard } from '@/features/payments/receipt/ReceiptCard'
@@ -253,6 +254,10 @@ export default function SimplifiedLoanPage() {
   const [savedInput, setSavedInput] = useState<string | null>(initial?.savedInput ?? null)
   const [savedBorrower, setSavedBorrower] = useState<string | null>(initial?.savedBorrower ?? null)
   const [busy, setBusy] = useState(false)
+  /** what is being done while busy, shown on the button */
+  const [progress, setProgress] = useState('')
+  /** files already uploaded for this borrower: a retry sends only what is missing */
+  const sent = useRef<Partial<Record<keyof Files, File>>>({})
   const busyRef = useRef(false)
   // asked before changing terms that were already signed
   const [voidAsk, setVoidAsk] = useState<((ok: boolean) => void) | null>(null)
@@ -345,6 +350,7 @@ export default function SimplifiedLoanPage() {
     setFileErrors({})
     setCreatedBorrowerId(null)
     setUploadsDone(false)
+    sent.current = {}
     setBorrowerId(null)
     setMode(null)
     setQuickCa(false)
@@ -471,6 +477,14 @@ export default function SimplifiedLoanPage() {
     if (step === 'release' && !agreementId) return fix('agreement')
   }, [step, type, created, borrowerId, mode, input, locked, resuming]) // eslint-disable-line react-hooks/exhaustive-deps
 
+  useEffect(() => {
+    if (step === 'loan') {
+      agreementsService.wake('agreement-generate')
+      preparePdfViewer()
+    }
+    if (step === 'loan' || step === 'agreement') agreementsService.wake('agreement-sign')
+  }, [step])
+
   const debounced = useDebounced(inputJson, 400)
   const preview = useQuery({
     queryKey: ['simplified', 'preview', debounced],
@@ -509,9 +523,12 @@ export default function SimplifiedLoanPage() {
         const coMaker = hasCoMaker(v)
           ? { full_name: v.co_name.trim(), relationship: v.co_relationship, mobile_number: normalizePhMobile(v.co_mobile), address: v.co_address.trim() || null }
           : null
+        let org: string | null = null
         if (!bid) {
+          setProgress('Saving the borrower…')
           const b = await borrowersService.create(core, identity, coMaker)
           bid = b.id
+          org = b.organization_id
           setCreatedBorrowerId(b.id)
           setSavedBorrower(vJson)
         } else if (savedBorrower && vJson !== savedBorrower) {
@@ -529,16 +546,23 @@ export default function SimplifiedLoanPage() {
           setSavedBorrower(vJson)
         }
         if (!uploadsDone) {
-          const org = (await borrowersService.get(bid)).organization_id
-          if (files.photo) {
-            const path = await borrowersService.uploadBorrowerFile(org, bid, 'profile', files.photo)
-            await borrowersService.update(bid, { profile_photo_path: path })
+          setProgress('Uploading the photos…')
+          const orgId = org ?? (await borrowersService.get(bid)).organization_id
+          const id = bid
+          const send = async (k: keyof Files, save: (f: File) => Promise<unknown>) => {
+            const f = files[k]
+            if (!f || sent.current[k] === f) return
+            await save(await shrinkPhoto(f))
+            sent.current[k] = f
           }
-          if (files.id) {
-            const path = await borrowersService.uploadBorrowerFile(org, bid, 'identity', files.id)
-            await borrowersService.saveIdentity(bid, { id_front_path: path })
-          }
-          if (files.atm) await borrowersService.addDocument(org, bid, files.atm, 'atm_card', 'ATM card', 'identity')
+          // together, each one made small enough for mobile data
+          const results = await Promise.allSettled([
+            send('photo', async (f) => borrowersService.update(id, { profile_photo_path: await borrowersService.uploadBorrowerFile(orgId, id, 'profile', f) })),
+            send('id', async (f) => borrowersService.saveIdentity(id, { id_front_path: await borrowersService.uploadBorrowerFile(orgId, id, 'identity', f) })),
+            send('atm', (f) => borrowersService.addDocument(orgId, id, f, 'atm_card', 'ATM card', 'identity')),
+          ])
+          const failed = results.find((x) => x.status === 'rejected')
+          if (failed) throw failed.reason
           setUploadsDone(true)
         }
       }
@@ -546,6 +570,7 @@ export default function SimplifiedLoanPage() {
       let loan = created
       let regenerate = false
       const json = JSON.stringify(input)
+      setProgress('Saving the loan…')
       if (!loan) {
         loan = await simplifiedService.create({ ...input, borrower_id: bid!, idempotency_key: requestKey })
         setCreated(loan)
@@ -569,7 +594,13 @@ export default function SimplifiedLoanPage() {
       void qc.invalidateQueries({ queryKey: ['loan', loan.id] })
       // 3. generate the agreement preview from the existing template (the collateral and place are saved with it)
       if (regenerate || !agreementId || detailsDirty) {
-        const a = await agreementsService.generate(loan.id, details)
+        setProgress('Making the agreement…')
+        // the collateral and place are sent only when they changed: they are already on the loan otherwise
+        const a = await agreementsService.generate(loan.id, detailsDirty ? details : undefined)
+        // the next screen needs these: ask for all of them now instead of one after the other
+        void qc.prefetchQuery({ queryKey: ['agreement', a.id], queryFn: () => agreementsService.get(a.id) })
+        void qc.prefetchQuery({ queryKey: ['agreement', a.id, 'signatures'], queryFn: () => agreementsService.signatures(a.id) })
+        if (a.unsigned_pdf_path) void qc.prefetchQuery({ queryKey: ['agreement', a.id, 'pdf', a.unsigned_pdf_path], queryFn: () => agreementsService.pdfUrl(a.unsigned_pdf_path!) })
         setAgreementId(a.id)
         setSavedDetails(detailsJson)
       }
@@ -578,6 +609,7 @@ export default function SimplifiedLoanPage() {
     } finally {
       busyRef.current = false
       setBusy(false)
+      setProgress('')
     }
   }
 
@@ -713,7 +745,7 @@ export default function SimplifiedLoanPage() {
             if (created && agreementId && !dirty) return go('agreement')
             finalize().catch((e) => toast.error(errorMessage(e)))
           }}
-          busy={busy} canContinue={can('agreements.generate')} saved={!!created} changed={dirty} />
+          busy={busy} progress={progress} canContinue={can('agreements.generate')} saved={!!created} changed={dirty} />
       )}
 
       {step === 'agreement' && created && (
@@ -765,6 +797,7 @@ function NewBorrowerStep({ form, files, setFiles, fileErrors, setFileErrors, onB
   const pick = (k: keyof Files) => (f: File) => {
     if (f.size > 10 * 1024 * 1024) return toast.error('Files must be 10 MB or smaller')
     if (k === 'photo' && !f.type.startsWith('image')) return toast.error('The borrower photo must be an image')
+    void shrinkPhoto(f) // ready by the time it is uploaded
     setFiles((x) => ({ ...x, [k]: f }))
     setFileErrors((e) => ({ ...e, [k]: undefined }))
   }
@@ -1115,10 +1148,10 @@ function BalanceStep({ data, mode, renewIds, editingLoan, onChange, onBack, onNe
 }
 
 // ---------------------------------------------------------------------------
-function LoanStep({ txn, quickCa, principal, setPrincipal, term, setTerm, rate, setRate, frequency, setFrequency, payDays, setPayDays, firstDue, setFirstDue, loanType, setLoanType, loanOptions, canChangeRate, collectionDate, setCollectionDate, coMakerName, includeCoMaker, setIncludeCoMaker, collateral, setCollateral, loanPlace, setLoanPlace, newBorrowerCoMaker, borrowerName, preview, previewError, fetching, fresh, busy, canContinue, saved, changed, onBack, onNext }: {
+function LoanStep({ txn, quickCa, principal, setPrincipal, term, setTerm, rate, setRate, frequency, setFrequency, payDays, setPayDays, firstDue, setFirstDue, loanType, setLoanType, loanOptions, canChangeRate, collectionDate, setCollectionDate, coMakerName, includeCoMaker, setIncludeCoMaker, collateral, setCollateral, loanPlace, setLoanPlace, newBorrowerCoMaker, borrowerName, preview, previewError, fetching, fresh, busy, progress, canContinue, saved, changed, onBack, onNext }: {
   txn: LoanTransaction
   /** saving the loan and making its agreement */
-  busy: boolean
+  busy: boolean; progress: string
   /** may generate the agreement */
   canContinue: boolean
   /** this application is already saved, and whether something changed since */
@@ -1298,7 +1331,7 @@ function LoanStep({ txn, quickCa, principal, setPrincipal, term, setTerm, rate, 
           <div className="flex gap-2">
             <Button type="button" variant="outline" className="h-12" onClick={onBack} disabled={busy}><ArrowLeft /> Back</Button>
             <Button type="button" className="h-12 flex-1 text-base font-semibold" onClick={onNext} disabled={busy || !fresh || !preview || !!previewError || !canContinue}>
-              {busy ? <Spinner /> : <FileSignature />} {busy ? 'Preparing the agreement…' : 'Continue to agreement'}
+              {busy ? <Spinner /> : <FileSignature />} {busy ? progress || 'Preparing the agreement…' : 'Continue to agreement'}
             </Button>
           </div>
           <p className="text-xs text-muted-foreground">
@@ -1499,7 +1532,13 @@ function AgreementStep({ loan, agreementId, borrowerName, busy, onWithoutCoMaker
   const openLink = (role: string) => confirm.mutate(undefined, { onSuccess: () => setLinkFor(role) })
   const sign = (role: 'borrower' | 'co_maker' | 'lender') => async (png: string) => {
     await confirmLoan()
-    return agreementsService.signInApp({ agreement_id: a.id, role, signature: png, ...(role === 'lender' ? {} : { in_person: true }) })
+    const { result } = await agreementsService.signInApp({ agreement_id: a.id, role, signature: png, ...(role === 'lender' ? {} : { in_person: true }) })
+    // the signature is saved: show the next signer now, the refresh below brings the stored record
+    qc.setQueryData<AgreementSignature[]>(['agreement', agreementId, 'signatures'], (old) =>
+      old && !old.some((x) => x.signer_role === role) ? [...old, { id: `saved-${role}`, signer_role: role } as AgreementSignature] : old)
+    if (result?.finalized) {
+      qc.setQueryData<Agreement>(['agreement', agreementId], (old) => old && { ...old, status: 'fully_signed', signed_pdf_path: result.path ?? old.signed_pdf_path })
+    }
   }
   const withoutCoMaker = onWithoutCoMaker && a.required_signers.includes('co_maker') && !signed.has('co_maker') && !done && (
     <Panel title="Co-maker (optional)" description={`${coMakerName || 'The co-maker'} is asked to sign this agreement. You can leave the co-maker out.`}>
@@ -1633,7 +1672,8 @@ function ReleaseStep({ quote, borrowerName, onAgreement }: {
   }
   const loan = q.data
   if (q.error) return <ErrorState error={q.error} onRetry={() => void q.refetch()} />
-  if (!loan) return <PageLoader />
+  // just signed: the loan's new status is on its way
+  if (!loan || (q.isFetching && loan.status.startsWith('awaiting_'))) return <PageLoader />
   const openLoan = () => navigate(`/loans/${loanId}`)
   const isReleased = released || ['active', 'defaulted', 'completed'].includes(loan.status)
   const waiting = (title: string, text: string, action?: React.ReactNode) => (
@@ -1693,7 +1733,7 @@ function SignBox({ title, signerName, agreementNumber, consent, sign, onSigned, 
         return await sign(png)
       } finally { inFlight.current = false }
     },
-    onSuccess: () => { toast.success(`${title} embedded in ${agreementNumber}`); onSigned() },
+    onSuccess: () => { toast.success(`${title} saved on ${agreementNumber}`); onSigned() },
     onError: (e) => toast.error(errorMessage(e)),
   })
   return (
@@ -1706,7 +1746,7 @@ function SignBox({ title, signerName, agreementNumber, consent, sign, onSigned, 
           <span>{consent}</span>
         </label>
         <Button className="h-12 w-full" disabled={empty || !ok || m.isPending || !signerName.trim()} onClick={() => m.mutate()}>
-          {m.isPending ? <Spinner /> : <IdCard />} Sign agreement
+          {m.isPending ? <Spinner /> : <IdCard />} {m.isPending ? 'Saving the signature…' : 'Sign agreement'}
         </Button>
         {onSkip && (
           <Button variant="outline" className="h-12 w-full border-[#2563EB] text-[#2563EB]" disabled={m.isPending || skipping} onClick={onSkip}>

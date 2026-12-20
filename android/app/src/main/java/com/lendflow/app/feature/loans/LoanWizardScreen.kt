@@ -451,6 +451,8 @@ fun LoanWizardScreen(editId: String?, borrowerId: String?) {
         else addDays(form.releaseDate, when (form.repaymentFrequency) { "semimonthly" -> 15; "weekly" -> 7; else -> 1 })
     } else ""
 
+    LaunchedEffect(step) { if (step >= 1) com.lendflow.app.data.Supa.wake("agreement-generate") }
+
     // autosave new-loan entries (cleared on sign-out)
     val saver = rememberDraftSaver(
         draftKey, enabled = editId == null,

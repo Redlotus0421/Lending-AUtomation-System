@@ -187,6 +187,7 @@ internal fun NewBorrowerStep(
     fun pick(k: String, f: PickedFile) {
         if (f.size > 10 * 1024 * 1024) { Toasts.error("Files must be 10 MB or smaller"); return }
         if (k == "photo" && !f.isImage()) { Toasts.error("The borrower photo must be an image"); return }
+        com.lendflow.app.ui.components.PhotoShrinker.prepare(f) // ready by the time it is uploaded
         val cur = s.files
         setFiles(when (k) { "photo" -> cur.copy(photo = f); "id" -> cur.copy(id = f); else -> cur.copy(atm = f) })
         s.fileErrors = s.fileErrors - k
