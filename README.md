@@ -124,6 +124,8 @@ Business logic is **not** in React components:
   *Continue to agreement* saves the draft and generates the PDF; the first signature (or sending a signing link) calls
   `confirm_simplified_loan`, so there is no separate review or confirmation; the last signature opens the release.
   A borrower without open loans skips the loan-accounts screen.
+- **Making a loan (Complete Lending):** Borrower → Loan details → Agreement. The live calculation beside the loan details
+  carries the payment schedule and the rate disclosure (there is no separate preview step).
 - **Payment shorter than the cutoff:** when the ATM withdrawal is less than what is due, the apps deduct all of it (oldest due
   date first across the ticked loans, `shortfall.ts` / `Shortfall.kt`). The rest stays on its installment, and the penalty
   engine charges it per the loan's late-payment terms after the grace days (`lf_penalty_increment`, on the unpaid amount only).

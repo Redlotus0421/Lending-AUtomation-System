@@ -6,7 +6,7 @@ import { z } from 'zod'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import {
-  ArrowLeft, ArrowRight, Calculator, Check, CheckCircle2, ChevronDown, FileSignature, History, Pencil, RefreshCw, RotateCcw, Search, UserPlus, X,
+  ArrowLeft, ArrowRight, Check, CheckCircle2, ChevronDown, FileSignature, History, Pencil, RotateCcw, Search, UserPlus, X,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -107,9 +107,9 @@ function toPayload(v: FormValues): LoanInput {
   }
 }
 
-const STEPS = ['Borrower', 'Loan details', 'Preview', 'Agreement']
+const STEPS = ['Borrower', 'Loan details', 'Agreement']
 
-type CompleteDraft = { v: 1; step: number; values: FormValues; borrowerId: string | null; approveNow: boolean }
+type CompleteDraft = { v: 2; step: number; values: FormValues; borrowerId: string | null; approveNow: boolean }
 
 /** JSON turns NaN into null; give number fields back their "empty" value so validation messages show. */
 function reviveValues(saved: Partial<FormValues>, defaults: FormValues): FormValues {
@@ -126,14 +126,16 @@ export default function LoanWizardPage() {
   // The step lives in the URL so the browser Back / Forward buttons move between steps without
   // losing anything typed; new-loan entries are also autosaved for this tab (see ./wizard).
   const { step: stepParam, go: goStep, back: backStep, params } = useWizardSteps<string>(editId ? '1' : '0')
-  const step = Math.min(3, Math.max(editId ? 1 : 0, Math.trunc(Number(stepParam)) || 0))
+  const step = Math.min(2, Math.max(editId ? 1 : 0, Math.trunc(Number(stepParam)) || 0))
   const setStep = (n: number) => goStep(String(n))
   const backTo = (n: number) => backStep(String(n))
   const draftKey = `complete:${access?.user_id ?? 'anon'}`
   const [initial] = useState<CompleteDraft | null>(() => {
     if (editId) return null
-    const d = loadDraft<CompleteDraft>(draftKey)
-    if (!d || d.v !== 1) return null
+    const found = loadDraft<Omit<CompleteDraft, 'v'> & { v: number }>(draftKey)
+    if (!found || (found.v !== 1 && found.v !== 2)) return null
+    // v1 had a Preview step between the loan details and the agreement
+    const d: CompleteDraft = { ...found, v: 2, step: found.v === 1 && found.step >= 2 ? found.step - 1 : found.step }
     const linked = params.get('borrower')
     if (linked && d.borrowerId && d.borrowerId !== linked && !params.get('step')) {
       clearDraft(draftKey)
@@ -319,7 +321,7 @@ export default function LoanWizardPage() {
   const [approveNow, setApproveNow] = useState(initial?.approveNow ?? false)
 
   // autosave new-loan entries (sessionStorage: this tab only, cleared on sign-out)
-  const draft: CompleteDraft = { v: 1, step, values, borrowerId: borrower?.id ?? null, approveNow }
+  const draft: CompleteDraft = { v: 2, step, values, borrowerId: borrower?.id ?? null, approveNow }
   useAutosave(!editId && !saved, draft, () => saveDraft(draftKey, draft))
 
   // Browser history can land on any step: send it to the nearest step whose data exists.
@@ -348,18 +350,19 @@ export default function LoanWizardPage() {
     )
   }
 
-  const goPreview = async () => {
+  const goAgreement = async () => {
     const ok = await form.trigger()
     if (!ok) return toast.error('Please fix the highlighted fields')
+    if (preview.error) return toast.error(errorMessage(preview.error))
+    if (!previewFresh) return // still calculating: the button is off until the figures are up to date
     setStep(2)
-    window.scrollTo({ top: 0, behavior: 'smooth' })
   }
 
   return (
     <div className="mx-auto max-w-6xl">
       <PageHeader
         title={editId ? `Edit loan ${editLoan.data?.loan_number ?? ''}` : 'New loan'}
-        description={editId ? 'Editing returns the loan to draft and voids any unsigned agreement.' : 'Create a loan in four guided steps. Figures are calculated and validated on the server.'}
+        description={editId ? 'Editing returns the loan to draft and voids any unsigned agreement.' : 'Create a loan in three guided steps. Figures are calculated and validated on the server.'}
         back={<button onClick={() => navigate(-1)} className="mb-2 inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"><ArrowLeft className="size-3.5" /> Back</button>}
         actions={editLoan.data ? <LoanStatusBadge status={editLoan.data.status} />
           : !editId && (step > 0 || borrower) && <Button variant="ghost" size="sm" onClick={startOver}><RotateCcw /> Start over</Button>}
@@ -375,7 +378,7 @@ export default function LoanWizardPage() {
       )}
 
       {/* stepper */}
-      <ol className="mb-5 grid grid-cols-4 gap-2">
+      <ol className="mb-5 grid grid-cols-3 gap-2">
         {STEPS.map((s, i) => (
           <li key={s}>
             <button type="button" disabled={i > step || (i === 0 && !!editId)} onClick={() => (i < step ? backTo(i) : setStep(i))}
@@ -385,7 +388,7 @@ export default function LoanWizardPage() {
                 <span className={cn('grid size-5 place-items-center rounded-full text-[10px]', i < step ? 'bg-[#2563EB] text-white' : i === step ? 'bg-[#142B4A] text-white' : 'bg-slate-200 text-slate-600')}>
                   {i < step ? <Check className="size-3" /> : i + 1}
                 </span>
-                <span className="hidden sm:inline">{s}</span>
+                <span>{s}</span>
               </span>
             </button>
           </li>
@@ -406,8 +409,8 @@ export default function LoanWizardPage() {
       )}
 
       {step === 1 && (
-        <div className="grid gap-5 lg:grid-cols-[1fr_380px]">
-          <form className="space-y-5" onSubmit={(e) => { e.preventDefault(); void goPreview() }}>
+        <div className="grid gap-5 *:min-w-0 lg:grid-cols-[minmax(0,1fr)_300px] xl:grid-cols-[minmax(0,1fr)_380px]">
+          <form id="loan-details" className="space-y-5" onSubmit={(e) => { e.preventDefault(); void goAgreement() }}>
             <Panel title="Loan product & amount">
               <div className="grid gap-4 sm:grid-cols-2">
                 <Field label="Loan product" hint={product ? product.description ?? undefined : 'Optional — fills in the product’s default terms'} className="sm:col-span-2">
@@ -426,7 +429,7 @@ export default function LoanWizardPage() {
               </div>
             </Panel>
 
-            <Panel title="Interest" description="The entered rate is a nominal rate for the chosen period. Conversions are disclosed in the preview.">
+            <Panel title="Interest" description="The entered rate is a nominal rate for the chosen period. Conversions are disclosed below the calculation.">
               <div className="grid gap-3 sm:grid-cols-2">
                 {([
                   ['flat', 'Flat interest', 'Interest on the original principal for the whole term. Equal installments.'],
@@ -571,13 +574,6 @@ export default function LoanWizardPage() {
                 </CollapsibleContent>
               </Panel>
             </Collapsible>
-
-            <div className="flex gap-2 rounded-xl border bg-white p-3">
-              {!editId && <Button type="button" variant="outline" className="h-12" onClick={() => backTo(0)}><ArrowLeft /> Back</Button>}
-              <Button type="submit" className="h-12 flex-1 bg-[#2563EB] text-base font-semibold hover:bg-[#1d4ed8]">
-                <Calculator className="size-5" /> PREVIEW LOAN
-              </Button>
-            </div>
           </form>
 
           {/* live preview */}
@@ -589,43 +585,34 @@ export default function LoanWizardPage() {
                 <div className={cn('space-y-4 transition', !previewFresh && 'opacity-60')}>
                   <HeadlineFigures calc={preview.data} />
                   <SummaryGrid calc={preview.data} compact />
+                  <Collapsible>
+                    <CollapsibleTrigger className="flex w-full items-center justify-between rounded-lg border px-3 py-2 text-sm font-medium hover:bg-muted/50">
+                      Payment schedule ({preview.data.schedule.length} payment{preview.data.schedule.length === 1 ? '' : 's'}) <ChevronDown className="size-4 text-muted-foreground" />
+                    </CollapsibleTrigger>
+                    <CollapsibleContent className="pt-2"><ScheduleTable rows={preview.data.schedule} maxHeight={360} /></CollapsibleContent>
+                  </Collapsible>
+                  <Disclosures calc={preview.data} />
                 </div>
               ) : (
                 <p className="py-6 text-center text-sm text-muted-foreground">Enter the loan amount and terms to see the calculation.</p>
               )}
             </Panel>
+            <div className="flex gap-2 rounded-xl border bg-white p-3">
+              {!editId && <Button type="button" variant="outline" className="h-12" onClick={() => backTo(0)}><ArrowLeft /> Back</Button>}
+              <Button type="submit" form="loan-details" className="h-12 flex-1 text-base font-semibold" disabled={formValid && !previewFresh && !preview.error}>
+                Continue to agreement <ArrowRight />
+              </Button>
+            </div>
           </aside>
         </div>
       )}
 
-      {step === 2 && (
-        <div className="space-y-5">
-          {preview.isFetching && !preview.data && <PageLoader label="Calculating on the server…" />}
-          {preview.error && <ErrorState error={preview.error} onRetry={() => void preview.refetch()} />}
-          {preview.data && (
-            <>
-              <Panel title="Loan calculation preview" description="Server-calculated with decimal-safe arithmetic. Nothing has been saved yet."
-                actions={<Button variant="outline" size="sm" onClick={() => void preview.refetch()} disabled={preview.isFetching}>{preview.isFetching ? <Spinner /> : <RefreshCw />} Recalculate</Button>}>
-                <div className="space-y-5">
-                  <HeadlineFigures calc={preview.data} />
-                  <SummaryGrid calc={preview.data} />
-                  <Disclosures calc={preview.data} />
-                </div>
-              </Panel>
-              <Panel title="Amortization schedule" description={`${preview.data.schedule.length} installments · ${fmtDate(preview.data.summary.first_due_date)} to ${fmtDate(preview.data.summary.last_due_date)}`}>
-                <ScheduleTable rows={preview.data.schedule} maxHeight={520} />
-              </Panel>
-              <div className="flex flex-wrap gap-2 rounded-xl border bg-white p-3">
-                <Button variant="outline" className="h-12" onClick={() => backTo(1)}><Pencil /> Edit loan details</Button>
-                <Button className="h-12 flex-1" onClick={() => setStep(3)} disabled={!previewFresh}>Continue to agreement <ArrowRight /></Button>
-              </div>
-            </>
-          )}
-        </div>
-      )}
+      {step === 2 && !preview.data && (preview.error
+        ? <ErrorState error={preview.error} onRetry={() => void preview.refetch()} />
+        : <PageLoader label="Calculating on the server…" />)}
 
-      {step === 3 && preview.data && borrower && (
-        <div className="grid gap-5 lg:grid-cols-[1fr_360px]">
+      {step === 2 && preview.data && borrower && (
+        <div className="grid gap-5 *:min-w-0 lg:grid-cols-[minmax(0,1fr)_300px] xl:grid-cols-[minmax(0,1fr)_360px]">
           <div className="space-y-5">
             <Panel title="Agreement settings" description="The agreement uses a frozen snapshot of the template and these exact loan terms.">
               <div className="grid gap-4 sm:grid-cols-3">
@@ -687,7 +674,7 @@ export default function LoanWizardPage() {
                 )}
                 <div className="space-y-2">
                   {can('agreements.generate') && (
-                    <Button className="h-12 w-full text-base" disabled={save.isPending} onClick={() => save.mutate('agreement')}>
+                    <Button className="h-12 w-full px-2 text-sm xl:text-base" disabled={save.isPending} onClick={() => save.mutate('agreement')}>
                       {save.isPending && save.variables === 'agreement' ? <Spinner /> : <FileSignature />} Submit & generate agreement
                     </Button>
                   )}
@@ -698,7 +685,7 @@ export default function LoanWizardPage() {
                     {save.isPending && save.variables === 'draft' && <Spinner />} Save as draft
                   </Button>
                 </div>
-                <Button variant="link" className="w-full" onClick={() => backTo(2)}><ArrowLeft /> Back to preview</Button>
+                <Button variant="link" className="w-full" disabled={save.isPending} onClick={() => backTo(1)}><ArrowLeft /> Change the loan details</Button>
               </div>
             </Panel>
           </aside>
@@ -722,7 +709,7 @@ function BorrowerStep({ borrower, onSelect }: { borrower: Borrower | null; onSel
         actions={can('borrowers.create') && <Button asChild variant="outline" size="sm"><Link to="/borrowers/new?return=/loans/new"><UserPlus /> Register new</Link></Button>}>
         <div className="relative mb-3">
           <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-          <Input autoFocus value={term} onChange={(e) => setTerm(e.target.value)} placeholder="e.g. Dela Cruz, BRW-000012, 0917…" className="h-12 pl-9 text-base" />
+          <Input autoFocus={window.matchMedia('(pointer: fine)').matches} value={term} onChange={(e) => setTerm(e.target.value)} placeholder="e.g. Dela Cruz, BRW-000012, 0917…" className="h-12 pl-9 text-base" />
         </div>
         {results.isLoading ? <PageLoader /> : !results.data?.length ? (
           <EmptyState title="No borrowers found" description="Register the borrower first — you'll come right back to this loan."

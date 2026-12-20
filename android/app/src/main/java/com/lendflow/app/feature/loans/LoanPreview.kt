@@ -1,5 +1,6 @@
 package com.lendflow.app.feature.loans
 
+import androidx.compose.ui.Alignment
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -113,25 +114,32 @@ fun HeadlineFigures(calc: Row) {
     val s = calc.obj("summary")
     val freq = s.str("repayment_frequency")
     val faint = Color.White.copy(alpha = 0.6f)
-    val big = if (widthClass() == WidthClass.Compact) 18.sp else 20.sp
-    Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(LF.Navy).padding(16.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text("INSTALLMENT", fontSize = 11.sp, color = faint, letterSpacing = 0.4.sp)
-            Text(peso(s.num("installment_amount")), fontSize = big, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1)
-            Text("× ${s.int("installment_count")} ${FREQUENCY_LABEL[freq] ?: freq}", fontSize = 11.sp, color = faint)
-        }
-        Column(Modifier.weight(1f)) {
-            Text("TOTAL INTEREST", fontSize = 11.sp, color = faint, letterSpacing = 0.4.sp)
-            Text(peso(s.num("total_interest")), fontSize = big, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1)
-            Text(METHOD_LABEL[s.str("interest_method")] ?: s.str("interest_method"), fontSize = 11.sp, color = faint)
-        }
-        Column(Modifier.weight(1f)) {
-            Text("TOTAL REPAYMENT", fontSize = 11.sp, color = faint, letterSpacing = 0.4.sp)
-            Text(peso(s.num("total_repayment")), fontSize = big, fontWeight = FontWeight.SemiBold, color = LF.Teal, maxLines = 1)
-            Text("Net proceeds ${peso(s.num("net_proceeds"), compact = true)}", fontSize = 11.sp, color = faint)
+    class Figure(val label: String, val value: String, val note: String, val color: Color = Color.White)
+    val figures = listOf(
+        Figure("INSTALLMENT", peso(s.num("installment_amount")), "× ${s.int("installment_count")} ${FREQUENCY_LABEL[freq] ?: freq}"),
+        Figure("TOTAL INTEREST", peso(s.num("total_interest")), METHOD_LABEL[s.str("interest_method")] ?: s.str("interest_method")),
+        Figure("TOTAL REPAYMENT", peso(s.num("total_repayment")), "Net proceeds ${peso(s.num("net_proceeds"), compact = true)}", LF.Teal),
+    )
+    // three columns where the amounts fit, one line each in a narrow panel
+    BoxWithConstraints(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(LF.Navy).padding(16.dp)) {
+        if (maxWidth >= 440.dp) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            figures.forEach { f ->
+                Column(Modifier.weight(1f)) {
+                    Text(f.label, fontSize = 11.sp, color = faint, letterSpacing = 0.4.sp)
+                    Text(f.value, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = f.color, maxLines = 1)
+                    Text(f.note, fontSize = 11.sp, color = faint)
+                }
+            }
+        } else Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            figures.forEach { f ->
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(f.label, fontSize = 11.sp, color = faint, letterSpacing = 0.4.sp)
+                        Text(f.note, fontSize = 11.sp, color = faint)
+                    }
+                    Text(f.value, fontSize = 19.sp, fontWeight = FontWeight.SemiBold, color = f.color, maxLines = 1)
+                }
+            }
         }
     }
 }
