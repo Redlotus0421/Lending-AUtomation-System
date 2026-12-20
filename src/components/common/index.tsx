@@ -79,6 +79,19 @@ export function Panel({ title, description, actions, children, className, bodyCl
   )
 }
 
+/** A titled group of cards, so related figures stay together. */
+export function CardGroup({ title, note, children, className }: { title: string; note?: ReactNode; children: ReactNode; className?: string }) {
+  return (
+    <section aria-label={title}>
+      <div className="mb-2 flex flex-wrap items-baseline gap-x-2">
+        <h2 className="text-sm font-semibold text-[#0f1b2d]">{title}</h2>
+        {note && <p className="text-xs text-muted-foreground">{note}</p>}
+      </div>
+      <div className={cn('grid gap-3', className)}>{children}</div>
+    </section>
+  )
+}
+
 export function StatCard({ label, value, hint, icon, tone = 'blue', onClick, className }: {
   label: string; value: ReactNode; hint?: ReactNode; icon?: ReactNode; tone?: 'blue' | 'teal' | 'navy' | 'green' | 'amber' | 'red'; onClick?: () => void; className?: string
 }) {

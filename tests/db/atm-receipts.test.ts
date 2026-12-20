@@ -90,4 +90,28 @@ describe('ATM withdrawal receipts', () => {
     await expect(asService(db, () => db.query(`update public.loan_payments set atm_withdrawal = 9000 where id = $1`, [pay.payment_id])))
       .rejects.toThrow(/cannot be edited/)
   })
+
+  it('a withdrawal that does not cover the cutoff: all of it is deducted and the rest is penalised after the grace days', async () => {
+    // twice a month, 3% per month on what is unpaid, 3 days of grace
+    const loan = await activeLoan({ principal: 12000, interest_rate: 5, repayment_frequency: 'semimonthly', term_count: 4, pay_days: [15, 30],
+      penalty_enabled: true, penalty_type: 'percent_monthly', penalty_rate: 3, penalty_grace_days: 3 }, await daysAgo(70))
+    const first = async () => (await q(owner, `select id, due_date::text d, status, public.lf_inst_remaining(i)::numeric rest, penalty_due::numeric pen
+      from public.loan_installments i where loan_id = $1 order by installment_no limit 1`, [loan]))[0]
+    const inst = await first()
+    const due = Number(inst.rest)
+    const withdrawn = due - 800
+
+    // collected on the due date, but the ATM gives 800 less than the payment
+    const pay = await rpc<any>(owner, 'record_payment', { p: JSON.stringify({ loan_id: loan, amount: withdrawn, atm_withdrawal: withdrawn,
+      payment_date: inst.d, method: 'cash', idempotency_key: randomUUID() }) })
+    expect(Number((await q(owner, `select (atm_withdrawal - amount)::numeric c from public.loan_payments where id = $1`, [pay.payment_id]))[0].c)).toBe(0)
+    expect(await first()).toMatchObject({ status: 'partially_paid', pen: expect.anything() })
+    expect(Number((await first()).rest)).toBe(800)
+
+    // only the 800 is penalised, from the 4th day: 3% a month = 0.80 a day
+    const penaltyOn = async (days: number) => Number((await q(owner, `select public.get_projected_penalty($1, ($2::date + $3::int)) p`, [inst.id, inst.d, days]))[0].p)
+    expect(await penaltyOn(3)).toBe(0)
+    expect(await penaltyOn(4)).toBe(0.8)
+    expect(await penaltyOn(33)).toBe(24)
+  })
 })

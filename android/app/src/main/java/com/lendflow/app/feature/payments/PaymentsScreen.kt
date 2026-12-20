@@ -1,5 +1,6 @@
 package com.lendflow.app.feature.payments
 
+import com.lendflow.app.ui.components.GroupTitle
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -162,10 +163,10 @@ fun PaymentsScreen() {
                 p.strOrNull("reference_no")?.ifBlank { null }?.let { Text(it, fontSize = 12.sp, color = LF.MutedForeground, maxLines = 1) }
             }
         },
-        Col("Type", 0.8f, mobile = CellRole.Hidden) { p ->
+        Col("Type", 1.1f, mobile = CellRole.Hidden) { p ->
             if (p.str("payment_type") == "settlement") Pill("Settlement", Tone.teal) else CellText("Regular", muted = true)
         },
-        Col("Received by", 1f, mobile = CellRole.Hidden) { p -> CellText(p.obj("receiver").strOrNull("full_name") ?: "—") },
+        Col("Received by", 0.9f, mobile = CellRole.Hidden) { p -> CellText(p.obj("receiver").strOrNull("full_name") ?: "—") },
         Col("Status", 0.8f, mobile = CellRole.Meta) { p -> PostedPill(p.str("status")) },
         Col("Amount", 0.9f, Align.End, mobile = CellRole.Value) { p ->
             val rev = p.str("status") == "reversed"
@@ -184,21 +185,28 @@ fun PaymentsScreen() {
             actions = if (auth.can("payments.record")) ({ Btn("Record payment", { recordOpen = true }, icon = Icons.Default.Add) }) else null,
         )
 
-        val w = screenWidthDp()
-        val cols = if (isCompact()) 2 else if (w >= 1280) 7 else 4
+        val compact = isCompact()
         when {
             summary.initialLoading -> SkeletonRows(2)
             s != null -> {
                 val count = s.int("count_today")
-                StatGrid(cols, listOf(
-                    1 to { m -> StatCard("Collected today", peso(s.num("collected_today")), m, hint = "$count payment${if (count == 1) "" else "s"}", icon = Icons.Default.Wallet, tone = StatTone.green) },
-                    1 to { m -> StatCard("This week", peso(s.num("collected_week")), m, icon = Icons.Default.DateRange, tone = StatTone.teal) },
-                    1 to { m -> StatCard("This month", peso(s.num("collected_month")), m, icon = Icons.Default.CalendarMonth, tone = StatTone.blue) },
-                    1 to { m -> StatCard("Due today", peso(s.num("due_today")), m, icon = Icons.Default.Event, tone = StatTone.amber, onClick = { router.go("/due") }) },
-                    1 to { m -> StatCard("Overdue", peso(s.num("overdue")), m, icon = Icons.Default.Warning, tone = StatTone.red, onClick = { router.go("/overdue") }) },
-                    1 to { m -> StatCard("Next 7 days", peso(s.num("upcoming_7d")), m, icon = Icons.Default.DateRange, tone = StatTone.navy, onClick = { router.go("/due") }) },
-                    (if (cols == 2) 2 else 1) to { m -> StatCard("Receivables", peso(s.num("receivables")), m, hint = "Total still owed", icon = Icons.Default.AccountBalance, tone = StatTone.navy) },
-                ))
+                Column {
+                    GroupTitle("To collect")
+                    StatGrid(if (compact) 2 else 4, listOf(
+                        1 to { m -> StatCard("Overdue", peso(s.num("overdue")), m, hint = "Late payments", icon = Icons.Default.Warning, tone = StatTone.red, onClick = { router.go("/overdue") }) },
+                        1 to { m -> StatCard("Due today", peso(s.num("due_today")), m, hint = "Collect today", icon = Icons.Default.Event, tone = StatTone.amber, onClick = { router.go("/due") }) },
+                        1 to { m -> StatCard("Next 7 days", peso(s.num("upcoming_7d")), m, hint = "Coming up", icon = Icons.Default.DateRange, tone = StatTone.blue, onClick = { router.go("/due") }) },
+                        1 to { m -> StatCard("All still owed", peso(s.num("receivables")), m, hint = "On every open loan", icon = Icons.Default.AccountBalance, tone = StatTone.navy) },
+                    ))
+                }
+                Column {
+                    GroupTitle("Collected")
+                    StatGrid(if (compact) 2 else 3, listOf(
+                        (if (compact) 2 else 1) to { m -> StatCard("Today", peso(s.num("collected_today")), m, hint = "$count payment${if (count == 1) "" else "s"}", icon = Icons.Default.Wallet, tone = StatTone.green) },
+                        1 to { m -> StatCard("This week", peso(s.num("collected_week")), m, icon = Icons.Default.DateRange, tone = StatTone.green) },
+                        1 to { m -> StatCard("This month", peso(s.num("collected_month")), m, icon = Icons.Default.CalendarMonth, tone = StatTone.green) },
+                    ))
+                }
             }
             summary.error != null -> ErrorState(summary.error, onRetry = summary.reload)
         }

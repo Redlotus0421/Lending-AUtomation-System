@@ -120,6 +120,13 @@ Business logic is **not** in React components:
   lines; the borrower, lender and co-maker signatures are embedded on the form's own signature lines. The template body
   (loan details, repayment schedule, late payment terms) prints on the pages after it. `loans.collateral` and
   `loans.loan_place` are saved by `set_loan_agreement_details` (or through `agreement-generate`) until someone signs.
+- **Making a loan (Simplified Lending):** four steps in both apps: Borrower → Loan details → Agreement & signature → Release.
+  *Continue to agreement* saves the draft and generates the PDF; the first signature (or sending a signing link) calls
+  `confirm_simplified_loan`, so there is no separate review or confirmation; the last signature opens the release.
+  A borrower without open loans skips the loan-accounts screen.
+- **Payment shorter than the cutoff:** when the ATM withdrawal is less than what is due, the apps deduct all of it (oldest due
+  date first across the ticked loans, `shortfall.ts` / `Shortfall.kt`). The rest stays on its installment, and the penalty
+  engine charges it per the loan's late-payment terms after the grace days (`lf_penalty_increment`, on the unpaid amount only).
 - **Collections:** a borrower with several loans pays them at the same time. `get_collection_quote` lists every payable loan
   with what is due; `record_collection` posts one payment per chosen loan in one transaction through the same payment engine
   and keeps what belongs to the whole collection (`payment_collections`: ATM withdrawal, total deducted, cash returned, one

@@ -301,7 +301,28 @@ private fun CollectionForm(quote: Row, canChangePerson: Boolean, onBack: () -> U
     fun amountOf(l: Row) = rows[l.str("loan_id")]?.amount?.toDoubleOrNull() ?: 0.0
     val total = round2(chosen.sumOf { amountOf(it) })
     val withdrawn = atm.toDoubleOrNull() ?: 0.0
-    val change = round2(withdrawn - total)
+    // the ATM did not give enough: all of it is deducted, the oldest due loan first, and the rest stays unpaid
+    val notEnough = fromAtm && withdrawn > 0 && withdrawn < total
+    val shares = if (notEnough) shareWithdrawal(withdrawn, chosen.map { DueItem(it.str("loan_id"), amountOf(it), it.strOrNull("due_date")) }) else null
+    fun payOf(l: Row) = if (shares != null) shares[l.str("loan_id")] ?: 0.0 else amountOf(l)
+    val paying = chosen.filter { payOf(it) > 0 }
+    val paid = round2(paying.sumOf { payOf(it) })
+    val change = round2(withdrawn - paid)
+    // loans that keep an unpaid balance on this cutoff
+    val asOf = if (paymentDate.isNotBlank() && paymentDate <= today) paymentDate else today
+    fun shortOf(l: Row) = round2(l.num("due_amount") - payOf(l))
+    val shortLoans = if (paid > 0) chosen.filter { it.strOrNull("due_date") != null && shortOf(it) > 0 } else emptyList()
+    val shortIds = shortLoans.map { it.str("loan_id") }
+    val termsQ = rememberLoad(shortIds.joinToString(","), live = false, enabled = shortIds.isNotEmpty()) {
+        coroutineScope { shortIds.map { id -> async { id to (penaltyTermsOf(LoansService.get(id)) to PaymentsService.openInstallments(id)) } }.awaitAll().toMap() }
+    }
+    val unpaid = shortLoans.mapNotNull { l ->
+        val (terms, open) = termsQ.data?.get(l.str("loan_id")) ?: return@mapNotNull null
+        val due = open.filter { it.str("due_date") <= asOf }.mapIndexed { n, i ->
+            DueItem(i.str("id"), i.num("amount_remaining") + if (n == 0) l.num("projected_penalty") else 0.0, i.str("due_date"))
+        }
+        Unpaid(l.str("label"), shortOf(l), unpaidAfter(payOf(l), due).date ?: l.str("due_date"), terms)
+    }
 
     fun rowError(l: Row): String? {
         val r = rows[l.str("loan_id")] ?: return null
@@ -329,7 +350,7 @@ private fun CollectionForm(quote: Row, canChangePerson: Boolean, onBack: () -> U
             when {
                 w.isEmpty() -> put("atm_withdrawal", "Enter the amount withdrawn from the ATM")
                 !DECIMAL_2.matches(w) -> put("atm_withdrawal", "Use at most 2 decimal places")
-                (w.toDoubleOrNull() ?: 0.0) < total -> put("atm_withdrawal", "The withdrawal cannot be less than the total deducted (${peso(total)})")
+                withdrawn <= 0 -> put("atm_withdrawal", "Must be more than zero")
             }
         }
     }
@@ -345,7 +366,7 @@ private fun CollectionForm(quote: Row, canChangePerson: Boolean, onBack: () -> U
         scope.launch {
             try {
                 val r = PaymentsService.recordCollection(mapOf(
-                    "items" to chosen.map { mapOf("loan_id" to it.str("loan_id"), "amount" to round2(amountOf(it))) },
+                    "items" to paying.map { mapOf("loan_id" to it.str("loan_id"), "amount" to round2(payOf(it))) },
                     "payment_date" to paymentDate,
                     "method" to method,
                     "reference_no" to reference.trim().ifBlank { null },
@@ -421,7 +442,7 @@ private fun CollectionForm(quote: Row, canChangePerson: Boolean, onBack: () -> U
                 .border(1.dp, if (fromAtm) LF.Blue200 else LF.Border, RoundedCornerShape(12.dp)).padding(horizontal = 8.dp, vertical = 4.dp),
         ) {
             CheckboxRow(fromAtm, { fromAtm = it }, "Collected from the borrower's ATM",
-                description = "Enter the amount withdrawn; the total of the ticked loans is deducted and the rest is returned.")
+                description = ATM_HELP)
             if (fromAtm) {
                 Column(Modifier.padding(start = 4.dp, end = 4.dp, bottom = 8.dp, top = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Field("ATM withdrawal (₱)", required = true, error = err("atm_withdrawal")) {
@@ -430,14 +451,17 @@ private fun CollectionForm(quote: Row, canChangePerson: Boolean, onBack: () -> U
                     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(Color.White).border(1.dp, LF.Slate200, RoundedCornerShape(8.dp))
                         .padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         AtmLine("ATM withdrawal", peso(withdrawn))
-                        chosen.forEach { AtmLine(it.str("label"), "− ${peso(amountOf(it))}") }
+                        chosen.forEach { AtmLine(it.str("label") + if (notEnough) " (${peso(amountOf(it))} due)" else "", "− ${peso(if (withdrawn > 0) payOf(it) else amountOf(it))}") }
                         Box(Modifier.fillMaxWidth().height(1.dp).background(LF.Border))
-                        AtmLine("Total deducted", peso(total), bold = true)
-                        AtmLine("Remaining amount (returned to borrower)", peso(change), bold = true, color = if (change < 0) LF.Red600 else LF.Foreground)
+                        AtmLine("Total deducted", peso(if (withdrawn > 0) paid else total), bold = true)
+                        if (notEnough) AtmLine("Not enough by", peso(total - withdrawn), bold = true, color = LF.Red600)
+                        else AtmLine("Returned to borrower", peso(if (withdrawn > 0) change else 0.0), bold = true)
                     }
                 }
             }
         }
+
+        UnpaidNote(unpaid, asOf)
 
         val dateField: @Composable () -> Unit = {
             Field("Payment date", required = true, error = err("payment_date")) { DateField(paymentDate, { paymentDate = it }, maxDate = today) }
@@ -468,11 +492,11 @@ private fun CollectionForm(quote: Row, canChangePerson: Boolean, onBack: () -> U
         Box(Modifier.fillMaxWidth().height(1.dp).background(LF.Border))
         val summary: @Composable () -> Unit = {
             Text(
-                if (total > 0) buildAnnotatedString {
+                if (paid > 0) buildAnnotatedString {
                     append("Recording ")
-                    withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = LF.Foreground)) { append(peso(total)) }
-                    append(" on ${chosen.size} ${if (chosen.size == 1) "loan" else "loans"} · ${fmtDate(paymentDate)}")
-                    if (fromAtm && withdrawn >= total) {
+                    withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = LF.Foreground)) { append(peso(paid)) }
+                    append(" on ${paying.size} ${if (paying.size == 1) "loan" else "loans"} · ${fmtDate(paymentDate)}")
+                    if (fromAtm && withdrawn > paid) {
                         append(" · return ")
                         withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = LF.Foreground)) { append(peso(change)) }
                     }
@@ -505,6 +529,30 @@ private val REF_PLACEHOLDER = mapOf(
     "other" to "Reference no.",
     "cash" to "Optional (e.g. collector slip no.)",
 )
+
+private const val ATM_HELP = "Enter the amount withdrawn. The payment is deducted and the rest is returned. If it is not enough, all of it is deducted."
+
+private class Unpaid(val label: String?, val short: Double, val date: String, val terms: PenaltyTerms)
+
+/** The payment does not cover the cutoff: what stays unpaid, and the penalty that follows. */
+@Composable
+private fun UnpaidNote(items: List<Unpaid>, asOf: String) {
+    if (items.isEmpty()) return
+    val shape = RoundedCornerShape(12.dp)
+    Column(Modifier.fillMaxWidth().clip(shape).background(LF.Amber50).border(1.dp, LF.Amber200, shape).padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Default.Warning, null, Modifier.size(16.dp), tint = LF.Amber800)
+            Text("${peso(items.sumOf { it.short })} will stay unpaid", Modifier.padding(start = 8.dp), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = LF.Amber800)
+        }
+        items.forEach { x ->
+            Text(
+                (if (x.label != null) "${x.label}: " else "") + (if (items.size > 1) "${peso(x.short)} of" else "From") +
+                    " the payment due ${fmtDate(x.date)}. ${penaltyNote(x.short, x.date, x.terms, asOf)}",
+                fontSize = 13.sp, color = LF.Amber800,
+            )
+        }
+    }
+}
 
 private val DECIMAL_2 = Regex("^\\d+(\\.\\d{1,2})?$")
 
@@ -588,6 +636,18 @@ private fun PaymentForm(
     val overdueTotal = installments.filter { it.str("due_date") < asOf }.sumOf { remainingOf(it) }
     val fullBalance = loan.num("total_outstanding") + projectedTotal
     val amt = amount.toDoubleOrNull() ?: 0.0
+    // a withdrawal smaller than the amount due is deducted whole; an early settlement cannot be paid in part
+    val withdrawn = atmWithdrawal.toDoubleOrNull() ?: 0.0
+    val pay = if (type == "regular" && fromAtm && withdrawn > 0) minOf(amt, withdrawn) else amt
+    val notEnough = pay < amt
+    // what is due on the payment date (or the chosen installment) is filled in until another amount is typed
+    var typed by remember { mutableStateOf(false) }
+    var picked by remember { mutableStateOf(installmentId != null) }
+    val dueNow = installments.filter { it.str("due_date") <= asOf }
+    val suggested = if (target != null && (picked || dueNow.isEmpty())) remainingOf(target) else dueNow.sumOf { remainingOf(it) }
+    LaunchedEffect(type, typed, suggested) { if (type == "regular" && !typed && suggested > 0) amount = fixed2(suggested) }
+    val cutoff = if (target != null && target !in dueNow && (picked || dueNow.isEmpty())) dueNow + target else dueNow
+    val left = unpaidAfter(pay, cutoff.map { DueItem(it.str("id"), remainingOf(it), it.str("due_date")) }, targetId.ifBlank { null })
     val exceeds = type == "regular" && amt > fullBalance + 0.004
 
     val chips = buildList {
@@ -616,7 +676,8 @@ private fun PaymentForm(
             when {
                 w.isEmpty() -> put("atm_withdrawal", "Enter the amount withdrawn from the ATM")
                 !DECIMAL_2.matches(w) -> put("atm_withdrawal", "Use at most 2 decimal places")
-                (w.toDoubleOrNull() ?: 0.0) < (a.toDoubleOrNull() ?: 0.0) -> put("atm_withdrawal", "The withdrawal cannot be less than the loan payment")
+                withdrawn <= 0 -> put("atm_withdrawal", "Must be more than zero")
+                type == "settlement" && withdrawn < amt -> put("atm_withdrawal", "Not enough to pay off the loan. Choose Regular payment to record what was withdrawn.")
             }
         }
     }
@@ -642,7 +703,7 @@ private fun PaymentForm(
                 if (file != null && proofPath == null && orgId != null) proofPath = PaymentsService.uploadProof(orgId, loanId, file)
                 val r = PaymentsService.record(mapOf(
                     "loan_id" to loanId,
-                    "amount" to round2(amount.toDouble()),
+                    "amount" to round2(pay),
                     "payment_date" to paymentDate,
                     "method" to method,
                     "reference_no" to reference.trim().ifBlank { null },
@@ -702,7 +763,7 @@ private fun PaymentForm(
                         .border(2.dp, if (sel) LF.Blue600 else LF.Slate200, RoundedCornerShape(12.dp))
                         .clickable {
                             type = t
-                            if (t == "regular") amount = ""
+                            if (t == "regular") { amount = ""; typed = false }
                         }.padding(12.dp),
                 ) {
                     Text(if (t == "regular") "Regular payment" else "Early settlement", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
@@ -729,15 +790,15 @@ private fun PaymentForm(
                             if (i.str("status") == "partially_paid") append(" · partial")
                         })
                     }
-                    SelectField(targetId, opts, { targetId = it })
+                    SelectField(targetId, opts, { targetId = it; picked = true; typed = false })
                 }
             }
         }
 
         // amount
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Field("Amount received (₱)", required = true, error = err("amount")) {
-                MoneyInput(amount, { amount = it }, enabled = type != "settlement", isError = err("amount") != null)
+            Field(if (fromAtm) "Amount to deduct (₱)" else "Amount received (₱)", required = true, error = err("amount")) {
+                MoneyInput(amount, { amount = it; typed = true }, enabled = type != "settlement", isError = err("amount") != null)
             }
             if (type == "regular" && chips.isNotEmpty()) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -745,7 +806,7 @@ private fun PaymentForm(
                         Text(
                             buildAnnotatedString { append("$label · "); withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(peso(value)) } },
                             Modifier.clip(RoundedCornerShape(50)).background(Color.White).border(1.dp, LF.Border, RoundedCornerShape(50))
-                                .clickable { amount = fixed2(value) }.padding(horizontal = 12.dp, vertical = 8.dp),
+                                .clickable { amount = fixed2(value); typed = true }.padding(horizontal = 12.dp, vertical = 8.dp),
                             fontSize = 12.sp, fontWeight = FontWeight.Medium,
                         )
                     }
@@ -765,24 +826,26 @@ private fun PaymentForm(
                 .border(1.dp, if (fromAtm) LF.Blue200 else LF.Border, RoundedCornerShape(12.dp)).padding(horizontal = 8.dp, vertical = 4.dp),
         ) {
             CheckboxRow(fromAtm, { fromAtm = it }, "Collected from the borrower's ATM",
-                description = "Enter the amount withdrawn; the change returned to the borrower is computed for the receipt.")
+                description = ATM_HELP)
             if (fromAtm) {
-                val w = atmWithdrawal.toDoubleOrNull() ?: 0.0
-                val change = round2(w - amt)
                 Column(Modifier.padding(start = 4.dp, end = 4.dp, bottom = 8.dp, top = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Field("ATM withdrawal (₱)", required = true, error = err("atm_withdrawal")) {
                         MoneyInput(atmWithdrawal, { atmWithdrawal = it }, isError = err("atm_withdrawal") != null)
                     }
                     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(Color.White).border(1.dp, LF.Slate200, RoundedCornerShape(8.dp))
                         .padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        AtmLine("ATM withdrawal", peso(w))
-                        AtmLine("Loan payment", "− ${peso(amt)}")
+                        AtmLine("ATM withdrawal", peso(withdrawn))
+                        AtmLine("Loan payment" + if (notEnough) " (${peso(amt)} due)" else "", "− ${peso(pay)}")
                         Box(Modifier.fillMaxWidth().height(1.dp).background(LF.Border))
-                        AtmLine("Cash returned to borrower", peso(change), bold = true, color = if (change < 0) LF.Red600 else LF.Foreground)
+                        if (notEnough) AtmLine("Not enough by", peso(amt - pay), bold = true, color = LF.Red600)
+                        else AtmLine("Returned to borrower", peso((withdrawn - pay).coerceAtLeast(0.0)), bold = true)
                     }
                 }
             }
         }
+
+        val leftDate = left.date
+        if (type == "regular" && pay > 0 && !exceeds && left.short > 0 && leftDate != null) UnpaidNote(listOf(Unpaid(null, left.short, leftDate, penaltyTermsOf(loan))), asOf)
 
         val dateField: @Composable () -> Unit = {
             Field("Payment date", required = true, error = err("payment_date")) { DateField(paymentDate, { paymentDate = it }, maxDate = today) }
@@ -844,14 +907,13 @@ private fun PaymentForm(
         Box(Modifier.fillMaxWidth().height(1.dp).background(LF.Border))
         val summary: @Composable () -> Unit = {
             Text(
-                if (amt > 0) buildAnnotatedString {
+                if (pay > 0) buildAnnotatedString {
                     append("Recording ")
-                    withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = LF.Foreground)) { append(peso(amt)) }
+                    withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = LF.Foreground)) { append(peso(pay)) }
                     append(" · ${fmtDate(paymentDate)}")
-                    val w = atmWithdrawal.toDoubleOrNull() ?: 0.0
-                    if (fromAtm && w >= amt) {
+                    if (fromAtm && withdrawn > pay) {
                         append(" · return ")
-                        withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = LF.Foreground)) { append(peso(w - amt)) }
+                        withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = LF.Foreground)) { append(peso(withdrawn - pay)) }
                     }
                 } else buildAnnotatedString { append("Duplicate submissions are blocked automatically.") },
                 fontSize = 12.sp, color = LF.MutedForeground,

@@ -26,6 +26,7 @@ import { fmtDate, initials, peso, todayManila, toNumber } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import type { CollectionLoan, CollectionQuote, CollectionResult, InstallmentView, LoanView, PaymentResult } from '@/types/db'
 import { dueOf, groupPayers, type Due, type Payer } from './payable'
+import { penaltyNote, shareWithdrawal, unpaidAfter, type PenaltyTerms } from './shortfall'
 import { receiptRange } from './receipt/model'
 import { useIsMobile } from './useIsMobile'
 import { ReceiptCard } from './receipt/ReceiptCard'
@@ -334,7 +335,30 @@ function CollectionForm({ quote, canChangePerson, onBack, onPayOne, onDone }: {
   const amountOf = (l: CollectionLoan) => Number(rows[l.loan_id]?.amount) || 0
   const total = Math.round(chosen.reduce((a, l) => a + amountOf(l), 0) * 100) / 100
   const withdrawn = Number(atm) || 0
-  const change = Math.round((withdrawn - total) * 100) / 100
+  // the ATM did not give enough: all of it is deducted, the oldest due loan first, and the rest stays unpaid
+  const notEnough = fromAtm && withdrawn > 0 && withdrawn < total
+  const shares = notEnough ? shareWithdrawal(withdrawn, chosen.map((l) => ({ id: l.loan_id, due: amountOf(l), date: l.due_date }))) : null
+  const payOf = (l: CollectionLoan) => (shares ? shares[l.loan_id] ?? 0 : amountOf(l))
+  const paying = chosen.filter((l) => payOf(l) > 0)
+  const paid = Math.round(paying.reduce((a, l) => a + payOf(l), 0) * 100) / 100
+  const change = Math.round((withdrawn - paid) * 100) / 100
+  // loans that keep an unpaid balance on this cutoff
+  const asOf = dateOk ? paymentDate : today
+  const shortOf = (l: CollectionLoan) => Math.round((toNumber(l.due_amount) - payOf(l)) * 100) / 100
+  const shortLoans = paid > 0 ? chosen.filter((l) => l.due_date && shortOf(l) > 0) : []
+  const termsQ = useQuery({
+    queryKey: ['loan', 'penalty-terms', shortLoans.map((l) => l.loan_id).join(',')], enabled: shortLoans.length > 0, placeholderData: keepPreviousData,
+    queryFn: () => Promise.all(shortLoans.map(async (l) => {
+      const [loan, open] = await Promise.all([loansService.get(l.loan_id), paymentsService.openInstallments(l.loan_id)])
+      return { id: l.loan_id, terms: loan as PenaltyTerms, open }
+    })),
+  })
+  const unpaid: Unpaid[] = shortLoans.flatMap((l) => {
+    const x = termsQ.data?.find((t) => t.id === l.loan_id)
+    if (!x) return []
+    const due = x.open.filter((i) => i.due_date <= asOf).map((i, n) => ({ id: i.id, date: i.due_date, due: toNumber(i.amount_remaining) + (n === 0 ? toNumber(l.projected_penalty) : 0) }))
+    return [{ label: l.label, short: shortOf(l), date: unpaidAfter(payOf(l), due).date ?? l.due_date!, terms: x.terms }]
+  })
 
   const rowError = (l: CollectionLoan): string | null => {
     const r = rows[l.loan_id]
@@ -357,14 +381,14 @@ function CollectionForm({ quote, canChangePerson, onBack, onPayOne, onDone }: {
     const w = atm.trim()
     if (!w) errors.atm_withdrawal = 'Enter the amount withdrawn from the ATM'
     else if (!MONEY_2.test(w)) errors.atm_withdrawal = 'Use at most 2 decimal places'
-    else if (Number(w) < total) errors.atm_withdrawal = `The withdrawal cannot be less than the total deducted (${peso(total)})`
+    else if (!(Number(w) > 0)) errors.atm_withdrawal = 'Must be more than zero'
   }
   const invalid = Object.keys(errors).length > 0 || chosen.some((l) => rowError(l))
   const err = (k: string) => (submitted ? errors[k] : undefined)
 
   const mutation = useMutation({
     mutationFn: () => paymentsService.recordCollection({
-      items: chosen.map((l) => ({ loan_id: l.loan_id, amount: Number(amountOf(l).toFixed(2)) })),
+      items: paying.map((l) => ({ loan_id: l.loan_id, amount: Number(payOf(l).toFixed(2)) })),
       payment_date: paymentDate,
       method,
       reference_no: reference.trim() || null,
@@ -448,7 +472,7 @@ function CollectionForm({ quote, canChangePerson, onBack, onPayOne, onDone }: {
           <input type="checkbox" className="size-5 accent-[#2563EB]" checked={fromAtm} onChange={(e) => setFromAtm(e.target.checked)} />
           <span className="min-w-0">
             <span className="block text-sm font-medium">Collected from the borrower's ATM</span>
-            <span className="block text-xs text-muted-foreground">Enter the amount withdrawn; the total of the ticked loans is deducted and the rest is returned.</span>
+            <span className="block text-xs text-muted-foreground">Enter the amount withdrawn. The payment is deducted and the rest is returned. If it is not enough, all of it is deducted.</span>
           </span>
         </label>
         {fromAtm && (
@@ -463,16 +487,18 @@ function CollectionForm({ quote, canChangePerson, onBack, onPayOne, onDone }: {
             <dl className="tabular space-y-1 rounded-lg bg-white px-3 py-2 text-sm ring-1 ring-slate-200">
               <div className="flex justify-between"><dt className="text-muted-foreground">ATM withdrawal</dt><dd>{peso(withdrawn)}</dd></div>
               {chosen.map((l) => (
-                <div key={l.loan_id} className="flex justify-between"><dt className="text-muted-foreground">{l.label}</dt><dd>− {peso(amountOf(l))}</dd></div>
+                <div key={l.loan_id} className="flex justify-between gap-3"><dt className="text-muted-foreground">{l.label}{notEnough ? ` (${peso(amountOf(l))} due)` : ''}</dt><dd>− {peso(withdrawn > 0 ? payOf(l) : amountOf(l))}</dd></div>
               ))}
-              <div className="flex justify-between border-t pt-1 font-medium"><dt>Total deducted</dt><dd>{peso(total)}</dd></div>
-              <div className={cn('flex justify-between font-semibold', change < 0 && 'text-red-600')}>
-                <dt>Remaining amount (returned to borrower)</dt><dd>{peso(change)}</dd>
-              </div>
+              <div className="flex justify-between border-t pt-1 font-medium"><dt>Total deducted</dt><dd>{peso(withdrawn > 0 ? paid : total)}</dd></div>
+              {notEnough
+                ? <div className="flex justify-between font-semibold text-red-600"><dt>Not enough by</dt><dd>{peso(total - withdrawn)}</dd></div>
+                : <div className="flex justify-between font-semibold"><dt>Returned to borrower</dt><dd>{peso(withdrawn > 0 ? change : 0)}</dd></div>}
             </dl>
           </div>
         )}
       </div>
+
+      <UnpaidNote items={unpaid} asOf={asOf} />
 
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="Payment date" required error={err('payment_date')}>
@@ -503,10 +529,10 @@ function CollectionForm({ quote, canChangePerson, onBack, onPayOne, onDone }: {
         Early settlement, a chosen installment or proof of payment? Pay one loan only
       </button>
 
-      <div className="sticky bottom-0 -mx-1 flex flex-col gap-2 border-t bg-background/95 px-1 pt-3 backdrop-blur sm:flex-row sm:items-center sm:justify-between">
+      <div className="sticky -bottom-6 -mx-1 -mb-6 flex flex-col gap-2 border-t bg-background/95 px-1 pb-6 pt-3 backdrop-blur sm:flex-row sm:items-center sm:justify-between">
         <p className="text-xs text-muted-foreground">
-          {total > 0
-            ? <>Recording <b className="tabular text-foreground">{peso(total)}</b> on {chosen.length} {chosen.length === 1 ? 'loan' : 'loans'} · {fmtDate(paymentDate)}{fromAtm && withdrawn >= total ? <> · return <b className="tabular text-foreground">{peso(change)}</b></> : null}</>
+          {paid > 0
+            ? <>Recording <b className="tabular text-foreground">{peso(paid)}</b> on {paying.length} {paying.length === 1 ? 'loan' : 'loans'} · {fmtDate(paymentDate)}{fromAtm && withdrawn > paid ? <> · return <b className="tabular text-foreground">{peso(change)}</b></> : null}</>
             : 'Duplicate submissions are blocked automatically.'}
         </p>
         <Button type="submit" className="h-12 w-full text-base sm:w-auto sm:px-8" disabled={mutation.isPending || (requote && dateQ.isFetching)}>
@@ -541,10 +567,36 @@ const schema = z.object({
     const w = v.atm_withdrawal?.trim() ?? ''
     if (!w) ctx.addIssue({ code: 'custom', path: ['atm_withdrawal'], message: 'Enter the amount withdrawn from the ATM' })
     else if (!/^\d+(\.\d{1,2})?$/.test(w)) ctx.addIssue({ code: 'custom', path: ['atm_withdrawal'], message: 'Use at most 2 decimal places' })
-    else if (Number(w) < Number(v.amount || 0)) ctx.addIssue({ code: 'custom', path: ['atm_withdrawal'], message: 'The withdrawal cannot be less than the loan payment' })
+    else if (!(Number(w) > 0)) ctx.addIssue({ code: 'custom', path: ['atm_withdrawal'], message: 'Must be more than zero' })
+    // an installment can be paid in part, a settlement cannot
+    else if (v.payment_type === 'settlement' && Number(w) < Number(v.amount || 0)) {
+      ctx.addIssue({ code: 'custom', path: ['atm_withdrawal'], message: 'Not enough to pay off the loan. Choose Regular payment to record what was withdrawn.' })
+    }
   }
 })
 type FormValues = z.infer<typeof schema>
+
+/** What is really posted: a withdrawal smaller than the amount due is deducted whole. */
+const postedAmount = (v: Pick<FormValues, 'payment_type' | 'amount' | 'from_atm' | 'atm_withdrawal'>) => {
+  const amt = Number(v.amount) || 0
+  const w = Number(v.atm_withdrawal) || 0
+  return v.payment_type === 'regular' && v.from_atm && w > 0 ? Math.min(amt, w) : amt
+}
+
+type Unpaid = { label?: string; short: number; date: string; terms: PenaltyTerms }
+
+/** The payment does not cover the cutoff: what stays unpaid, and the penalty that follows. */
+function UnpaidNote({ items, asOf }: { items: Unpaid[]; asOf: string }) {
+  if (!items.length) return null
+  return (
+    <div role="status" className="space-y-1.5 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
+      <p className="flex items-center gap-2 font-semibold"><AlertTriangle className="size-4 shrink-0" /> {peso(items.reduce((a, x) => a + x.short, 0))} will stay unpaid</p>
+      {items.map((x, i) => (
+        <p key={x.label ?? i}>{x.label && <b>{x.label}: </b>}{items.length > 1 && `${peso(x.short)} `}{items.length > 1 ? 'of' : 'From'} the payment due {fmtDate(x.date)}. {penaltyNote(x.short, x.date, x.terms, asOf)}</p>
+      ))}
+    </div>
+  )
+}
 
 const REF_PLACEHOLDER: Record<string, string> = {
   bank_transfer: 'Bank reference / transaction no.',
@@ -636,6 +688,21 @@ function PaymentForm({ loanId, loanName, installmentId, defaultType, canChangeLo
   const overdueTotal = installments.filter((i) => i.due_date < (paymentDate || todayManila())).reduce((a, i) => a + remainingOf(i), 0)
   const fullBalance = toNumber(loan?.total_outstanding) + projectedTotal
   const amt = Number(amount) || 0
+  const withdrawn = Number(atmWithdrawal) || 0
+  const pay = postedAmount({ payment_type: type, amount, from_atm: fromAtm, atm_withdrawal: atmWithdrawal })
+  const notEnough = pay < amt
+  // what is due on the payment date (or the chosen installment) is filled in until another amount is typed
+  const [typed, setTyped] = useState(false)
+  const [picked, setPicked] = useState(!!installmentId)
+  const asOf = paymentDate || todayManila()
+  const dueNow = installments.filter((i) => i.due_date <= asOf)
+  const dueTotal = dueNow.reduce((a, i) => a + remainingOf(i), 0)
+  const suggested = target && (picked || !dueNow.length) ? remainingOf(target) : dueTotal
+  useEffect(() => {
+    if (type === 'regular' && !typed && suggested > 0) form.setValue('amount', suggested.toFixed(2))
+  }, [type, typed, suggested, form])
+  const cutoff = target && !dueNow.includes(target) && (picked || !dueNow.length) ? [...dueNow, target] : dueNow
+  const left = unpaidAfter(pay, cutoff.map((i) => ({ id: i.id, due: remainingOf(i), date: i.due_date })), targetId || undefined)
   const exceeds = type === 'regular' && amt > fullBalance + 0.004
 
   const chips: { label: string; value: number }[] = []
@@ -650,7 +717,7 @@ function PaymentForm({ loanId, loanName, installmentId, defaultType, canChangeLo
       }
       return paymentsService.record({
         loan_id: loanId,
-        amount: Number(Number(v.amount).toFixed(2)),
+        amount: Number(postedAmount(v).toFixed(2)),
         payment_date: v.payment_date,
         method: v.method,
         reference_no: v.reference_no?.trim() || null,
@@ -703,7 +770,7 @@ function PaymentForm({ loanId, loanName, installmentId, defaultType, canChangeLo
               <button key={t} type="button" role="radio" aria-checked={type === t}
                 onClick={() => {
                   form.setValue('payment_type', t)
-                  if (t === 'regular') form.setValue('amount', '')
+                  if (t === 'regular') { form.setValue('amount', ''); setTyped(false) }
                 }}
                 className={cn('rounded-xl border-2 p-3 text-left transition',
                   type === t ? 'border-blue-600 bg-blue-50/60' : 'border-slate-200 bg-white hover:border-slate-300')}>
@@ -720,7 +787,7 @@ function PaymentForm({ loanId, loanName, installmentId, defaultType, canChangeLo
               {instQ.isLoading ? (
                 <div className="h-12 animate-pulse rounded-md bg-muted" />
               ) : (
-                <NativeSelect className="h-12 text-base sm:text-sm" {...form.register('installment_id')}>
+                <NativeSelect className="h-12 text-base sm:text-sm" {...form.register('installment_id', { onChange: () => { setPicked(true); setTyped(false) } })}>
                   <option value="">Oldest unpaid installment first</option>
                   {installments.map((i) => {
                     const overdue = i.due_date < (paymentDate || todayManila())
@@ -737,18 +804,18 @@ function PaymentForm({ loanId, loanName, installmentId, defaultType, canChangeLo
           )}
 
           {/* amount */}
-          <Field label="Amount received (₱)" required error={e.amount?.message}>
+          <Field label={fromAtm ? 'Amount to deduct (₱)' : 'Amount received (₱)'} required error={e.amount?.message}>
             <div className="relative">
               <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-lg font-semibold text-muted-foreground">₱</span>
               <Input inputMode="decimal" autoComplete="off" readOnly={type === 'settlement'} placeholder="0.00"
                 className={cn('tabular h-14 pl-8 text-2xl font-semibold', type === 'settlement' && 'bg-slate-50')}
-                {...form.register('amount', { setValueAs: (v: string) => String(v ?? '').replace(/[,\s₱]/g, '') })} />
+                {...form.register('amount', { onChange: () => setTyped(true), setValueAs: (v: string) => String(v ?? '').replace(/[,\s₱]/g, '') })} />
             </div>
           </Field>
           {type === 'regular' && chips.length > 0 && (
             <div className="-mt-2 flex flex-wrap gap-2">
               {chips.map((c) => (
-                <button key={c.label} type="button" onClick={() => form.setValue('amount', c.value.toFixed(2), { shouldValidate: true })}
+                <button key={c.label} type="button" onClick={() => { setTyped(true); form.setValue('amount', c.value.toFixed(2), { shouldValidate: true }) }}
                   className="rounded-full border bg-white px-3 py-2 text-xs font-medium transition hover:border-blue-300 hover:bg-blue-50 active:bg-blue-100">
                   {c.label} · <span className="tabular">{peso(c.value)}</span>
                 </button>
@@ -772,32 +839,32 @@ function PaymentForm({ loanId, loanName, installmentId, defaultType, canChangeLo
               <input type="checkbox" className="size-5 accent-[#2563EB]" {...form.register('from_atm')} />
               <span className="min-w-0">
                 <span className="block text-sm font-medium">Collected from the borrower's ATM</span>
-                <span className="block text-xs text-muted-foreground">Enter the amount withdrawn; the change returned to the borrower is computed for the receipt.</span>
+                <span className="block text-xs text-muted-foreground">Enter the amount withdrawn. The payment is deducted and the rest is returned. If it is not enough, all of it is deducted.</span>
               </span>
             </label>
-            {fromAtm && (() => {
-              const w = Number(atmWithdrawal) || 0
-              const change = Math.round((w - amt) * 100) / 100
-              return (
-                <div className="mt-3 space-y-2">
-                  <Field label="ATM withdrawal (₱)" required error={e.atm_withdrawal?.message}>
-                    <div className="relative">
-                      <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 font-semibold text-muted-foreground">₱</span>
-                      <Input inputMode="decimal" autoComplete="off" placeholder="0.00" className="tabular h-12 pl-8 text-lg font-semibold"
-                        {...form.register('atm_withdrawal', { setValueAs: (v: string) => String(v ?? '').replace(/[,\s₱]/g, '') })} />
-                    </div>
-                  </Field>
-                  <dl className="tabular space-y-1 rounded-lg bg-white px-3 py-2 text-sm ring-1 ring-slate-200">
-                    <div className="flex justify-between"><dt className="text-muted-foreground">ATM withdrawal</dt><dd>{peso(w)}</dd></div>
-                    <div className="flex justify-between"><dt className="text-muted-foreground">Loan payment</dt><dd>− {peso(amt)}</dd></div>
-                    <div className={cn('flex justify-between border-t pt-1 font-semibold', change < 0 && 'text-red-600')}>
-                      <dt>Cash returned to borrower</dt><dd>{peso(change)}</dd>
-                    </div>
-                  </dl>
-                </div>
-              )
-            })()}
+            {fromAtm && (
+              <div className="mt-3 space-y-2">
+                <Field label="ATM withdrawal (₱)" required error={e.atm_withdrawal?.message}>
+                  <div className="relative">
+                    <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 font-semibold text-muted-foreground">₱</span>
+                    <Input inputMode="decimal" autoComplete="off" placeholder="0.00" className="tabular h-12 pl-8 text-lg font-semibold"
+                      {...form.register('atm_withdrawal', { setValueAs: (v: string) => String(v ?? '').replace(/[,\s₱]/g, '') })} />
+                  </div>
+                </Field>
+                <dl className="tabular space-y-1 rounded-lg bg-white px-3 py-2 text-sm ring-1 ring-slate-200">
+                  <div className="flex justify-between"><dt className="text-muted-foreground">ATM withdrawal</dt><dd>{peso(withdrawn)}</dd></div>
+                  <div className="flex justify-between"><dt className="text-muted-foreground">Loan payment{notEnough ? ` (${peso(amt)} due)` : ''}</dt><dd>− {peso(pay)}</dd></div>
+                  {notEnough
+                    ? <div className="flex justify-between border-t pt-1 font-semibold text-red-600"><dt>Not enough by</dt><dd>{peso(amt - pay)}</dd></div>
+                    : <div className="flex justify-between border-t pt-1 font-semibold"><dt>Returned to borrower</dt><dd>{peso(Math.max(0, withdrawn - pay))}</dd></div>}
+                </dl>
+              </div>
+            )}
           </div>
+
+          {type === 'regular' && pay > 0 && !exceeds && left.short > 0 && left.date && (
+            <UnpaidNote items={[{ short: left.short, date: left.date, terms: loan }]} asOf={asOf} />
+          )}
 
           <div className="grid gap-4 sm:grid-cols-2">
             <Field label="Payment date" required error={e.payment_date?.message}>
@@ -845,9 +912,9 @@ function PaymentForm({ loanId, loanName, installmentId, defaultType, canChangeLo
             <Textarea rows={2} placeholder="Optional remarks (e.g. paid at branch, promise for balance)" {...form.register('notes')} />
           </Field>
 
-          <div className="sticky bottom-0 -mx-1 flex flex-col gap-2 border-t bg-background/95 px-1 pt-3 backdrop-blur sm:flex-row sm:items-center sm:justify-between">
+          <div className="sticky -bottom-6 -mx-1 -mb-6 flex flex-col gap-2 border-t bg-background/95 px-1 pb-6 pt-3 backdrop-blur sm:flex-row sm:items-center sm:justify-between">
             <p className="text-xs text-muted-foreground">
-              {amt > 0 ? <>Recording <b className="tabular text-foreground">{peso(amt)}</b> · {fmtDate(paymentDate)}{fromAtm && Number(atmWithdrawal) >= amt ? <> · return <b className="tabular text-foreground">{peso(Number(atmWithdrawal) - amt)}</b></> : null}</> : 'Duplicate submissions are blocked automatically.'}
+              {pay > 0 ? <>Recording <b className="tabular text-foreground">{peso(pay)}</b> · {fmtDate(paymentDate)}{fromAtm && withdrawn > pay ? <> · return <b className="tabular text-foreground">{peso(withdrawn - pay)}</b></> : null}</> : 'Duplicate submissions are blocked automatically.'}
             </p>
             <Button type="submit" className="h-12 w-full text-base sm:w-auto sm:px-8"
               disabled={mutation.isPending || exceeds || (type === 'settlement' && !settleQ.data)}>

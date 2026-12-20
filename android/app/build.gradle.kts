@@ -34,8 +34,8 @@ android {
         applicationId = "com.lendflow.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 13
-        versionName = "1.12"
+        versionCode = 14
+        versionName = "1.13"
         buildConfigField("String", "SUPABASE_URL", "\"${supaValue("SUPABASE_URL")}\"")
         buildConfigField("String", "SUPABASE_ANON_KEY", "\"${supaValue("SUPABASE_ANON_KEY")}\"")
         buildConfigField("String", "WEB_URL", "\"${supaValue("WEB_URL").ifEmpty { "https://lending-a-utomation-system.vercel.app" }}\"")

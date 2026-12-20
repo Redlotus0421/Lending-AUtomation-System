@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { toast } from 'sonner'
+import { Banknote } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
@@ -55,84 +56,88 @@ export function ApproveDialog({ loan, open, onOpenChange, onDone }: Props) {
 }
 
 /**
- * onDone: the loan was released, refresh the data; the dialog stays open with the receipt to print.
- * onReceiptClosed: the receipt was closed (leave the page here, not in onDone).
+ * The release itself: what is handed over, when and how. Used by the Release step of a new loan and by
+ * the dialog on the loan's page. onReleased: the money was released (the receipt comes next).
  */
-export function ReleaseDialog({ loan, open, onOpenChange, onDone, onReceiptClosed }: Props & { onReceiptClosed?: () => void }) {
+export function ReleaseForm({ loan, onReleased, onCancel, hideAmount }: {
+  loan: LoanView
+  onReleased: () => void
+  onCancel?: () => void
+  /** the amount is already shown beside the form */
+  hideAmount?: boolean
+}) {
   const renewals = useLoanRenewals(loan.id)
   const pendingRenewals = (renewals.data ?? []).filter((r) => r.new_loan_id === loan.id && r.status === 'pending')
   const estimate = pendingRenewals.reduce((t, r) => t + toNumber(r.quoted_amount), 0)
+  const charges = toNumber(loan.total_charges) - toNumber(loan.financed_charges)
   const [date, setDate] = useState(todayManila())
   const [method, setMethod] = useState('cash')
   const [reference, setReference] = useState('')
-  // once released, the same dialog shows the receipt to print for the borrower
-  const [released, setReleased] = useState(false)
   const m = useMutation({
     mutationFn: () => loansService.release(loan.id, { release_date: date, method, reference }),
     onSuccess: (r) => {
       toast.success(toNumber(r.renewal_deduction) > 0
         ? `Released ${peso(r.net_release)} after settling ${peso(r.renewal_deduction)} of previous balance — ${r.installments} installments scheduled`
         : `Loan released and activated — ${r.installments} installments scheduled`)
-      setReleased(true)
-      onDone()
+      onReleased()
     },
     onError: (e) => toast.error(errorMessage(e)),
   })
+  return (
+    <div className="space-y-4">
+      {!hideAmount && <div className="rounded-xl bg-[#142B4A] p-4 text-white">
+        <p className="text-xs uppercase tracking-wide text-white/60">Cash to give the borrower</p>
+        <p className="tabular text-3xl font-semibold">{peso(toNumber(loan.net_proceeds) - estimate)}</p>
+        <p className="text-xs text-white/60">Loan amount {peso(loan.principal)}{charges > 0 ? ` less fees ${peso(charges)}` : ''}{estimate > 0 ? ` less previous balance ${peso(estimate)}` : ''}</p>
+      </div>}
+      {pendingRenewals.length > 0 && (
+        <p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
+          Previous loan{pendingRenewals.length > 1 ? 's' : ''} <b>{pendingRenewals.map((r) => r.old_loan?.loan_number).join(', ')}</b> will be paid off first
+          ({peso(estimate)}, quoted {fmtDate(pendingRenewals[0].quoted_as_of)}). The exact balance is computed again on the release date.
+        </p>
+      )}
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Field label="Release date"><Input type="date" value={date} max={todayManila()} onChange={(e) => setDate(e.target.value)} className="h-11" /></Field>
+        <Field label="How is it given?">
+          <NativeSelect className="h-11" value={method} onChange={(e) => setMethod(e.target.value)}>
+            {PAYMENT_METHODS.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
+          </NativeSelect>
+        </Field>
+        <Field label="Reference (optional)" className="sm:col-span-2"><Input value={reference} onChange={(e) => setReference(e.target.value)} className="h-11" placeholder="Transfer / check number" /></Field>
+      </div>
+      {date !== loan.release_date && (
+        <p className="rounded-lg bg-amber-50 p-3 text-xs text-amber-900">The agreement states a release date of {fmtDate(loan.release_date)}. The repayment schedule follows the signed agreement.</p>
+      )}
+      <div className="flex gap-2">
+        {onCancel && <Button variant="outline" className="h-12" onClick={onCancel} disabled={m.isPending}>Cancel</Button>}
+        <Button className="h-12 flex-1 text-base" onClick={() => m.mutate()} disabled={m.isPending || !date || renewals.isLoading}>{m.isPending ? <Spinner /> : <Banknote />} Release the loan</Button>
+      </div>
+    </div>
+  )
+}
+
+/**
+ * onDone: the loan was released, refresh the data; the dialog stays open with the receipt to print.
+ */
+export function ReleaseDialog({ loan, open, onOpenChange, onDone }: Props) {
+  // once released, the same dialog shows the receipt to print for the borrower
+  const [released, setReleased] = useState(false)
   const close = (o: boolean) => {
     onOpenChange(o)
-    if (o || !released) return
-    setReleased(false)
-    onReceiptClosed?.()
-  }
-  if (released) {
-    return (
-      <Dialog open={open} onOpenChange={close}>
-        <DialogContent className="max-h-[92dvh] overflow-y-auto sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle>Loan released</DialogTitle>
-            <DialogDescription>Print the receipt for the borrower. It can be printed again later from the loan's Actions menu.</DialogDescription>
-          </DialogHeader>
-          <ReleaseReceiptCard loanId={loan.id} onClose={() => close(false)} />
-        </DialogContent>
-      </Dialog>
-    )
+    if (!o) setReleased(false)
   }
   return (
     <Dialog open={open} onOpenChange={close}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent className="max-h-[92dvh] overflow-y-auto sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>Release funds</DialogTitle>
-          <DialogDescription>Records the disbursement in the ledger, generates the official repayment schedule from the signed agreement and activates the loan.</DialogDescription>
+          <DialogTitle>{released ? 'Loan released' : 'Release the loan'}</DialogTitle>
+          <DialogDescription>{released
+            ? "Print the receipt for the borrower. It can be printed again later from the loan's Actions menu."
+            : 'Hand the money to the borrower, then tap Release. The payment schedule starts.'}</DialogDescription>
         </DialogHeader>
-        <div className="rounded-xl bg-[#142B4A] p-4 text-white">
-          <p className="text-xs uppercase tracking-wide text-white/60">Net proceeds to release</p>
-          <p className="tabular text-2xl font-semibold">{peso(loan.net_proceeds)}</p>
-          <p className="text-xs text-white/60">Principal {peso(loan.principal)}{toNumber(loan.total_charges) - toNumber(loan.financed_charges) > 0 ? ` less deducted charges ${peso(toNumber(loan.total_charges) - toNumber(loan.financed_charges))}` : ''}</p>
-        </div>
-        {pendingRenewals.length > 0 && (
-          <div className="space-y-1.5 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
-            <p className="font-semibold">Renewal: previous loan{pendingRenewals.length > 1 ? 's' : ''} {pendingRenewals.map((r) => r.old_loan?.loan_number).join(', ')} will be settled first</p>
-            <div className="flex justify-between"><span>Previous balance (quoted {fmtDate(pendingRenewals[0].quoted_as_of)})</span><span className="tabular font-medium">− {peso(estimate)}</span></div>
-            <div className="flex justify-between border-t border-amber-200 pt-1.5 font-semibold"><span>Estimated amount to hand over</span><span className="tabular">{peso(toNumber(loan.net_proceeds) - estimate)}</span></div>
-            <p className="text-xs">The payoff is recomputed as of the release date and posted as a settlement payment on the previous loan.</p>
-          </div>
-        )}
-        <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="Release date"><Input type="date" value={date} max={todayManila()} onChange={(e) => setDate(e.target.value)} className="h-10" /></Field>
-          <Field label="Release method">
-            <NativeSelect value={method} onChange={(e) => setMethod(e.target.value)}>
-              {PAYMENT_METHODS.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
-            </NativeSelect>
-          </Field>
-          <Field label="Reference (optional)" className="sm:col-span-2"><Input value={reference} onChange={(e) => setReference(e.target.value)} className="h-10" placeholder="Transfer / check number" /></Field>
-        </div>
-        {date !== loan.release_date && (
-          <p className="rounded-lg bg-amber-50 p-3 text-xs text-amber-900">The agreement states a release date of {fmtDate(loan.release_date)}. The repayment schedule follows the signed agreement.</p>
-        )}
-        <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>
-          <Button onClick={() => m.mutate()} disabled={m.isPending}>{m.isPending && <Spinner />} Release & activate</Button>
-        </DialogFooter>
+        {released
+          ? <ReleaseReceiptCard loanId={loan.id} onClose={() => close(false)} />
+          : <ReleaseForm loan={loan} onCancel={() => close(false)} onReleased={() => { setReleased(true); onDone() }} />}
       </DialogContent>
     </Dialog>
   )

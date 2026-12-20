@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { AlertTriangle, CalendarClock, CalendarDays, CalendarRange, Landmark, Plus, Wallet } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import {
+import { CardGroup,
   DataTable, EmptyState, ErrorState, NativeSelect, PageHeader, Pagination, Panel, Pill, SearchInput, StatCard,
   useDebounced, type Column,
 } from '@/components/common'
@@ -130,19 +130,23 @@ export default function PaymentsPage() {
         )}
       />
 
-      <section className="grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-7">
-        {summary.isLoading ? Array.from({ length: 7 }).map((_, i) => <Skeleton key={i} className="h-28 rounded-xl" />) : s ? (
-          <>
-            <StatCard label="Collected today" value={peso(s.collected_today)} hint={`${s.count_today} payment${s.count_today === 1 ? '' : 's'}`} icon={<Wallet />} tone="green" />
-            <StatCard label="This week" value={peso(s.collected_week)} icon={<CalendarDays />} tone="teal" />
-            <StatCard label="This month" value={peso(s.collected_month)} icon={<CalendarRange />} tone="blue" />
-            <StatCard label="Due today" value={peso(s.due_today)} icon={<CalendarClock />} tone="amber" onClick={() => navigate('/due')} />
-            <StatCard label="Overdue" value={peso(s.overdue)} icon={<AlertTriangle />} tone="red" onClick={() => navigate('/overdue')} />
-            <StatCard label="Next 7 days" value={peso(s.upcoming_7d)} icon={<CalendarDays />} tone="navy" onClick={() => navigate('/due')} />
-            <StatCard label="Receivables" value={peso(s.receivables)} hint="Total still owed" icon={<Landmark />} tone="navy" className="col-span-2 md:col-span-1" />
-          </>
-        ) : summary.error ? <div className="col-span-full"><ErrorState error={summary.error} onRetry={() => void summary.refetch()} /></div> : null}
-      </section>
+      {summary.isLoading ? (
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">{Array.from({ length: 8 }).map((_, i) => <Skeleton key={i} className="h-28 rounded-xl" />)}</div>
+      ) : s ? (
+        <>
+          <CardGroup title="To collect" className="grid-cols-2 md:grid-cols-4">
+            <StatCard label="Overdue" value={peso(s.overdue)} hint="Late payments" icon={<AlertTriangle />} tone="red" onClick={() => navigate('/overdue')} />
+            <StatCard label="Due today" value={peso(s.due_today)} hint="Collect today" icon={<CalendarClock />} tone="amber" onClick={() => navigate('/due')} />
+            <StatCard label="Next 7 days" value={peso(s.upcoming_7d)} hint="Coming up" icon={<CalendarDays />} tone="blue" onClick={() => navigate('/due')} />
+            <StatCard label="All still owed" value={peso(s.receivables)} hint="On every open loan" icon={<Landmark />} tone="navy" />
+          </CardGroup>
+          <CardGroup title="Collected" className="grid-cols-2 sm:grid-cols-3">
+            <StatCard label="Today" value={peso(s.collected_today)} hint={`${s.count_today} payment${s.count_today === 1 ? '' : 's'}`} icon={<Wallet />} tone="green" className="col-span-2 sm:col-span-1" />
+            <StatCard label="This week" value={peso(s.collected_week)} icon={<CalendarDays />} tone="green" />
+            <StatCard label="This month" value={peso(s.collected_month)} icon={<CalendarRange />} tone="green" />
+          </CardGroup>
+        </>
+      ) : summary.error ? <ErrorState error={summary.error} onRetry={() => void summary.refetch()} /> : null}
 
       <Panel bodyClassName="p-3 sm:p-4">
         <div className="mb-4 flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">

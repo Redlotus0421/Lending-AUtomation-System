@@ -9,6 +9,7 @@ package com.lendflow.app.feature.loans
 // * Picked files are not written to disk; they are kept in memory for the app session and survive
 //   in-app navigation (not a restart of the app).
 
+import com.lendflow.app.ui.components.twoPanes
 import android.content.Context
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -192,12 +193,19 @@ fun ScrollToTopOnChange(key: Any?, requester: BringIntoViewRequester) {
     }
 }
 
-/** Progress bars with numbered steps (the wizard stepper). */
+/** Progress bars with numbered steps (the wizard stepper). With few steps the names fit under the numbers on phones. */
 @Composable
 fun WizardStepper(labels: List<String>, current: Int, enabled: (Int) -> Boolean, onClick: (Int) -> Unit, showLabels: Boolean = !isCompact()) {
+    val under = showLabels && isCompact()
     Row(Modifier.fillMaxWidth().padding(bottom = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         labels.forEachIndexed { i, s ->
             val on = enabled(i)
+            val label: @Composable () -> Unit = {
+                Text(
+                    s, fontSize = if (under) 11.sp else 12.sp, lineHeight = 14.sp, fontWeight = FontWeight.Medium, maxLines = if (under) 2 else 1, overflow = TextOverflow.Ellipsis,
+                    color = if (i == current) LF.Navy else LF.MutedForeground,
+                )
+            }
             Column(
                 Modifier.weight(1f).clip(RoundedCornerShape(4.dp)).clickable(enabled = on) { onClick(i) },
                 verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -217,13 +225,9 @@ fun WizardStepper(labels: List<String>, current: Int, enabled: (Int) -> Boolean,
                         if (i < current) Icon(Icons.Default.Check, null, Modifier.size(12.dp), tint = Color.White)
                         else Text("${i + 1}", fontSize = 10.sp, color = if (i == current) Color.White else LF.Slate600)
                     }
-                    if (showLabels) {
-                        Text(
-                            s, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            color = if (i == current) LF.Navy else LF.MutedForeground,
-                        )
-                    }
+                    if (showLabels && !under) label()
                 }
+                if (under) label()
             }
         }
     }
@@ -247,18 +251,19 @@ fun RestoredBanner(text: String, onStartOver: (() -> Unit)?, onDismiss: () -> Un
 }
 
 /**
- * Main column and a side panel (`lg:grid-cols-[1fr_380px]`): side by side on tablets, stacked on
- * phones (the side panel below).
+ * Main column and a side panel (`lg:grid-cols-[1fr_380px]`): side by side on tablets and on phones held
+ * sideways, stacked on upright phones (the side panel below).
  */
 @Composable
 fun MainAside(asideWidth: Dp = 380.dp, main: @Composable ColumnScope.() -> Unit, aside: @Composable ColumnScope.() -> Unit) {
     // what was typed stays when a tablet is turned
     val mainPart = rememberMovableColumn(main)
     val asidePart = rememberMovableColumn(aside)
-    if (widthClass() == WidthClass.Expanded) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+    if (twoPanes()) {
+        val expanded = widthClass() == WidthClass.Expanded
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(if (expanded) 20.dp else 12.dp)) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(20.dp)) { mainPart() }
-            Column(Modifier.width(asideWidth), verticalArrangement = Arrangement.spacedBy(12.dp)) { asidePart() }
+            Column(if (expanded) Modifier.width(asideWidth) else Modifier.weight(0.8f), verticalArrangement = Arrangement.spacedBy(12.dp)) { asidePart() }
         }
     } else {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(20.dp)) {

@@ -1,6 +1,6 @@
 package com.lendflow.app.feature.loans.simplified
 
-// Loan details, computation and review steps of SimplifiedLoanPage.tsx.
+// Loan details and computation step of SimplifiedLoanPage.tsx.
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -122,6 +122,10 @@ internal fun LoanStep(
     previewError: String?,
     fetching: Boolean,
     fresh: Boolean,
+    /** saving the loan and making its agreement */
+    busy: Boolean,
+    /** this application is already saved and something changed since */
+    changed: Boolean,
     onBack: () -> Unit,
     onNext: () -> Unit,
 ) {
@@ -302,10 +306,6 @@ internal fun LoanStep(
                     )
                 }
             }
-            ActionBar {
-                Btn("Back", onBack, Modifier.height(48.dp), variant = BtnVariant.Outline, icon = Icons.AutoMirrored.Filled.ArrowBack)
-                Btn("REVIEW LOAN", onNext, Modifier.weight(1f).height(48.dp), enabled = preview != null && previewError == null, icon = Icons.Default.Assignment)
-            }
         },
         aside = {
             Panel(
@@ -337,6 +337,22 @@ internal fun LoanStep(
                     )
                 }
             }
+            val canGenerate = auth.can("agreements.generate")
+            ActionBar {
+                Btn("Back", onBack, Modifier.height(48.dp), variant = BtnVariant.Outline, enabled = !busy, icon = Icons.AutoMirrored.Filled.ArrowBack)
+                Btn(
+                    if (busy) "Preparing…" else "Continue to agreement", onNext, Modifier.weight(1f).height(48.dp),
+                    enabled = fresh && preview != null && previewError == null && canGenerate, loading = busy, icon = Icons.Default.Draw,
+                )
+            }
+            Text(
+                when {
+                    !canGenerate -> "Your role cannot make agreements."
+                    changed -> "Your changes are saved and a new agreement is made."
+                    else -> "The loan is saved as a draft. Nothing is final until it is signed and released."
+                },
+                Modifier.padding(horizontal = 4.dp), fontSize = 12.sp, color = LF.MutedForeground,
+            )
         },
     )
 }
@@ -491,162 +507,5 @@ internal fun RenewalTable(p: Row) {
         previousLabel = "Less: renewed loan balance${if (loans.isNotEmpty()) " (${loans.joinToString(", ") { it.str("loan_number") }})" else ""}",
         netRelease = p.num("net_release"),
         footnote = if (deduction > 0) "Amount deducted: ${peso(deduction)}. The previous loan is settled in full when this loan is released." else "No outstanding balance — nothing is deducted.",
-    )
-}
-
-// ---------------------------------------------------------------------------
-@Composable
-internal fun ReviewStep(
-    type: String,
-    newBorrower: Boolean,
-    preview: Row?,
-    fresh: Boolean,
-    fetching: Boolean,
-    refetch: () -> Unit,
-    draft: BorrowerDraft?,
-    files: BorrowerFiles,
-    status: Row?,
-    /** the draft already saved for this application, if any */
-    saved: Row?,
-    /** entries changed since the draft was saved */
-    dirty: Boolean,
-    busy: Boolean,
-    includeCoMaker: Boolean,
-    onBack: () -> Unit,
-    onNext: () -> Unit,
-    finalize: suspend () -> Unit,
-) {
-    val auth by AppState.state.collectAsState()
-    val runner = rememberRunner()
-    val working = runner.busy || busy
-    val photo = rememberThumb(files.photo, 400)
-    if (preview == null) {
-        if (fetching) PageLoader("Computing on the server…") else ErrorState("Computation unavailable", refetch)
-        return
-    }
-    val s = preview.obj("summary")
-    val sb = status.obj("borrower")
-    val name = draft?.fullName ?: sb.str("full_name")
-    val coMaker = status.obj("co_maker")
-
-    MainAside(
-        main = {
-            Panel(title = "Borrower information") {
-                Row(verticalAlignment = Alignment.Top) {
-                    if (draft != null) {
-                        if (photo != null) Image(photo, name, Modifier.size(64.dp).clip(CircleShape), contentScale = ContentScale.Crop)
-                    } else {
-                        BorrowerAvatar(name, sb.strOrNull("profile_photo_path"), 64.dp)
-                    }
-                    Column(Modifier.weight(1f).padding(start = if (draft != null && photo == null) 0.dp else 16.dp)) {
-                        Text(name, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                        Text(
-                            if (newBorrower) "New borrower"
-                            else "${sb.str("borrower_code")} · ${when (type) { "renewal" -> "Reloan / Renew"; "additional" -> "Additional loan"; else -> "New loan" }}",
-                            fontSize = 14.sp, color = LF.MutedForeground,
-                        )
-                    }
-                }
-                val items = if (draft != null) listOf(
-                    KV("Complete address", draft.address),
-                    KV("Contact number", phMobile(normalizePhMobile(draft.mobile))),
-                    KV("Company / employer", draft.employer),
-                    KV("ID", "${draft.id_type} · ${draft.id_number}"),
-                    KV("Uploads", listOfNotNull(files.photo?.let { "Photo" }, files.id?.let { "ID" }, files.atm?.let { "ATM card" }).joinToString(", ")),
-                    KV("Co-maker", if (draft.hasCoMaker) "${draft.co_name} (${draft.co_relationship}) · ${phMobile(normalizePhMobile(draft.co_mobile))}${if (draft.co_address.isNotEmpty()) " · ${draft.co_address}" else ""}" else "None"),
-                ) else listOf(
-                    KV("Address", sb.strOrNull("address")?.ifBlank { null } ?: "—"),
-                    KV("Contact number", phMobile(sb.strOrNull("mobile_number"))),
-                    KV("Company / employer", sb.strOrNull("employer_name")?.ifBlank { null } ?: "—"),
-                    KV("Co-maker", when {
-                        coMaker != null && includeCoMaker -> "${coMaker.str("full_name")}${coMaker.strOrNull("relationship")?.let { " ($it)" } ?: ""}"
-                        coMaker != null -> "None for this loan (${coMaker.str("full_name")} on file)"
-                        else -> "None"
-                    }),
-                )
-                KeyValue(items, columns = 2, modifier = Modifier.padding(top = 16.dp))
-            }
-
-            Panel(
-                title = "Loan details & repayment computation",
-                description = when {
-                    saved == null -> "Server-calculated; nothing has been saved yet."
-                    dirty -> "Server-calculated; changes to draft ${saved.str("loan_number")} are not saved yet."
-                    else -> "Saved as draft ${saved.str("loan_number")}."
-                },
-                actions = { Btn("Recalculate", refetch, variant = BtnVariant.Outline, small = true, icon = Icons.Default.Refresh, loading = fetching) },
-            ) {
-                val wide = widthClass() != WidthClass.Compact
-                Box(Modifier.alpha(if (fresh) 1f else 0.6f)) {
-                    val table: @Composable () -> Unit = {
-                        if (type == "renewal") RenewalTable(preview)
-                        else NetReleaseTable(
-                            principal = s.num("principal"),
-                            deductedCharges = if (s.str("charges_treatment") == "deducted") s.num("total_charges") else 0.0,
-                            previousBalance = 0.0, netRelease = preview.num("net_release"),
-                        )
-                    }
-                    if (wide) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                            Box(Modifier.weight(1f)) { ComputationFigures(preview) }
-                            Box(Modifier.weight(1f)) { table() }
-                        }
-                    } else {
-                        Column(verticalArrangement = Arrangement.spacedBy(20.dp)) { ComputationFigures(preview); table() }
-                    }
-                }
-                val prev = preview.obj("renewal").objs("loans")
-                if (type == "renewal" && prev.isNotEmpty()) {
-                    LnGrid(
-                        listOf(LnCol("Previous loan", 140.dp), LnCol("Contract balance", 135.dp, end = true), LnCol("Rebate", 100.dp, end = true), LnCol("Settled", 110.dp, end = true)),
-                        Modifier.padding(top = 16.dp),
-                    ) {
-                        prev.forEach { l ->
-                            LnRow(listOf(
-                                LnCell(l.str("loan_number")), LnCell(peso(l.num("contract_balance"))),
-                                LnCell(peso(l.num("interest_rebate"))), LnCell(peso(l.num("payoff")), bold = true),
-                            ))
-                        }
-                    }
-                }
-            }
-
-            val freq = s.str("repayment_frequency")
-            Panel(title = "Payment schedule", description = if (s.str("loan_type") == "cash_advance") "One payment on the collection date" else "${preview.objs("schedule").size} ${FREQUENCY_LABEL[freq] ?: freq} payments") {
-                ScheduleTable(preview.objs("schedule"), 360.dp)
-            }
-        },
-        aside = {
-            Panel(title = "Confirm loan") {
-                Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(LF.Navy).padding(16.dp)) {
-                        Text("BORROWER RECEIVES", fontSize = 12.sp, color = Color.White.copy(alpha = 0.6f), letterSpacing = 0.5.sp)
-                        Text(peso(preview.num("net_release")), fontSize = 30.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
-                        Text(
-                            if (s.str("loan_type") == "cash_advance") "One payment of ${peso(s.num("total_repayment"))} on ${fmtDate(s.strOrNull("first_due_date"))}"
-                            else "${paymentLabel(s.str("repayment_frequency"))} ${peso(s.num("installment_amount"))} × ${s.int("installment_count")}",
-                            fontSize = 12.sp, color = Color.White.copy(alpha = 0.6f),
-                        )
-                    }
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("1. The ${if (newBorrower && saved == null) "borrower is registered and the " else ""}loan is saved as a draft — nobody can sign it yet.", fontSize = 12.sp, color = LF.MutedForeground)
-                        Text("2. The agreement is generated from your template for review.", fontSize = 12.sp, color = LF.MutedForeground)
-                        Text("3. You confirm the loan and the agreement; then the borrower — and the co-maker, if included — sign in person or by link.", fontSize = 12.sp, color = LF.MutedForeground)
-                    }
-                    val canGenerate = auth.can("agreements.generate")
-                    if (saved != null && !dirty) {
-                        Btn("Continue to agreement", onNext, Modifier.fillMaxWidth().height(48.dp), enabled = !working, icon = Icons.Default.Draw)
-                    } else {
-                        Btn(
-                            if (saved != null) "Save changes & regenerate agreement" else "Save draft & preview agreement",
-                            { runner.run { finalize() } }, Modifier.fillMaxWidth().height(48.dp),
-                            enabled = fresh && canGenerate && !working, loading = working, icon = Icons.Default.Draw,
-                        )
-                    }
-                    if (!canGenerate) Text("Your role cannot generate agreements.", fontSize = 12.sp, color = LF.Red600)
-                    Btn("Previous: loan details", onBack, Modifier.fillMaxWidth(), variant = BtnVariant.Outline, enabled = !working, icon = Icons.AutoMirrored.Filled.ArrowBack)
-                }
-            }
-        },
     )
 }

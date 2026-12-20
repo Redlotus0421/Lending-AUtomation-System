@@ -1,5 +1,8 @@
 package com.lendflow.app.feature.loans
 
+import androidx.compose.material.icons.filled.Payments
+import androidx.compose.material.icons.Icons
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -111,80 +114,42 @@ fun ApproveDialog(loan: Row, onDismiss: () -> Unit, onDone: () -> Unit) {
 }
 
 /**
- * Release funds dialog (LoanActions.tsx ReleaseDialog). Shown while composed.
- * onDone: the loan was released, reload the data; keep the dialog open, it now shows the receipt to print.
- * onReceiptClosed: the receipt was closed (leave the screen here, not in onDone).
+ * The release itself: what is handed over, when and how. Used by the Release step of a new loan and by the
+ * dialog on the loan's page. [onReleased]: the money was released (the receipt comes next).
+ * [hideAmount]: the amount is already shown beside the form.
  */
 @Composable
-fun ReleaseDialog(loan: Row, onDismiss: () -> Unit, onDone: () -> Unit, onReceiptClosed: () -> Unit = onDismiss) {
+fun ReleaseForm(loan: Row, hideAmount: Boolean = false, onCancel: (() -> Unit)? = null, onReleased: () -> Unit) {
     val id = loan.str("id")
     val renewals = rememberLoanRenewals(id)
     val pendingRenewals = (renewals.data ?: emptyList()).filter { it.str("new_loan_id") == id && it.str("status") == "pending" }
     val estimate = pendingRenewals.sumOf { it.num("quoted_amount") }
+    val charges = loan.num("total_charges") - loan.num("financed_charges")
     var date by remember { mutableStateOf(todayManila()) }
     var method by remember { mutableStateOf("cash") }
     var reference by remember { mutableStateOf("") }
     val runner = rememberRunner()
-    val deducted = loan.num("total_charges") - loan.num("financed_charges")
-    // once released, the receipt to print for the borrower takes the dialog's place
-    var released by remember { mutableStateOf(false) }
-    if (released) {
-        ReleaseReceiptDialog(id, title = "Loan released", description = "Print the receipt for the borrower. It can be printed again later from the loan's Actions menu.", onClose = onReceiptClosed)
-        return
-    }
-    AppDialog(
-        title = "Release funds",
-        onDismiss = { if (!runner.busy) onDismiss() },
-        description = "Records the disbursement in the ledger, generates the official repayment schedule from the signed agreement and activates the loan.",
-        maxWidth = 480.dp,
-        footer = {
-            Btn("Cancel", onDismiss, variant = BtnVariant.Outline)
-            Btn("Release & activate", {
-                runner.run {
-                    val r = LoansService.release(id, date, method, reference)
-                    Toasts.success(
-                        if (r.num("renewal_deduction") > 0)
-                            "Released ${peso(r.num("net_release"))} after settling ${peso(r.num("renewal_deduction"))} of previous balance — ${r.int("installments")} installments scheduled"
-                        else "Loan released and activated — ${r.int("installments")} installments scheduled",
-                    )
-                    released = true
-                    onDone()
-                }
-            }, loading = runner.busy)
-        },
-    ) {
-        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(LF.Navy).padding(16.dp)) {
-            Text("NET PROCEEDS TO RELEASE", fontSize = 12.sp, color = Color.White.copy(alpha = 0.6f), letterSpacing = 0.4.sp)
-            Text(peso(loan.num("net_proceeds")), fontSize = 24.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        if (!hideAmount) Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(LF.Navy).padding(16.dp)) {
+            Text("CASH TO GIVE THE BORROWER", fontSize = 12.sp, color = Color.White.copy(alpha = 0.6f), letterSpacing = 0.4.sp)
+            Text(peso(loan.num("net_proceeds") - estimate), fontSize = 28.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
             Text(
-                "Principal ${peso(loan.num("principal"))}" + (if (deducted > 0) " less deducted charges ${peso(deducted)}" else ""),
+                "Loan amount ${peso(loan.num("principal"))}" + (if (charges > 0) " less fees ${peso(charges)}" else "") + (if (estimate > 0) " less previous balance ${peso(estimate)}" else ""),
                 fontSize = 12.sp, color = Color.White.copy(alpha = 0.6f),
             )
         }
         if (pendingRenewals.isNotEmpty()) {
             LnTinted(LF.Amber50, border = LF.Amber200) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    val amber = Color(0xFF451A03)
-                    Text(
-                        "Renewal: previous loan${if (pendingRenewals.size > 1) "s" else ""} ${pendingRenewals.joinToString(", ") { it.objOrFirst("old_loan").str("loan_number") }} will be settled first",
-                        fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = amber,
-                    )
-                    Row {
-                        Text("Previous balance (quoted ${fmtDate(pendingRenewals[0].strOrNull("quoted_as_of"))})", Modifier.weight(1f), fontSize = 14.sp, color = amber)
-                        Text("− ${peso(estimate)}", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = amber)
-                    }
-                    HorizontalDivider(color = LF.Amber200)
-                    Row {
-                        Text("Estimated amount to hand over", Modifier.weight(1f), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = amber)
-                        Text(peso(loan.num("net_proceeds") - estimate), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = amber)
-                    }
-                    Text("The payoff is recomputed as of the release date and posted as a settlement payment on the previous loan.", fontSize = 12.sp, color = amber)
-                }
+                Text(
+                    "Previous loan${if (pendingRenewals.size > 1) "s" else ""} ${pendingRenewals.joinToString(", ") { it.objOrFirst("old_loan").str("loan_number") }} will be paid off first " +
+                        "(${peso(estimate)}, quoted ${fmtDate(pendingRenewals[0].strOrNull("quoted_as_of"))}). The exact balance is computed again on the release date.",
+                    fontSize = 14.sp, color = Color(0xFF451A03),
+                )
             }
         }
         FormRow(
             { Field("Release date") { DateField(date, { date = it }, maxDate = todayManila()) } },
-            { Field("Release method") { SelectField(method, PAYMENT_METHODS, { method = it }) } },
+            { Field("How is it given?") { SelectField(method, PAYMENT_METHODS, { method = it }) } },
         )
         Field("Reference (optional)") { TextInput(reference, { reference = it }, placeholder = "Transfer / check number") }
         if (date != loan.str("release_date")) {
@@ -195,7 +160,35 @@ fun ReleaseDialog(loan: Row, onDismiss: () -> Unit, onDone: () -> Unit, onReceip
                 )
             }
         }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (onCancel != null) Btn("Cancel", onCancel, Modifier.height(48.dp), variant = BtnVariant.Outline, enabled = !runner.busy)
+            Btn("Release the loan", {
+                runner.run {
+                    val r = LoansService.release(id, date, method, reference)
+                    Toasts.success(
+                        if (r.num("renewal_deduction") > 0)
+                            "Released ${peso(r.num("net_release"))} after settling ${peso(r.num("renewal_deduction"))} of previous balance — ${r.int("installments")} installments scheduled"
+                        else "Loan released and activated — ${r.int("installments")} installments scheduled",
+                    )
+                    onReleased()
+                }
+            }, Modifier.weight(1f).height(48.dp), loading = runner.busy, enabled = date.isNotBlank() && !renewals.initialLoading, icon = Icons.Default.Payments)
+        }
     }
+}
+
+/** Release dialog of the loan's page. Shown while composed; once released it becomes the receipt to print. */
+@Composable
+fun ReleaseDialog(loan: Row, onDismiss: () -> Unit, onDone: () -> Unit) {
+    var released by remember { mutableStateOf(false) }
+    if (released) {
+        ReleaseReceiptDialog(loan.str("id"), title = "Loan released", description = "Print the receipt for the borrower. It can be printed again later from the loan's Actions menu.", onClose = onDismiss)
+        return
+    }
+    AppDialog(
+        title = "Release the loan", onDismiss = onDismiss, maxWidth = 480.dp,
+        description = "Hand the money to the borrower, then tap Release. The payment schedule starts.",
+    ) { ReleaseForm(loan, onCancel = onDismiss) { released = true; onDone() } }
 }
 
 @Composable
