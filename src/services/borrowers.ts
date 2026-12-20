@@ -1,5 +1,5 @@
 import { supabase } from '@/lib/supabase'
-import type { Borrower, BorrowerDocument, BorrowerIdentity, Guarantor, LoanNote, LoanView, Payment } from '@/types/db'
+import type { Borrower, BorrowerDocument, BorrowerIdentity, Guarantor, LoanNote, LoanType, LoanView, Payment } from '@/types/db'
 import { must, rpc, safeFileName, signedUrl, uploadFile } from './api'
 
 export type BorrowerAgreement = {
@@ -12,6 +12,9 @@ export type BorrowerInput = Partial<Omit<Borrower, 'id' | 'organization_id' | 'b
 export type BorrowerListItem = Borrower & {
   loans?: { id: string; status: string; total_outstanding: number | string }[]
 }
+
+/** A borrower to pick for a loan, with the loans still running (only those the user may see). */
+export type BorrowerSearchItem = Borrower & { loans?: { loan_type: LoanType }[] }
 
 export const borrowersService = {
   async list(f: { search?: string; status?: string; risk?: string; page?: number; pageSize?: number } = {}) {
@@ -35,16 +38,16 @@ export const borrowersService = {
     return { rows: must(res) as BorrowerListItem[], count: res.count ?? 0 }
   },
 
-  async search(term: string, limit = 8): Promise<Borrower[]> {
+  async search(term: string, limit = 8): Promise<BorrowerSearchItem[]> {
     const s = term.trim().replace(/[%,()]/g, ' ')
-    let q = supabase.from('borrowers').select('*').eq('status', 'active').order('full_name').limit(limit)
+    let q = supabase.from('borrowers').select('*, loans(loan_type)').eq('status', 'active').in('loans.status', ['active', 'defaulted']).order('full_name').limit(limit)
     if (s) {
       const digits = s.replace(/\D/g, '')
       const parts = [`full_name.ilike.%${s}%`, `borrower_code.ilike.%${s}%`]
       if (digits.length >= 4) parts.push(`mobile_number.ilike.%${digits.replace(/^0/, '')}%`)
       q = q.or(parts.join(','))
     }
-    return must(await q) as Borrower[]
+    return must(await q) as BorrowerSearchItem[]
   },
 
   /** Names and numbers of every borrower, to recognize the ones in an import file. */

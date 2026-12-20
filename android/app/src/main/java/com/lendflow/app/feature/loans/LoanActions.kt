@@ -125,6 +125,7 @@ fun ReleaseForm(loan: Row, hideAmount: Boolean = false, onCancel: (() -> Unit)? 
     val pendingRenewals = (renewals.data ?: emptyList()).filter { it.str("new_loan_id") == id && it.str("status") == "pending" }
     val estimate = pendingRenewals.sumOf { it.num("quoted_amount") }
     val charges = loan.num("total_charges") - loan.num("financed_charges")
+    val short = (estimate - loan.num("net_proceeds")).coerceAtLeast(0.0)
     var date by remember { mutableStateOf(todayManila()) }
     var method by remember { mutableStateOf("cash") }
     var reference by remember { mutableStateOf("") }
@@ -132,7 +133,7 @@ fun ReleaseForm(loan: Row, hideAmount: Boolean = false, onCancel: (() -> Unit)? 
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         if (!hideAmount) Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(LF.Navy).padding(16.dp)) {
             Text("CASH TO GIVE THE BORROWER", fontSize = 12.sp, color = Color.White.copy(alpha = 0.6f), letterSpacing = 0.4.sp)
-            Text(peso(loan.num("net_proceeds") - estimate), fontSize = 28.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+            Text(peso((loan.num("net_proceeds") - estimate).coerceAtLeast(0.0)), fontSize = 28.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
             Text(
                 "Loan amount ${peso(loan.num("principal"))}" + (if (charges > 0) " less fees ${peso(charges)}" else "") + (if (estimate > 0) " less previous balance ${peso(estimate)}" else ""),
                 fontSize = 12.sp, color = Color.White.copy(alpha = 0.6f),
@@ -146,6 +147,9 @@ fun ReleaseForm(loan: Row, hideAmount: Boolean = false, onCancel: (() -> Unit)? 
                     fontSize = 14.sp, color = Color(0xFF451A03),
                 )
             }
+        }
+        if (short > 0) LnTinted(LF.Red50, border = LF.Red200) {
+            Text("This renewal is short by ${peso(short)}. It cannot be released until the new loan covers the previous balance.", fontSize = 14.sp, color = LF.Red700)
         }
         FormRow(
             { Field("Release date") { DateField(date, { date = it }, maxDate = todayManila()) } },
@@ -172,7 +176,7 @@ fun ReleaseForm(loan: Row, hideAmount: Boolean = false, onCancel: (() -> Unit)? 
                     )
                     onReleased()
                 }
-            }, Modifier.weight(1f).height(48.dp), loading = runner.busy, enabled = date.isNotBlank() && !renewals.initialLoading, icon = Icons.Default.Payments)
+            }, Modifier.weight(1f).height(48.dp), loading = runner.busy, enabled = date.isNotBlank() && !renewals.initialLoading && short <= 0, icon = Icons.Default.Payments)
         }
     }
 }

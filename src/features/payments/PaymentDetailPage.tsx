@@ -116,7 +116,7 @@ export default function PaymentDetailPage() {
             <KeyValue columns={3} items={[
               { label: 'Amount', value: <span className="tabular text-base">{peso(p.amount)}</span> },
               { label: 'Payment date', value: fmtDate(p.payment_date, 'long') },
-              { label: 'Type', value: p.payment_type === 'settlement' ? 'Early settlement' : 'Regular' },
+              { label: 'Type', value: p.method === 'renewal' ? 'Renewal settlement' : p.payment_type === 'settlement' ? 'Early settlement' : 'Regular' },
               { label: 'Method', value: titleCase(p.method) },
               { label: 'Reference', value: p.reference_no || '—' },
               { label: 'Loan', value: <span className="flex items-center gap-2"><Link className="text-blue-600 hover:underline" to={`/loans/${p.loan_id}`}>{p.loans?.loan_number}</Link>{p.loans?.status && <LoanStatusBadge status={p.loans.status} />}</span> },

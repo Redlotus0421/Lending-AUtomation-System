@@ -133,6 +133,7 @@ fun ColumnScope.CashAdvancePicker(onPick: (borrowerId: String, mode: String) -> 
                                 phMobile(b.strOrNull("mobile_number")) + (b.strOrNull("employer_name")?.let { " · $it" } ?: ""),
                                 fontSize = 13.sp, color = LF.MutedForeground, maxLines = 1, overflow = TextOverflow.Ellipsis,
                             )
+                            LoanCountPills(b)
                         }
                         if (checking == id) CircularProgressIndicator(Modifier.size(20.dp), color = LF.Blue, strokeWidth = 2.dp)
                         else Icon(Icons.AutoMirrored.Filled.ArrowForward, null, Modifier.size(20.dp), tint = LF.Blue)

@@ -52,6 +52,8 @@ data class ReceiptModel(
     val remaining: Double,
     val receivedBy: String?,
     val isVoid: Boolean,
+    /** settled from the proceeds of a renewal loan: no cash changed hands */
+    val renewal: Boolean = false,
 )
 
 private val METHOD = mapOf(
@@ -92,6 +94,7 @@ fun buildReceiptModel(d: Row, isVoid: Boolean = false): ReceiptModel {
         remaining = d.num("remaining_balance"),
         receivedBy = d.text("collector_name") ?: d.text("recorded_by"),
         isVoid = isVoid,
+        renewal = d.str("method") == "renewal",
     )
 }
 
@@ -175,14 +178,14 @@ fun paymentSlip(m: ReceiptModel): Slip {
             if (l.loanNo.isNotEmpty()) add(SlipRow.Text(l.loanNo))
             if (l.isVoid) add(SlipRow.Text("VOID - payment reversed"))
             else {
-                add(SlipRow.Pair(if (atm != null) "Payment Deducted" else "Amount Paid", peso(l.amount)))
+                add(SlipRow.Pair(if (m.renewal) "Amount Settled" else if (atm != null) "Payment Deducted" else "Amount Paid", peso(l.amount)))
                 add(SlipRow.Pair("Outstanding Balance", peso(l.remaining)))
             }
         }
     }
     return Slip(
         docNo = m.receiptNo,
-        title = "PAYMENT RECEIPT",
+        title = if (m.renewal) "RENEWAL SETTLEMENT" else "PAYMENT RECEIPT",
         company = m.company,
         isVoid = m.isVoid,
         fields = buildList {
@@ -198,11 +201,12 @@ fun paymentSlip(m: ReceiptModel): Slip {
                 SlipRow.Pair("ATM Withdrawal", peso(atm.withdrawal)),
                 SlipRow.Pair("Loan Payment Deduction", deducted(atm.payment)),
                 SlipRow.Pair("Cash Returned to Borrower", peso(atm.cashReturned), bold = true, large = true),
-            ) else listOf(SlipRow.Pair("Amount Paid", peso(m.amount), bold = true, large = true))),
+            ) else if (m.renewal) listOf(SlipRow.Pair("Settled by Renewal", peso(m.amount), bold = true, large = true), SlipRow.Text("No cash was received."))
+            else listOf(SlipRow.Pair("Amount Paid", peso(m.amount), bold = true, large = true))),
             SlipSection("LOAN PAYMENT BREAKDOWN", breakdown),
             SlipSection(null, listOf(SlipRow.Pair("Total Loan Payment", peso(m.amount)), SlipRow.Pair("Total Outstanding Balance", peso(m.remaining)))),
         ),
-        signoff = listOfNotNull(m.receivedBy?.let { SlipSign("Received by", it) }),
+        signoff = listOfNotNull(m.receivedBy?.let { SlipSign(if (m.renewal) "Recorded by" else "Received by", it) }),
     )
 }
 

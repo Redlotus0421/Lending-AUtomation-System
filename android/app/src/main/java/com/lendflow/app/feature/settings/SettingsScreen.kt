@@ -412,7 +412,7 @@ private fun RepaymentSection(value: Row) {
                 }
             }
         }
-        Panel(title = "Early settlement", description = "Unearned future interest is never charged automatically.") {
+        Panel(title = "Early settlement", description = "For a loan paid off early in cash, and for renewing a diminishing loan. Renewing a flat loan settles all of its remaining interest.") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 SETTLEMENT_RULES.forEach { r -> RadioCard(rule == r.value, r.label, r.desc) { rule = r.value } }
             }
@@ -803,7 +803,7 @@ private fun SimplifiedSection(value: Row, settings: Row) {
                     },
                 )
                 InfoBox(
-                    "Renewals deduct the borrower's outstanding balance (early-settlement payoff, Repayment tab) from the new loan and settle the previous loan in full when the new loan is released.",
+                    "Renewals deduct the borrower's settlement balance (principal, interest, charges and penalties) from the new loan and settle the previous loan in full when the new loan is released.",
                     Icons.Default.Info, LF.Blue50, LF.Blue700,
                 )
             }

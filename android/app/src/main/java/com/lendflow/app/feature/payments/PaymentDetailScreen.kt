@@ -196,7 +196,7 @@ private fun PaymentDetail(p: Row) {
                     val items = listOf<Pair<String, @Composable () -> Unit>>(
                         "Amount" to { Text(peso(p.num("amount")), fontSize = 16.sp, fontWeight = FontWeight.Medium) },
                         "Payment date" to { V(fmtDate(p.str("payment_date"), "long")) },
-                        "Type" to { V(if (p.str("payment_type") == "settlement") "Early settlement" else "Regular") },
+                        "Type" to { V(if (p.str("method") == "renewal") "Renewal settlement" else if (p.str("payment_type") == "settlement") "Early settlement" else "Regular") },
                         "Method" to { V(titleCase(p.str("method"))) },
                         "Reference" to { V(p.strOrNull("reference_no")?.ifBlank { null } ?: "—") },
                         "Loan" to {

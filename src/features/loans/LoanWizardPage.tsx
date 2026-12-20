@@ -21,6 +21,7 @@ import { MoneyInput } from '@/components/common/MoneyInput'
 import { DEFAULT_PAY_DAYS, PayDaysPicker, type PayDays } from './PayDaysPicker'
 import { useAuth } from '@/features/auth/AuthProvider'
 import { borrowersService } from '@/services/borrowers'
+import { LoanCountPills } from './simplified/shared'
 import { loansService, productsService, type LoanInput } from '@/services/loans'
 import { agreementsService, templatesService } from '@/services/agreements'
 import { usersService } from '@/services/org'
@@ -701,7 +702,7 @@ function BorrowerStep({ borrower, onSelect }: { borrower: Borrower | null; onSel
   const [term, setTerm] = useState('')
   const debounced = useDebounced(term, 250)
   const { can } = useAuth()
-  const results = useQuery({ queryKey: ['borrowers', 'search', debounced], queryFn: () => borrowersService.search(debounced, 10) })
+  const results = useQuery({ queryKey: ['borrowers', 'search', debounced], queryFn: () => borrowersService.search(debounced, 10), staleTime: 0 })
   const [picked, setPicked] = useState<Borrower | null>(borrower)
   const history = useQuery({ queryKey: ['borrower', picked?.id, 'loans'], queryFn: () => borrowersService.loans(picked!.id), enabled: !!picked })
 
@@ -725,6 +726,7 @@ function BorrowerStep({ borrower, onSelect }: { borrower: Borrower | null; onSel
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm font-medium">{b.full_name}</span>
                     <span className="block truncate text-xs text-muted-foreground">{b.borrower_code} · {phMobile(b.mobile_number)} · {b.city_municipality ?? '—'}</span>
+                    <LoanCountPills loans={b.loans} />
                   </span>
                   {b.risk_rating !== 'unrated' && <span className={cn('rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase', b.risk_rating === 'high' ? 'bg-red-50 text-red-700' : b.risk_rating === 'medium' ? 'bg-amber-50 text-amber-700' : 'bg-green-50 text-green-700')}>{b.risk_rating} risk</span>}
                   {picked?.id === b.id && <CheckCircle2 className="size-5 text-[#2563EB]" />}

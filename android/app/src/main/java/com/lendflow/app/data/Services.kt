@@ -118,7 +118,9 @@ object BorrowersService {
 
     suspend fun search(term: String, limit: Int = 8): List<Row> {
         val s = cleanSearch(term)
-        val q = Supa.from("borrowers").select("*").eq("status", "active").order("full_name").limit(limit)
+        // with the loans still running, for the "1 Regular Loan" / "1 CA" marks in the lists
+        val q = Supa.from("borrowers").select("*, loans(loan_type)").eq("status", "active").inList("loans.status", listOf("active", "defaulted"))
+            .order("full_name").limit(limit)
         if (s.isNotBlank()) q.or(searchParts(s, "full_name", "borrower_code", mobile = true))
         return q.get()
     }

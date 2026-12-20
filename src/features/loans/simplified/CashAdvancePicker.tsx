@@ -11,6 +11,7 @@ import { borrowersService } from '@/services/borrowers'
 import { simplifiedService } from '@/services/simplified'
 import { errorMessage } from '@/lib/errors'
 import { initials, phMobile } from '@/lib/format'
+import { LoanCountPills } from './shared'
 import type { Borrower, SimplifiedBorrowerStatus } from '@/types/db'
 
 const LIMIT = 50
@@ -39,7 +40,7 @@ export function CashAdvancePicker({ onPick, onBack, onRegister }: {
   const qc = useQueryClient()
   const [term, setTerm] = useState('')
   const debounced = useDebounced(term, 250)
-  const results = useQuery({ queryKey: ['borrowers', 'search', debounced, LIMIT], queryFn: () => borrowersService.search(debounced, LIMIT) })
+  const results = useQuery({ queryKey: ['borrowers', 'search', debounced, LIMIT], queryFn: () => borrowersService.search(debounced, LIMIT), staleTime: 0 })
   const [checking, setChecking] = useState<string | null>(null)
   const [problem, setProblem] = useState<{ id: string; text: string } | null>(null)
 
@@ -77,6 +78,7 @@ export function CashAdvancePicker({ onPick, onBack, onRegister }: {
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-base font-medium">{b.full_name}</span>
                   <span className="block truncate text-xs text-muted-foreground">{phMobile(b.mobile_number)}{b.employer_name ? ` · ${b.employer_name}` : ''}</span>
+                  <LoanCountPills loans={b.loans} />
                 </span>
                 {checking === b.id ? <Spinner className="size-5" /> : <ArrowRight className="size-5 shrink-0 text-[#2563EB]" />}
               </button>

@@ -3,6 +3,7 @@ package com.lendflow.app.feature.loans.simplified
 // Agreement & in-person signature step of SimplifiedLoanPage.tsx: the generated PDF, the borrower and
 // co-maker sign on this device, then the lender. Then the last step: the release and its receipt.
 
+import com.lendflow.app.data.has
 import com.lendflow.app.data.obj
 import com.lendflow.app.data.bool
 import com.lendflow.app.ui.components.twoPanes
@@ -217,7 +218,7 @@ internal fun AgreementStep(
     }
 
     val side: @Composable ColumnScope.() -> Unit = {
-        LoanSummary(lv, borrowerName, loan.num("net_release"), renewalDeduction)
+        LoanSummary(lv, borrowerName, loan.num("net_release"), renewalDeduction, loan.obj("settlement"))
 
         if (onWithoutCoMaker != null && !done && "co_maker" in required && "co_maker" !in signed && isDraft) {
             Panel(title = "Co-maker (optional)", description = "${coMakerName.ifBlank { "The co-maker" }} is asked to sign this agreement. You can leave the co-maker out.") {
@@ -305,11 +306,18 @@ internal fun AgreementStep(
 
 /** The figures to read out to the borrower before signing. */
 @Composable
-private fun LoanSummary(loan: Row?, borrowerName: String, netRelease: Double, deducted: Double) {
+private fun LoanSummary(loan: Row?, borrowerName: String, netRelease: Double, deducted: Double, settlement: Row? = null) {
+    // what the deducted balance is made of (renewals)
+    val parts = settlement?.takeIf { it.has("principal") && kotlin.math.abs(it.num("total") - deducted) < 0.005 }
     val ca = loan.str("loan_type") == "cash_advance"
     val rows = if (loan == null) emptyList() else buildList {
         add("Loan amount" to peso(loan.num("principal")))
-        if (deducted > 0) add("Previous balance deducted" to "− ${peso(deducted)}")
+        if (deducted > 0 && parts != null) {
+            add("Previous loan: remaining principal" to peso(parts.num("principal")))
+            add("Previous loan: outstanding interest" to peso(parts.num("interest")))
+            if (parts.num("charges") > 0) add("Previous loan: charges & penalties" to peso(parts.num("charges")))
+        }
+        if (deducted > 0) add("Settlement balance deducted" to "− ${peso(deducted)}")
         add(if (ca) "One payment" to peso(loan.num("total_repayment")) else paymentLabel(loan.str("repayment_frequency")) to "${peso(loan.num("installment_amount"))} × ${loan.int("installment_count")}")
         add((if (ca) "Collection date" else "First payment") to fmtDate(loan.strOrNull("first_due_date")))
         if (!ca) add("Total to pay back" to peso(loan.num("total_repayment")))
@@ -356,7 +364,7 @@ internal fun ReleaseStep(quote: Row, borrowerName: String, onAgreement: () -> Un
     val summary = rememberMovableColumn {
         LoanSummary(
             loan, borrowerName, if (isReleased) loan.num("net_proceeds") - loan.num("renewal_deduction") else quote.num("net_release"),
-            if (isReleased) loan.num("renewal_deduction") else quote.num("renewal_deduction"),
+            if (isReleased) loan.num("renewal_deduction") else quote.num("renewal_deduction"), quote.obj("settlement"),
         )
         Btn("View the signed agreement", onAgreement, Modifier.fillMaxWidth(), variant = BtnVariant.Outline, icon = Icons.Default.Draw)
     }

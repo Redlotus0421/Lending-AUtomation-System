@@ -3,6 +3,7 @@ package com.lendflow.app.feature.loans
 // Port of src/features/loans/LoanWizardPage.tsx — the Complete Lending loan wizard (new loan and
 // editing a draft / pending loan). Figures are calculated and validated on the server.
 
+import com.lendflow.app.feature.loans.simplified.LoanCountPills
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -1038,6 +1039,7 @@ private fun BorrowerStep(borrower: Row?, onSelect: (Row) -> Unit) {
                                             "${b.str("borrower_code")} · ${phMobile(b.strOrNull("mobile_number"))} · ${b.strOrNull("city_municipality") ?: "—"}",
                                             fontSize = 12.sp, color = LF.MutedForeground, maxLines = 1, overflow = TextOverflow.Ellipsis,
                                         )
+                                        LoanCountPills(b)
                                     }
                                     val risk = b.strOrNull("risk_rating")
                                     if (risk != null && risk != "unrated") RiskBadge(risk)

@@ -176,10 +176,10 @@ describe('reloan / renew', () => {
     expect(st.open_loans).toHaveLength(1)
     const o = st.open_loans[0]
     expect(Number(o.contract_balance)).toBe(11800)
-    // prorated early settlement: principal 10,000 + installment 1 interest (due) + earned part of installment 2
-    expect(Number(o.payoff)).toBeGreaterThan(10300)
-    expect(Number(o.payoff)).toBeLessThan(11800)
-    expect(Number(o.payoff) + Number(o.interest_rebate)).toBe(11800)
+    // flat interest is fixed for the whole loan: a renewal settles all of it
+    expect(Number(o.payoff)).toBe(11800)
+    expect(Number(o.interest_rebate)).toBe(0)
+    expect(o.interest_basis).toBe('contract')
     expect(st.history).toHaveLength(1)
   })
 
@@ -187,7 +187,7 @@ describe('reloan / renew', () => {
     await expect(rpc(owner, 'create_simplified_loan', { p: JSON.stringify({ transaction_type: 'new', borrower_id: borrowerA, principal: 20000, term_count: 6 }) }))
       .rejects.toThrow(/Use Reloan \/ Renew/)
     await expect(rpc(owner, 'create_simplified_loan', { p: JSON.stringify({ transaction_type: 'renewal', borrower_id: borrowerA, principal: 5000, term_count: 6 }) }))
-      .rejects.toThrow(/must be more than the outstanding balance/)
+      .rejects.toThrow(/short by PHP 6,900\.00/)
   })
 
   it('creates the renewal with the deduction computed by the backend', async () => {
@@ -228,7 +228,7 @@ describe('reloan / renew', () => {
     const old = (await q(owner, `select status, total_outstanding, interest_waived from public.loans where id = $1`, [completeLoan]))[0]
     expect(old.status).toBe('completed')
     expect(Number(old.total_outstanding)).toBe(0)
-    expect(Number(old.interest_waived)).toBeGreaterThan(0) // unearned interest rebated
+    expect(Number(old.interest_waived)).toBe(0) // flat: nothing is unearned
 
     const pay = (await q(owner, `select method, payment_type, amount, reference_no from public.loan_payments where loan_id = $1`, [completeLoan]))[0]
     expect(pay.method).toBe('renewal')

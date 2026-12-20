@@ -46,7 +46,7 @@ import { ReleaseReceiptCard } from '@/features/payments/receipt/ReceiptCard'
 import { ApproveDialog, ReleaseForm } from '../LoanActions'
 import { useNewLoan } from '../NewLoanChooser'
 import { clearDraft, draftFiles, loadDraft, saveDraft, useAutosave, useWizardSteps } from '../wizard'
-import { NetReleaseTable, paymentLabel } from './shared'
+import { interestNote, LoanCountPills, paymentLabel, RenewalBreakdown } from './shared'
 import { TransactionOptions } from './TransactionOptions'
 import { DEFAULT_PAY_DAYS, nextPayDates, PayDaysPicker, type PayDays } from '../PayDaysPicker'
 import { CollectionDatePicker, validFirstDue } from '../CollectionDatePicker'
@@ -934,7 +934,7 @@ function NewBorrowerStep({ form, files, setFiles, fileErrors, setFileErrors, onB
 function SearchStep({ selected, onSelect, onBack, locked }: { selected: string | null; onSelect: (b: Borrower) => void; onBack: () => void; locked?: boolean }) {
   const [term, setTerm] = useState('')
   const debounced = useDebounced(term, 250)
-  const results = useQuery({ queryKey: ['borrowers', 'search', debounced], queryFn: () => borrowersService.search(debounced, 12) })
+  const results = useQuery({ queryKey: ['borrowers', 'search', debounced], queryFn: () => borrowersService.search(debounced, 12), staleTime: 0 })
   return (
     <Panel title="Search existing borrower" description="Search by name (or borrower code / mobile number). The borrower is not registered again.">
       <div className="relative mb-3">
@@ -955,6 +955,7 @@ function SearchStep({ selected, onSelect, onBack, locked }: { selected: string |
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-sm font-medium">{b.full_name}</span>
                   <span className="block truncate text-xs text-muted-foreground">{b.borrower_code} · {phMobile(b.mobile_number)}{b.employer_name ? ` · ${b.employer_name}` : ''}</span>
+                  <LoanCountPills loans={b.loans} />
                 </span>
                 <ArrowRight className="size-4 text-muted-foreground" />
               </button>
@@ -1056,16 +1057,18 @@ function BalanceStep({ data, mode, renewIds, editingLoan, onChange, onBack, onNe
                       { label: 'Released', value: fmtDate(l.release_date) },
                       { label: 'Maturity', value: fmtDate(l.maturity_date) },
                       { label: 'Installment', value: peso(l.installment_amount) },
+                      { label: 'Already paid', value: peso(l.total_paid), hidden: l.total_paid == null },
                       { label: 'Remaining on contract', value: peso(l.contract_balance) },
-                      { label: 'Unearned interest rebated', value: peso(l.interest_rebate) },
+                      { label: 'Future interest not charged', value: peso(l.interest_rebate), hidden: toNumber(l.interest_rebate) === 0 },
                     ]} />
-                    <div className="mt-3 flex items-center justify-between rounded-lg bg-amber-50 px-3 py-2.5 text-amber-950">
-                      <span className="text-sm font-medium">Remaining outstanding balance (payoff today)</span>
-                      <span className="tabular text-lg font-semibold">{peso(l.payoff)}</span>
-                    </div>
-                    <p className="mt-1.5 text-[11px] text-muted-foreground">
-                      Principal {peso(l.payoff_principal)} · interest earned {peso(l.payoff_interest)}{toNumber(l.payoff_charges) > 0 ? ` · charges ${peso(l.payoff_charges)}` : ''}{toNumber(l.payoff_penalties) > 0 ? ` · penalties ${peso(l.payoff_penalties)}` : ''}
-                    </p>
+                    <dl className="tabular mt-3 space-y-1 rounded-lg bg-amber-50 px-3 py-2.5 text-sm text-amber-950">
+                      <div className="flex justify-between"><dt>Remaining principal</dt><dd>{peso(l.payoff_principal)}</dd></div>
+                      <div className="flex justify-between"><dt>Outstanding interest</dt><dd>{peso(l.payoff_interest)}</dd></div>
+                      {toNumber(l.payoff_charges) > 0 && <div className="flex justify-between"><dt>Unpaid charges</dt><dd>{peso(l.payoff_charges)}</dd></div>}
+                      {toNumber(l.payoff_penalties) > 0 && <div className="flex justify-between"><dt>Late penalties</dt><dd>{peso(l.payoff_penalties)}</dd></div>}
+                      <div className="flex items-center justify-between border-t border-amber-200 pt-1.5 font-semibold"><dt>Settlement balance if renewed today</dt><dd className="text-lg">{peso(l.payoff)}</dd></div>
+                    </dl>
+                    <p className="mt-1.5 text-[11px] text-muted-foreground">{interestNote(l.interest_basis)}</p>
                   </div>
                 )
               })}
@@ -1132,7 +1135,7 @@ function BalanceStep({ data, mode, renewIds, editingLoan, onChange, onBack, onNe
             )}
             {mode === 'renewal' && selected.length > 0 && (
               <p className="text-xs text-muted-foreground">
-                The payoff follows your early-settlement rule ({data.settlement_rule.replace('_', ' ')}). It is recomputed on the release date, when the renewed loan is settled in full.
+The new loan must be at least this amount. The balance is computed again on the release date, when the renewed loan is settled in full.
               </p>
             )}
             {b.status !== 'active' && <p className="rounded-lg bg-red-50 p-3 text-xs text-red-700">This borrower is {b.status}; loans can only be created for active borrowers.</p>}
@@ -1197,6 +1200,8 @@ function LoanStep({ txn, quickCa, principal, setPrincipal, term, setTerm, rate, 
   const caDays = collectionDate ? daysUntil(collectionDate) : null
   const ratePer = ({ daily: 'day', weekly: 'week', monthly: 'month', yearly: 'year' } as Record<string, string>)[settings?.interest.default_rate_period ?? 'monthly']
   const settingsRate = ca ? fee?.cash_advance_rate ?? 5 : settings?.interest.default_rate
+  // a renewal must cover the previous balance
+  const short = preview && txn === 'renewal' ? Math.max(0, -toNumber(preview.net_release)) : 0
   return (
     <div className="grid gap-5 *:min-w-0 lg:grid-cols-[minmax(0,1fr)_300px] xl:grid-cols-[minmax(0,1fr)_400px]">
       {/* Enter in a field must not save the loan: only the button does */}
@@ -1268,7 +1273,7 @@ function LoanStep({ txn, quickCa, principal, setPrincipal, term, setTerm, rate, 
                 : canChangeRate ? `Your business setting is ${trimNumber(Number(settingsRate ?? 0), 4)}%. A different rate applies to this loan only.` : 'Set by your business settings. Only the owner or staff allowed to change the interest rate can change it.'}
               error={canChangeRate && rate !== '' && (!(Number(rate) >= 0) || Number(rate) > 100) ? 'Enter a rate from 0 to 100' : undefined}>
               <div className="relative">
-                <Input type="number" inputMode="decimal" step="0.0001" min={0} max={100} className="h-12 pr-36 text-lg" value={canChangeRate ? rate : String(settingsRate ?? '')}
+                <Input type="number" inputMode="decimal" step="0.0001" min={0} max={100} className={cn('h-12 text-lg', ca ? 'pr-36' : canChangeRate ? 'pr-20' : 'pr-24')} value={canChangeRate ? rate : String(settingsRate ?? '')}
                   readOnly={!canChangeRate} onChange={(e) => setRate(e.target.value)} />
                 <span className="pointer-events-none absolute right-3 top-1/2 flex -translate-y-1/2 items-center gap-1 text-xs text-muted-foreground">
                   {!canChangeRate && <Lock className="size-3.5" />} {ca ? 'one-time, whole period' : `per ${ratePer}`}
@@ -1314,8 +1319,8 @@ function LoanStep({ txn, quickCa, principal, setPrincipal, term, setTerm, rate, 
             <p className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{errorMessage(previewError)}</p>
           ) : preview ? (
             <div className={cn('space-y-4 transition', !fresh && 'opacity-60')}>
-              <ComputationFigures p={preview} />
               {txn === 'renewal' && <RenewalTable p={preview} />}
+              <ComputationFigures p={preview} />
               <Collapsible>
                 <CollapsibleTrigger className="flex w-full items-center justify-between rounded-lg border px-3 py-2 text-sm font-medium hover:bg-muted/50">
                   Payment schedule ({preview.schedule.length} payment{preview.schedule.length === 1 ? '' : 's'}) <ChevronDown className="size-4 text-muted-foreground" />
@@ -1328,14 +1333,15 @@ function LoanStep({ txn, quickCa, principal, setPrincipal, term, setTerm, rate, 
           )}
         </Panel>
         <div className="space-y-2 rounded-xl border bg-white p-3">
-          <div className="flex gap-2">
+          <div className="flex flex-wrap-reverse gap-2">
             <Button type="button" variant="outline" className="h-12" onClick={onBack} disabled={busy}><ArrowLeft /> Back</Button>
-            <Button type="button" className="h-12 flex-1 text-base font-semibold" onClick={onNext} disabled={busy || !fresh || !preview || !!previewError || !canContinue}>
+            <Button type="button" className="h-12 flex-1 text-base font-semibold" onClick={onNext} disabled={busy || !fresh || !preview || !!previewError || !canContinue || short > 0}>
               {busy ? <Spinner /> : <FileSignature />} {busy ? progress || 'Preparing the agreement…' : 'Continue to agreement'}
             </Button>
           </div>
-          <p className="text-xs text-muted-foreground">
-            {!canContinue ? 'Your role cannot make agreements.'
+          <p className={cn('text-xs', short > 0 ? 'font-medium text-red-700' : 'text-muted-foreground')}>
+            {short > 0 ? `Short by ${peso(short)}. Increase the loan amount to continue.`
+              : !canContinue ? 'Your role cannot make agreements.'
               : saved && changed ? 'Your changes are saved and a new agreement is made.'
               : 'The loan is saved as a draft. Nothing is final until it is signed and released.'}
           </p>
@@ -1370,8 +1376,8 @@ function releaseRows(p: SimplifiedPreview, addedLabel: string): [string, string]
   return [
     ['Processing fee', fee > 0 ? `${peso(fee)} (${how})` : 'None'],
     ...(other > 0.005 ? [['Other charges', `${peso(other)} (${how})`] as [string, string]] : []),
-    ...(renewal > 0.005 ? [['Less: renewed loan balance', `−${peso(renewal)}`] as [string, string]] : []),
-    ['Net amount released', peso(p.net_release)],
+    // a renewal has its own table: settlement balance, what is released, or the shortfall
+    ...(renewal > 0.005 ? [] : [['Net amount released', peso(p.net_release)] as [string, string]]),
   ]
 }
 
@@ -1443,16 +1449,8 @@ function CashAdvanceFigures({ p }: { p: SimplifiedPreview }) {
 
 function RenewalTable({ p }: { p: SimplifiedPreview }) {
   const s = p.summary
-  const deducted = s.charges_treatment === 'deducted' ? s.total_charges : 0
-  const loans = p.renewal?.loans ?? []
-  return (
-    <NetReleaseTable principal={s.principal} deductedCharges={deducted} previousBalance={p.renewal_deduction}
-      previousLabel={`Less: renewed loan balance${loans.length ? ` (${loans.map((l) => l.loan_number).join(', ')})` : ''}`}
-      netRelease={p.net_release}
-      footnote={toNumber(p.renewal_deduction) > 0
-        ? `Amount deducted: ${peso(p.renewal_deduction)}. The previous loan is settled in full when this loan is released.`
-        : 'No outstanding balance — nothing is deducted.'} />
-  )
+  if (!p.renewal) return null
+  return <RenewalBreakdown quote={p.renewal} principal={s.principal} fees={s.charges_treatment === 'deducted' ? s.total_charges : 0} netRelease={p.net_release} />
 }
 
 // ---------------------------------------------------------------------------
@@ -1560,7 +1558,7 @@ function AgreementStep({ loan, agreementId, borrowerName, busy, onWithoutCoMaker
       </div>
 
       <div className="space-y-4">
-        <LoanSummary loan={lv} borrowerName={borrowerName} netRelease={loan.net_release} deducted={loan.renewal_deduction} />
+        <LoanSummary loan={lv} borrowerName={borrowerName} netRelease={loan.net_release} deducted={loan.renewal_deduction} settlement={loan.settlement} />
 
         {isDraft && withoutCoMaker}
 
@@ -1628,11 +1626,20 @@ function AgreementStep({ loan, agreementId, borrowerName, busy, onWithoutCoMaker
 }
 
 /** The figures to read out to the borrower before signing. */
-function LoanSummary({ loan, borrowerName, netRelease, deducted }: { loan?: LoanView; borrowerName: string; netRelease: Money; deducted: Money }) {
+function LoanSummary({ loan, borrowerName, netRelease, deducted, settlement }: {
+  loan?: LoanView; borrowerName: string; netRelease: Money; deducted: Money
+  /** what the deducted balance is made of (renewals) */
+  settlement?: SimplifiedLoanResult['settlement']
+}) {
+  const parts = settlement?.principal != null && Math.abs(toNumber(settlement.total) - toNumber(deducted)) < 0.005 ? settlement : null
   const ca = loan?.loan_type === 'cash_advance'
   const rows: [string, string][] = loan ? [
     ['Loan amount', peso(loan.principal)],
-    ...(toNumber(deducted) > 0 ? [['Previous balance deducted', `− ${peso(deducted)}`] as [string, string]] : []),
+    ...(toNumber(deducted) > 0 && parts ? [
+      ['Previous loan: remaining principal', peso(parts.principal)], ['Previous loan: outstanding interest', peso(parts.interest)],
+      ...(toNumber(parts.charges) > 0 ? [['Previous loan: charges & penalties', peso(parts.charges)]] : []),
+    ] as [string, string][] : []),
+    ...(toNumber(deducted) > 0 ? [['Settlement balance deducted', `− ${peso(deducted)}`] as [string, string]] : []),
     [ca ? 'One payment' : paymentLabel(loan.repayment_frequency), ca ? peso(loan.total_repayment) : `${peso(loan.installment_amount)} × ${loan.installment_count}`],
     [ca ? 'Collection date' : 'First payment', fmtDate(loan.first_due_date)],
     ...(ca ? [] : [['Total to pay back', peso(loan.total_repayment)] as [string, string]]),
@@ -1645,7 +1652,7 @@ function LoanSummary({ loan, borrowerName, netRelease, deducted }: { loan?: Loan
       </div>
       <dl className="divide-y text-sm">
         {rows.map(([k, v]) => (
-          <div key={k} className="flex items-start justify-between gap-3 px-4 py-2.5"><dt className="text-muted-foreground">{k}</dt><dd className="tabular text-right font-medium">{v}</dd></div>
+          <div key={k} className="flex items-start justify-between gap-3 px-4 py-2.5"><dt className="text-muted-foreground">{k}</dt><dd className="tabular shrink-0 whitespace-nowrap text-right font-medium">{v}</dd></div>
         ))}
       </dl>
     </section>
@@ -1683,7 +1690,7 @@ function ReleaseStep({ quote, borrowerName, onAgreement }: {
   return (
     <div className="grid gap-5 *:min-w-0 md:grid-cols-2">
       <div className="space-y-4">
-        <LoanSummary loan={loan} borrowerName={borrowerName} deducted={isReleased ? loan.renewal_deduction : quote.renewal_deduction}
+        <LoanSummary loan={loan} borrowerName={borrowerName} settlement={quote.settlement} deducted={isReleased ? loan.renewal_deduction : quote.renewal_deduction}
           netRelease={isReleased ? toNumber(loan.net_proceeds) - toNumber(loan.renewal_deduction) : quote.net_release} />
         <Button variant="outline" className="h-11 w-full" onClick={onAgreement}><FileSignature /> View the signed agreement</Button>
       </div>

@@ -216,7 +216,7 @@ fun DashboardScreen() {
                     GroupTitle("Money in and out", periodLabel)
                     StatGrid(if (bp.lg) 4 else 2, listOf(
                         1 to { m -> StatCard("Collected", peso(col.num("total")), m, icon = Icons.Default.AccountBalanceWallet, tone = StatTone.green,
-                            hint = plural(col.int("count"), "payment"), onClick = if (canPayments) ({ router.go("/payments") }) else null) },
+                            hint = plural(col.int("count"), "payment") + d.obj("renewals_settled").let { x -> if (x.int("count") > 0) " · plus ${peso(x.num("total"))} settled by renewal, no cash" else "" }, onClick = if (canPayments) ({ router.go("/payments") }) else null) },
                         1 to { m -> StatCard("Released", peso(fin.num("capital_released")), m, icon = Icons.Default.Payments, tone = StatTone.blue,
                             hint = "${peso(fin.num("capital_released_all_time"), compact = true)} all time" +
                                 if (fin.int("migrated_loans") > 0) " · excludes ${fin.int("migrated_loans")} migrated" else "") },

@@ -792,6 +792,12 @@ export interface LoanRenewal {
 }
 
 export interface RenewalOpenLoan {
+  /** 'contract': flat interest, settled in full; 'earned': diminishing, only what is due or earned so far */
+  interest_basis?: 'contract' | 'earned'
+  interest_method?: InterestMethod
+  total_interest?: Money
+  total_repayment?: Money
+  total_paid?: Money
   loan_id: string
   loan_number: string
   status: LoanStatus
@@ -813,7 +819,12 @@ export interface RenewalOpenLoan {
 export interface RenewalQuote {
   as_of: string
   rule: string
+  /** the settlement balance of the selected loans and what it is made of */
   total: Money
+  principal?: Money
+  interest?: Money
+  charges?: Money
+  penalties?: Money
   loans: RenewalOpenLoan[]
 }
 
@@ -846,6 +857,8 @@ export type SimplifiedPreview = LoanCalculation & {
   transaction_type: 'new' | 'additional' | 'renewal'
   renewal: RenewalQuote | null
   renewal_deduction: Money
+  /** below zero when the new loan does not cover the settlement balance (see shortfall) */
   net_release: Money
+  shortfall?: Money
   rate_overridden: boolean
 }

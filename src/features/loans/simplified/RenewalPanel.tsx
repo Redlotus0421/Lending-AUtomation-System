@@ -68,7 +68,7 @@ export function RenewalPanel({ loan }: { loan: LoanView }) {
       {asOld.map((r) => (
         <div key={r.id} className="flex flex-wrap items-center gap-2 rounded-xl border border-green-200 bg-green-50 p-4 text-sm text-green-900">
           <RefreshCw className="size-4" />
-          <span>Settled in full by renewal loan <Link to={`/loans/${r.new_loan_id}`} className="font-semibold underline">{r.new_loan?.loan_number}</Link> on {fmtDate(r.settled_as_of)} — {peso(r.settled_amount)} offset against its proceeds{toNumber(r.settled_interest_rebate) > 0 ? `, ${peso(r.settled_interest_rebate)} unearned interest rebated` : ''}.</span>
+          <span>Settled in full by renewal loan <Link to={`/loans/${r.new_loan_id}`} className="font-semibold underline">{r.new_loan?.loan_number}</Link> on {fmtDate(r.settled_as_of)} — {peso(r.settled_amount)} offset against its proceeds{toNumber(r.settled_interest_rebate) > 0 ? `, ${peso(r.settled_interest_rebate)} future interest not charged` : ''}.</span>
           {r.settlement_payment_id && <Link to={`/payments/${r.settlement_payment_id}`} className="ml-auto text-xs font-medium underline">Settlement payment</Link>}
         </div>
       ))}
