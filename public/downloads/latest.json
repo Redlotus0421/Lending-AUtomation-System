@@ -1,10 +1,10 @@
 {
-  "versionCode": 16,
-  "versionName": "1.15",
-  "url": "/downloads/LendFlow-v1.15.apk",
-  "sha256": "468264519c53c612230abaeb0e62ed8cc6e6e21db93f7349b5cdaf6c75c0b421",
+  "versionCode": 17,
+  "versionName": "1.16",
+  "url": "/downloads/LendFlow-v1.16.apk",
+  "sha256": "a25752a77e403d09c16358586cde68f3639646706322d98d6a4a50e469f057e1",
   "size": 2733293,
   "minVersionCode": 1,
-  "notes": "• Faster agreements: photos are made smaller and sent together, and the button shows what is being done.\n• Faster signing: the next signature box appears as soon as a signature is saved.\n• The agreement stays on screen while the signed copy is being prepared; its first page shows sooner.",
-  "publishedAt": "2026-12-20T05:46:40.173Z"
+  "notes": "• Renewals now deduct the full settlement balance of the previous loan: remaining principal, outstanding interest, charges and penalties. Flat loans include all remaining interest; diminishing loans only interest due or earned so far.\n• You see each amount, the new loan amount and the cash to release. If the new loan is not enough, the shortfall is shown and the renewal cannot continue.\n• A renewal settlement is marked \"Renewal\" and is no longer counted as cash collected.\n• When you choose a borrower for a loan or cash advance, the list shows what they already have, like \"2 Regular Loans\" and \"1 CA\".",
+  "publishedAt": "2026-12-20T06:39:32.166Z"
 }

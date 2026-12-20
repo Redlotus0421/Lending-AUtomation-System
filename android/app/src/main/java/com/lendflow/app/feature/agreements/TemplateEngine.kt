@@ -121,8 +121,8 @@ fun renewalTermsText(d: Row): String {
     return "This loan renews the Borrower's previous loan${if (many) "s" else ""} $refs. The outstanding balance of " +
         "${money(r.n("total"))}, computed as of ${longDate(r.strOrNull("as_of"))}, is deducted from the net proceeds of this loan and applied as full " +
         "settlement of the previous loan${if (many) "s" else ""} on the release date. The net amount released to the Borrower " +
-        "is ${money(r.n("net_release"))}. If the release takes place on a later date, the balance is recomputed as of the release date under " +
-        "the Lender's early settlement rules and the net amount released is adjusted accordingly."
+        "is ${money(r.n("net_release"))}. If the release takes place on a later date, the balance is recomputed as of the release date " +
+        "from the unpaid principal, the interest then applicable, and any unpaid charges and penalties, and the net amount released is adjusted accordingly."
 }
 
 fun orgAddress(o: Row): String =

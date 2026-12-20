@@ -2,6 +2,17 @@ package com.lendflow.app.feature.loans.simplified
 
 // Port of src/features/loans/simplified/shared.tsx
 
+import com.lendflow.app.util.Tone
+import com.lendflow.app.ui.components.Pill
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.Arrangement
+import com.lendflow.app.data.strOrNull
+import com.lendflow.app.data.str
+import com.lendflow.app.data.objs
+import com.lendflow.app.data.obj
+import com.lendflow.app.data.num
+import com.lendflow.app.data.Row
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Column
@@ -76,5 +87,70 @@ fun NetReleaseTable(
             HorizontalDivider(color = LF.Border)
             Text(footnote, Modifier.fillMaxWidth().background(LF.Slate50).padding(horizontal = 16.dp, vertical = 8.dp), fontSize = 12.sp, color = LF.MutedForeground)
         }
+    }
+}
+
+/** Why this much interest: flat interest is settled in full, diminishing only as far as it is due or earned. */
+fun interestNote(basis: String?): String =
+    if (basis == "contract") "Flat: the interest is fixed for the whole loan, so all that is unpaid is included."
+    else "Diminishing: only interest due or earned up to today. Future interest is not charged."
+
+/** What is missing to settle the previous loan(s); zero when the renewal covers them. */
+fun renewalShortfall(preview: Row?): Double = if (preview?.obj("renewal") == null) 0.0 else (-preview.num("net_release")).coerceAtLeast(0.0)
+
+/** What a renewal deducts for the previous loan(s), and what is left for the borrower, or missing. */
+@Composable
+fun RenewalBreakdown(quote: Row, principal: Double, fees: Double, netRelease: Double) {
+    val loans = quote.objs("loans")
+    val bases = loans.map { it.strOrNull("interest_basis") }.distinct()
+    val total = quote.num("total")
+    val short = (-netRelease).coerceAtLeast(0.0)
+    val shape = RoundedCornerShape(12.dp)
+    @Composable fun Line(label: String, value: String, note: String? = null, bold: Boolean = false, minus: Boolean = false) {
+        Row(Modifier.fillMaxWidth().background(if (bold) LF.Slate50 else Color.White).padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.Top) {
+            Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                Text(label, fontSize = 14.sp, fontWeight = if (bold) FontWeight.SemiBold else FontWeight.Normal, color = if (bold) LF.Foreground else LF.MutedForeground)
+                if (note != null) Text(note, fontSize = 12.sp, color = LF.MutedForeground)
+            }
+            Text(value, fontSize = 14.sp, fontWeight = if (bold) FontWeight.SemiBold else FontWeight.Medium, color = if (minus) LF.Red600 else LF.Foreground, textAlign = TextAlign.End)
+        }
+        HorizontalDivider(color = LF.Border)
+    }
+    Column(Modifier.fillMaxWidth().clip(shape).border(1.dp, LF.Border, shape).background(Color.White)) {
+        Line("Remaining principal", peso(loans.sumOf { it.num("payoff_principal") }))
+        Line("Outstanding interest", peso(loans.sumOf { it.num("payoff_interest") }), note = if (bases.size == 1) interestNote(bases[0]) else null)
+        loans.sumOf { it.num("payoff_charges") }.let { if (it > 0) Line("Unpaid charges", peso(it)) }
+        loans.sumOf { it.num("payoff_penalties") }.let { if (it > 0) Line("Late penalties", peso(it)) }
+        Line("Total settlement balance" + if (loans.isNotEmpty()) " (${loans.joinToString(", ") { it.str("loan_number") }})" else "", peso(total), bold = true)
+        Line("New loan amount", peso(principal))
+        if (fees > 0) Line("Less: fees & charges deducted", "− ${peso(fees)}", minus = true)
+        Line("Less: settlement balance", "− ${peso(total)}", minus = true)
+        Row(Modifier.fillMaxWidth().background(if (short > 0) LF.Red600 else LF.Navy).padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(if (short > 0) "Shortfall" else "Net amount released", Modifier.weight(1f), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+            Text(peso(if (short > 0) short else netRelease), fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+        }
+        Text(
+            when {
+                short > 0 -> "The new loan does not cover the previous balance. ${if (fees > 0) "Increase the loan amount" else "Enter at least ${peso(principal + short)}"}, or record a payment on the previous loan first."
+                netRelease == 0.0 -> "The new loan covers the previous balance exactly. No cash is released."
+                else -> "The previous loan is settled in full when this loan is released."
+            },
+            Modifier.fillMaxWidth().background(if (short > 0) LF.Red50 else LF.Slate50).padding(horizontal = 16.dp, vertical = 8.dp),
+            fontSize = 12.sp, color = if (short > 0) LF.Red700 else LF.MutedForeground,
+        )
+    }
+}
+
+/** "2 Regular Loans" / "1 CA": what a borrower in a list already has running. Nothing when they have none. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun LoanCountPills(borrower: Row) {
+    val loans = borrower.objs("loans")
+    val ca = loans.count { it.str("loan_type") == "cash_advance" }
+    val regular = loans.size - ca
+    if (loans.isEmpty()) return
+    FlowRow(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (regular > 0) Pill("$regular Regular Loan${if (regular == 1) "" else "s"}", Tone.blue, dot = false)
+        if (ca > 0) Pill("$ca CA", Tone.amber, dot = false)
     }
 }

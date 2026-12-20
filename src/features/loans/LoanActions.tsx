@@ -70,6 +70,7 @@ export function ReleaseForm({ loan, onReleased, onCancel, hideAmount }: {
   const pendingRenewals = (renewals.data ?? []).filter((r) => r.new_loan_id === loan.id && r.status === 'pending')
   const estimate = pendingRenewals.reduce((t, r) => t + toNumber(r.quoted_amount), 0)
   const charges = toNumber(loan.total_charges) - toNumber(loan.financed_charges)
+  const short = Math.max(0, estimate - toNumber(loan.net_proceeds))
   const [date, setDate] = useState(todayManila())
   const [method, setMethod] = useState('cash')
   const [reference, setReference] = useState('')
@@ -87,7 +88,7 @@ export function ReleaseForm({ loan, onReleased, onCancel, hideAmount }: {
     <div className="space-y-4">
       {!hideAmount && <div className="rounded-xl bg-[#142B4A] p-4 text-white">
         <p className="text-xs uppercase tracking-wide text-white/60">Cash to give the borrower</p>
-        <p className="tabular text-3xl font-semibold">{peso(toNumber(loan.net_proceeds) - estimate)}</p>
+        <p className="tabular text-3xl font-semibold">{peso(Math.max(0, toNumber(loan.net_proceeds) - estimate))}</p>
         <p className="text-xs text-white/60">Loan amount {peso(loan.principal)}{charges > 0 ? ` less fees ${peso(charges)}` : ''}{estimate > 0 ? ` less previous balance ${peso(estimate)}` : ''}</p>
       </div>}
       {pendingRenewals.length > 0 && (
@@ -96,6 +97,7 @@ export function ReleaseForm({ loan, onReleased, onCancel, hideAmount }: {
           ({peso(estimate)}, quoted {fmtDate(pendingRenewals[0].quoted_as_of)}). The exact balance is computed again on the release date.
         </p>
       )}
+      {short > 0 && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700">This renewal is short by <b>{peso(short)}</b>. It cannot be released until the new loan covers the previous balance.</p>}
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label="Release date"><Input type="date" value={date} max={todayManila()} onChange={(e) => setDate(e.target.value)} className="h-11" /></Field>
         <Field label="How is it given?">
@@ -110,7 +112,7 @@ export function ReleaseForm({ loan, onReleased, onCancel, hideAmount }: {
       )}
       <div className="flex gap-2">
         {onCancel && <Button variant="outline" className="h-12" onClick={onCancel} disabled={m.isPending}>Cancel</Button>}
-        <Button className="h-12 flex-1 text-base" onClick={() => m.mutate()} disabled={m.isPending || !date || renewals.isLoading}>{m.isPending ? <Spinner /> : <Banknote />} Release the loan</Button>
+        <Button className="h-12 flex-1 text-base" onClick={() => m.mutate()} disabled={m.isPending || !date || renewals.isLoading || short > 0}>{m.isPending ? <Spinner /> : <Banknote />} Release the loan</Button>
       </div>
     </div>
   )

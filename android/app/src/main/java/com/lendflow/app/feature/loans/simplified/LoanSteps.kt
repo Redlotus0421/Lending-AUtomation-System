@@ -319,8 +319,8 @@ internal fun LoanStep(
                 when {
                     previewError != null -> ErrorBox(previewError)
                     preview != null -> Column(Modifier.alpha(if (fresh) 1f else 0.6f), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                        ComputationFigures(preview)
                         if (type == "renewal") RenewalTable(preview)
+                        ComputationFigures(preview)
                         val shape = RoundedCornerShape(8.dp)
                         Row(
                             Modifier.fillMaxWidth().clip(shape).border(1.dp, LF.Border, shape).clickable { scheduleOpen = !scheduleOpen }.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -338,20 +338,23 @@ internal fun LoanStep(
                 }
             }
             val canGenerate = auth.can("agreements.generate")
+            // a renewal must cover the previous balance
+            val short = if (type == "renewal") renewalShortfall(preview) else 0.0
             ActionBar {
                 Btn("Back", onBack, Modifier.height(48.dp), variant = BtnVariant.Outline, enabled = !busy, icon = Icons.AutoMirrored.Filled.ArrowBack)
                 Btn(
                     if (busy) s.progress.ifEmpty { "Preparing…" } else "Continue to agreement", onNext, Modifier.weight(1f).height(48.dp),
-                    enabled = fresh && preview != null && previewError == null && canGenerate, loading = busy, icon = Icons.Default.Draw,
+                    enabled = fresh && preview != null && previewError == null && canGenerate && short <= 0, loading = busy, icon = Icons.Default.Draw,
                 )
             }
             Text(
                 when {
+                    short > 0 -> "Short by ${peso(short)}. Increase the loan amount to continue."
                     !canGenerate -> "Your role cannot make agreements."
                     changed -> "Your changes are saved and a new agreement is made."
                     else -> "The loan is saved as a draft. Nothing is final until it is signed and released."
                 },
-                Modifier.padding(horizontal = 4.dp), fontSize = 12.sp, color = LF.MutedForeground,
+                Modifier.padding(horizontal = 4.dp), fontSize = 12.sp, color = if (short > 0) LF.Red700 else LF.MutedForeground,
             )
         },
     )
@@ -408,8 +411,8 @@ internal fun releaseRows(p: Row, addedLabel: String): List<Pair<String, String>>
     return buildList {
         add("Processing fee" to (if (fee > 0) "${peso(fee)} ($how)" else "None"))
         if (other > 0.005) add("Other charges" to "${peso(other)} ($how)")
-        if (renewal > 0.005) add("Less: renewed loan balance" to "−${peso(renewal)}")
-        add("Net amount released" to peso(p.num("net_release")))
+        // a renewal has its own table: settlement balance, what is released, or the shortfall
+        if (renewal <= 0.005) add("Net amount released" to peso(p.num("net_release")))
     }
 }
 
@@ -499,13 +502,6 @@ internal fun daysFromToday(iso: String): Long? = try {
 @Composable
 internal fun RenewalTable(p: Row) {
     val s = p.obj("summary")
-    val deducted = if (s.str("charges_treatment") == "deducted") s.num("total_charges") else 0.0
-    val loans = p.obj("renewal").objs("loans")
-    val deduction = p.num("renewal_deduction")
-    NetReleaseTable(
-        principal = s.num("principal"), deductedCharges = deducted, previousBalance = deduction,
-        previousLabel = "Less: renewed loan balance${if (loans.isNotEmpty()) " (${loans.joinToString(", ") { it.str("loan_number") }})" else ""}",
-        netRelease = p.num("net_release"),
-        footnote = if (deduction > 0) "Amount deducted: ${peso(deduction)}. The previous loan is settled in full when this loan is released." else "No outstanding balance — nothing is deducted.",
-    )
+    val quote = p.obj("renewal") ?: return
+    RenewalBreakdown(quote, s.num("principal"), if (s.str("charges_treatment") == "deducted") s.num("total_charges") else 0.0, p.num("net_release"))
 }

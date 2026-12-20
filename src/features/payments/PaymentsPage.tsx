@@ -108,7 +108,7 @@ export default function PaymentsPage() {
       ),
     },
     { key: 'method', header: 'Method', cell: (p) => <span>{titleCase(p.method)}{p.reference_no && <span className="block text-xs text-muted-foreground">{p.reference_no}</span>}</span>, mobile: 'meta' },
-    { key: 'type', header: 'Type', cell: (p) => (p.payment_type === 'settlement' ? <Pill tone="teal">Settlement</Pill> : <span className="text-muted-foreground">Regular</span>), mobile: false },
+    { key: 'type', header: 'Type', cell: (p) => (p.method === 'renewal' ? <Pill tone="blue">Renewal</Pill> : p.payment_type === 'settlement' ? <Pill tone="teal">Settlement</Pill> : <span className="text-muted-foreground">Regular</span>), mobile: false },
     { key: 'by', header: 'Received by', cell: (p) => p.receiver?.full_name ?? '—', mobile: false, className: 'hidden xl:table-cell' },
     { key: 'status', header: 'Status', cell: (p) => (p.status === 'reversed' ? <Pill tone="red">Reversed</Pill> : <Pill tone="green">Posted</Pill>), mobile: 'meta' },
     {
@@ -118,7 +118,7 @@ export default function PaymentsPage() {
   ]
 
   const visible = list.data?.rows ?? []
-  const visibleTotal = visible.filter((p) => p.status === 'posted').reduce((a, p) => a + toNumber(p.amount), 0)
+  const visibleTotal = visible.filter((p) => p.status === 'posted' && p.method !== 'renewal').reduce((a, p) => a + toNumber(p.amount), 0)
 
   return (
     <div className="space-y-5">
@@ -200,7 +200,7 @@ export default function PaymentsPage() {
             />
             {visible.length > 0 && (
               <div className="mt-3 flex items-center justify-between rounded-lg bg-slate-50 px-3 py-2 text-sm">
-                <span className="text-muted-foreground">Posted on this page</span>
+                <span className="text-muted-foreground">Collected on this page (renewals not counted)</span>
                 <span className="tabular font-semibold">{peso(visibleTotal)}</span>
               </div>
             )}

@@ -391,7 +391,7 @@ function RepaymentSection({ value }: { value: Settings['repayment'] }) {
           ))}
         </ol>
       </Panel>
-      <Panel title="Early settlement" description="Unearned future interest is never charged automatically.">
+      <Panel title="Early settlement" description="For a loan paid off early in cash, and for renewing a diminishing loan. Renewing a flat loan settles all of its remaining interest.">
         <div className="space-y-2">
           {SETTLEMENT_RULES.map((r) => (
             <label key={r.value} className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3 ${v.early_settlement_rule === r.value ? 'border-blue-500 bg-blue-50/50' : ''}`}>
@@ -747,7 +747,7 @@ function SimplifiedSection({ value, settings }: { value: Settings['simplified'];
           )}
           <div className="flex gap-2 rounded-lg bg-blue-50 p-3 text-xs text-blue-900">
             <Info className="mt-0.5 size-4 shrink-0" />
-            Renewals deduct the borrower's outstanding balance (early-settlement payoff, Repayment tab) from the new loan and settle the previous loan in full when the new loan is released.
+            Renewals deduct the borrower's settlement balance (principal, interest, charges and penalties) from the new loan and settle the previous loan in full when the new loan is released.
           </div>
         </div>
         <SaveBar saving={saving} onSave={onSave} />

@@ -164,7 +164,7 @@ fun PaymentsScreen() {
             }
         },
         Col("Type", 1.1f, mobile = CellRole.Hidden) { p ->
-            if (p.str("payment_type") == "settlement") Pill("Settlement", Tone.teal) else CellText("Regular", muted = true)
+            if (p.str("method") == "renewal") Pill("Renewal", Tone.blue) else if (p.str("payment_type") == "settlement") Pill("Settlement", Tone.teal) else CellText("Regular", muted = true)
         },
         Col("Received by", 0.9f, mobile = CellRole.Hidden) { p -> CellText(p.obj("receiver").strOrNull("full_name") ?: "—") },
         Col("Status", 0.8f, mobile = CellRole.Meta) { p -> PostedPill(p.str("status")) },
@@ -176,7 +176,7 @@ fun PaymentsScreen() {
     )
 
     val visible = list.data?.rows.orEmpty()
-    val visibleTotal = visible.filter { it.str("status") == "posted" }.sumOf { it.num("amount") }
+    val visibleTotal = visible.filter { it.str("status") == "posted" && it.str("method") != "renewal" }.sumOf { it.num("amount") }
 
     Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
         PageHeader(
@@ -263,7 +263,7 @@ fun PaymentsScreen() {
                         )
                     },
                 )
-                if (visible.isNotEmpty()) TotalBar("Posted on this page", peso(visibleTotal))
+                if (visible.isNotEmpty()) TotalBar("Collected on this page (renewals not counted)", peso(visibleTotal))
                 Pagination(page, PAGE_SIZE, list.data?.count ?: 0, { page = it })
             }
         }

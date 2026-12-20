@@ -43,6 +43,8 @@ export type SimplifiedLoanResult = {
   approved: boolean
   transaction_type: LoanTransaction
   renewal_deduction: Money
+  /** what renewal_deduction is made of (charges include late penalties) */
+  settlement?: { principal: Money | null; interest: Money | null; charges: Money | null; total: Money } | null
   net_release: Money
   net_proceeds: Money
   borrower_id?: string

@@ -27,7 +27,8 @@ export async function renderReceiptPdf(r: Record<string, any>, opts: { isVoid: b
   if (c.tin) { y -= 9; w.textRight(`TIN ${c.tin}`, right, y, w.fonts.sans, 7, COLORS.muted) }
 
   y -= 26
-  w.text('PAYMENT RECEIPT', w.margin.left, y, { font: w.fonts.sansBold, size: 15, color: COLORS.text })
+  const renewal = r.method === 'renewal' // settled from a new loan's proceeds: no cash was received
+  w.text(renewal ? 'RENEWAL SETTLEMENT' : 'PAYMENT RECEIPT', w.margin.left, y, { font: w.fonts.sansBold, size: 15, color: COLORS.text })
   w.textRight(`No. ${r.receipt_number}`, right, y, w.fonts.sansBold, 10, COLORS.red)
   y -= 14
   w.text(`Issued ${dateTimeManila(r.issued_at)}`, w.margin.left, y, { font: w.fonts.sans, size: 7.5, color: COLORS.muted })
@@ -48,11 +49,11 @@ export async function renderReceiptPdf(r: Record<string, any>, opts: { isVoid: b
   if (r.reference_no) row('Transaction reference', r.reference_no)
   const inst = (r.installments ?? []) as { installment_no: number }[]
   if (inst.length) row('Installment(s)', inst.map((i) => `#${i.installment_no}`).join(', '))
-  if (r.payment_type === 'settlement') row('Payment type', 'Early full settlement', true)
+  if (r.payment_type === 'settlement') row('Payment type', renewal ? 'Settled by renewal (no cash received)' : 'Early full settlement', true)
 
   y -= 4
   w.page.drawRectangle({ x: w.margin.left, y: y - 26, width: right - w.margin.left, height: 34, color: COLORS.shade })
-  w.text('AMOUNT RECEIVED', w.margin.left + 10, y - 13, { font: w.fonts.sansBold, size: 9, color: COLORS.navy })
+  w.text(renewal ? 'AMOUNT SETTLED' : 'AMOUNT RECEIVED', w.margin.left + 10, y - 13, { font: w.fonts.sansBold, size: 9, color: COLORS.navy })
   w.textRight(money(r.amount), right - 10, y - 14, w.fonts.sansBold, 15, COLORS.text)
   y -= 48
 

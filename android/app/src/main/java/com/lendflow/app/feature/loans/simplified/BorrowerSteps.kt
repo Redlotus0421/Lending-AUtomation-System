@@ -451,6 +451,7 @@ internal fun SearchStep(selected: String?, onBack: () -> Unit, locked: Boolean =
                                     "${b.str("borrower_code")} · ${phMobile(b.strOrNull("mobile_number"))}${b.strOrNull("employer_name")?.let { " · $it" } ?: ""}",
                                     fontSize = 12.sp, color = LF.MutedForeground, maxLines = 1, overflow = TextOverflow.Ellipsis,
                                 )
+                                LoanCountPills(b)
                             }
                             Icon(Icons.AutoMirrored.Filled.ArrowForward, null, Modifier.size(16.dp), tint = LF.MutedForeground)
                         }
@@ -567,24 +568,30 @@ internal fun BalanceStep(
                                         KV("Released", fmtDate(l.strOrNull("release_date"))),
                                         KV("Maturity", fmtDate(l.strOrNull("maturity_date"))),
                                         KV("Installment", peso(l.num("installment_amount"))),
+                                        KV("Already paid", peso(l.num("total_paid"))),
                                         KV("Remaining on contract", peso(l.num("contract_balance"))),
-                                        KV("Unearned interest rebated", peso(l.num("interest_rebate"))),
+                                        KV("Future interest not charged", peso(l.num("interest_rebate")), hidden = l.num("interest_rebate") <= 0),
                                     ),
                                     columns = 3, modifier = Modifier.padding(top = 12.dp),
                                 )
-                                Row(
+                                Column(
                                     Modifier.padding(top = 12.dp).fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(LF.Amber50).padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
                                 ) {
-                                    Text("Remaining outstanding balance (payoff today)", Modifier.weight(1f), fontSize = 14.sp, fontWeight = FontWeight.Medium, color = Color(0xFF451A03))
-                                    Text(peso(l.num("payoff")), fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF451A03))
+                                    val dark = Color(0xFF451A03)
+                                    @Composable fun Line(label: String, key: String, bold: Boolean = false) = Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                        val w = if (bold) FontWeight.SemiBold else FontWeight.Normal
+                                        Text(label, Modifier.weight(1f), fontSize = 14.sp, fontWeight = w, color = dark)
+                                        Text(peso(l.num(key)), fontSize = if (bold) 18.sp else 14.sp, fontWeight = w, color = dark)
+                                    }
+                                    Line("Remaining principal", "payoff_principal")
+                                    Line("Outstanding interest", "payoff_interest")
+                                    if (l.num("payoff_charges") > 0) Line("Unpaid charges", "payoff_charges")
+                                    if (l.num("payoff_penalties") > 0) Line("Late penalties", "payoff_penalties")
+                                    HorizontalDivider(color = LF.Amber200)
+                                    Line("Settlement balance if renewed today", "payoff", bold = true)
                                 }
-                                Text(
-                                    "Principal ${peso(l.num("payoff_principal"))} · interest earned ${peso(l.num("payoff_interest"))}" +
-                                        (if (l.num("payoff_charges") > 0) " · charges ${peso(l.num("payoff_charges"))}" else "") +
-                                        (if (l.num("payoff_penalties") > 0) " · penalties ${peso(l.num("payoff_penalties"))}" else ""),
-                                    Modifier.padding(top = 6.dp), fontSize = 11.sp, color = LF.MutedForeground,
-                                )
+                                Text(interestNote(l.strOrNull("interest_basis")), Modifier.padding(top = 6.dp), fontSize = 11.sp, color = LF.MutedForeground)
                             }
                         }
                     }
@@ -654,7 +661,7 @@ internal fun BalanceStep(
                         }
                         if (selected.isNotEmpty()) {
                             Text(
-                                "The payoff follows your early-settlement rule (${data.str("settlement_rule").replaceFirst("_", " ")}). It is recomputed on the release date, when the renewed loan is settled in full.",
+                                "The new loan must be at least this amount. The balance is computed again on the release date, when the renewed loan is settled in full.",
                                 fontSize = 12.sp, color = LF.MutedForeground,
                             )
                         }

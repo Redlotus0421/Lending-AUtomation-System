@@ -105,8 +105,8 @@ export function renewalTermsText(d: RenderData): string {
   return `This loan renews the Borrower's previous loan${r.loans.length > 1 ? 's' : ''} ${refs}. The outstanding balance of ` +
     `${money(r.total)}, computed as of ${longDate(r.as_of)}, is deducted from the net proceeds of this loan and applied as full ` +
     `settlement of the previous loan${r.loans.length > 1 ? 's' : ''} on the release date. The net amount released to the Borrower ` +
-    `is ${money(r.net_release)}. If the release takes place on a later date, the balance is recomputed as of the release date under ` +
-    "the Lender's early settlement rules and the net amount released is adjusted accordingly."
+    `is ${money(r.net_release)}. If the release takes place on a later date, the balance is recomputed as of the release date ` +
+    'from the unpaid principal, the interest then applicable, and any unpaid charges and penalties, and the net amount released is adjusted accordingly.'
 }
 
 /**

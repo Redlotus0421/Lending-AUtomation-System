@@ -13,6 +13,8 @@ export type PaperWidth = 58 | 80
 export type ReceiptLoan = { label: string; loanNo: string; amount: number; remaining: number; isVoid: boolean }
 
 export type ReceiptModel = {
+  /** settled from the proceeds of a renewal loan: no cash changed hands */
+  renewal?: boolean
   company: { name: string; address: string | null; phone: string | null; tin: string | null }
   receiptNo: string
   paymentNo: string
@@ -69,6 +71,7 @@ export function buildReceiptModel(d: Record<string, any>, opts: { isVoid?: boole
     remaining: toNumber(d.remaining_balance),
     receivedBy: d.collector_name || d.recorded_by || null,
     isVoid,
+    renewal: d.method === 'renewal',
   }
 }
 
@@ -146,11 +149,11 @@ export function paymentSlip(m: ReceiptModel): Slip {
     breakdown.push(text(l.label, true))
     if (l.loanNo) breakdown.push(text(l.loanNo))
     if (l.isVoid) breakdown.push(text('VOID - payment reversed'))
-    else breakdown.push(pair(m.atm ? 'Payment Deducted' : 'Amount Paid', peso(l.amount)), pair('Outstanding Balance', peso(l.remaining)))
+    else breakdown.push(pair(m.renewal ? 'Amount Settled' : m.atm ? 'Payment Deducted' : 'Amount Paid', peso(l.amount)), pair('Outstanding Balance', peso(l.remaining)))
   })
   return {
     docNo: m.receiptNo,
-    title: 'PAYMENT RECEIPT',
+    title: m.renewal ? 'RENEWAL SETTLEMENT' : 'PAYMENT RECEIPT',
     company: m.company,
     isVoid: m.isVoid,
     fields: [
@@ -167,12 +170,13 @@ export function paymentSlip(m: ReceiptModel): Slip {
         rows: m.atm
           ? [pair('ATM Withdrawal', peso(m.atm.withdrawal)), pair('Loan Payment Deduction', minus(m.atm.payment)),
             pair('Cash Returned to Borrower', peso(m.atm.cashReturned), { bold: true, large: true })]
+          : m.renewal ? [pair('Settled by Renewal', peso(m.amount), { bold: true, large: true }), text('No cash was received.')]
           : [pair('Amount Paid', peso(m.amount), { bold: true, large: true })],
       },
       { heading: 'LOAN PAYMENT BREAKDOWN', rows: breakdown },
       { rows: [pair('Total Loan Payment', peso(m.amount)), pair('Total Outstanding Balance', peso(m.remaining))] },
     ],
-    signoff: m.receivedBy ? [{ label: 'Received by', name: m.receivedBy }] : [],
+    signoff: m.receivedBy ? [{ label: m.renewal ? 'Recorded by' : 'Received by', name: m.receivedBy }] : [],
   }
 }
 

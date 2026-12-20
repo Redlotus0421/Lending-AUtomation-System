@@ -23,6 +23,7 @@ type Dashboard = {
     remaining_receivables: number; interest_expected_remaining: number; interest_expected_contract: number
   }
   collections: { total: number; principal: number; interest: number; charges: number; penalties: number; count: number }
+  renewals_settled?: { total: number; count: number }
   interest_accrued: number
   overdue: { amount: number; loans: number; installments: number }
   operational: {
@@ -142,7 +143,7 @@ export default function DashboardPage() {
 
           <CardGroup title="Money in and out" note={periodLabel} className="grid-cols-2 lg:grid-cols-[1fr_1fr_2fr]">
             <StatCard label="Collected" value={peso(d.collections.total)} icon={<Wallet />} tone="green"
-              hint={`${d.collections.count} payment${d.collections.count === 1 ? '' : 's'}`}
+              hint={`${d.collections.count} payment${d.collections.count === 1 ? '' : 's'}${d.renewals_settled?.count ? ` · plus ${peso(d.renewals_settled.total)} settled by renewal, no cash` : ''}`}
               onClick={can('payments.view') ? () => navigate('/payments') : undefined} />
             <StatCard label="Released" value={peso(d.financial.capital_released)} icon={<HandCoins />} tone="blue"
               hint={<>{peso(d.financial.capital_released_all_time, { compact: true })} all time{d.financial.migrated_loans ? ` · excludes ${d.financial.migrated_loans} migrated` : ''}</>} />

@@ -135,7 +135,7 @@ fun RenewalPanel(loan: Row) {
                     router.go("/loans/${r.str("new_loan_id")}")
                 }) { append(r.objOrFirst("new_loan").str("loan_number")) }
                 append(" on ${fmtDate(r.strOrNull("settled_as_of"))} — ${peso(r.num("settled_amount"))} offset against its proceeds")
-                if (r.num("settled_interest_rebate") > 0) append(", ${peso(r.num("settled_interest_rebate"))} unearned interest rebated")
+                if (r.num("settled_interest_rebate") > 0) append(", ${peso(r.num("settled_interest_rebate"))} future interest not charged")
                 append(".")
             }
             val shape = RoundedCornerShape(12.dp)

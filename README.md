@@ -129,6 +129,11 @@ Business logic is **not** in React components:
 - **Waiting time:** `agreement-sign` answers once a signature is committed and rebuilds the PDF after the response
   (`afterResponse`, retried; the next signature also repairs it). Only the last signature waits for the sealed PDF. The apps
   wake the Edge Functions when the loan form opens (empty OPTIONS request) and shrink photos over 500 KB to 2000 px before upload.
+- **Renewal settlement balance:** `lf_settlement_quote(loan, date, p_renewal => true)`. Flat loans settle all unpaid contract
+  interest (it is fixed for the whole loan); diminishing loans settle interest due or earned per the early-settlement rule. Principal,
+  charges and penalties are always included. `lf_check_renewal_covers` refuses a shortfall when the renewal is saved, confirmed and
+  released. The settlement is posted at release with method `renewal` and ledger type `renewal_settlement`, and the collection totals
+  and cash reports leave it out. A loan paid off early in cash still follows the early-settlement rule.
 - **Payment shorter than the cutoff:** when the ATM withdrawal is less than what is due, the apps deduct all of it (oldest due
   date first across the ticked loans, `shortfall.ts` / `Shortfall.kt`). The rest stays on its installment, and the penalty
   engine charges it per the loan's late-payment terms after the grace days (`lf_penalty_increment`, on the unpaid amount only).
