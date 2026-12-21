@@ -3,6 +3,10 @@
 Each section is shown in the in-app update prompt (scripts/publish-android.mjs reads the section
 matching versionName in app/build.gradle.kts). Keep it short and in plain language.
 
+## 1.20
+• Fixed: printing to a Bluetooth printer that shows "Connected" but printed nothing. Each print now uses a fresh connection to the printer, like before, while the printer still connects by itself.
+• New "Test print" in the print card prints a short test slip.
+
 ## 1.19
 • Print anything — receipts, agreements, payment records and reports: a print card lets you choose Print via Bluetooth or Print / Save as PDF.
 • Your Bluetooth printer is remembered and connects by itself: when the app opens, when the printer is turned off and on again, and after the phone or tablet restarts. The print card shows whether it is connected.
