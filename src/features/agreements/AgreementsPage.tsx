@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { toast } from 'sonner'
-import { Download, FileSignature, LayoutTemplate } from 'lucide-react'
+import { Download, Printer, FileSignature, LayoutTemplate } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import {
@@ -14,6 +14,7 @@ import { errorMessage } from '@/lib/errors'
 import { openInNewTab } from '@/lib/open'
 import { fmtDateTime } from '@/lib/format'
 import { labelOf } from '@/lib/loanLabel'
+import { openPrint } from '@/features/printing/PrintDialog'
 
 const TABS = [
   { value: 'all', label: 'All' },
@@ -75,7 +76,10 @@ export default function AgreementsPage() {
                 { key: 'signed', header: 'Fully signed', cell: (a) => a.fully_signed_at ? <span className="text-xs">{fmtDateTime(a.fully_signed_at)}</span> : <span className="text-muted-foreground">—</span> },
                 { key: 's', header: 'Status', cell: (a) => <AgreementStatusBadge status={a.status} />, mobile: 'value' },
                 { key: 'dl', header: '', align: 'right', cell: (a) => (a.signed_pdf_path || a.current_pdf_path) ? (
-                  <Button size="sm" variant="ghost" onClick={(e) => { e.stopPropagation(); void download(a) }}><Download /> PDF</Button>
+                  <span className="inline-flex gap-1">
+                    <Button size="sm" variant="ghost" onClick={(e) => { e.stopPropagation(); void download(a) }}><Download /> PDF</Button>
+                    <Button size="sm" variant="ghost" onClick={(e) => { e.stopPropagation(); const p = (a.signed_pdf_path ?? a.current_pdf_path)!; openPrint({ title: `Agreement ${a.agreement_number}`, pdf: () => agreementsService.pdfBytes(p) }) }}><Printer /> Print</Button>
+                  </span>
                 ) : null },
               ]}
             />

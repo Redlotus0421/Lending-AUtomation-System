@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { FolderUp,
   Archive, ArrowLeft, Ban, Briefcase, Eye, FileSignature, FileText, HandCoins, Lock, Mail, MapPin, MoreHorizontal, Pencil, Phone,
-  PauseCircle, PlayCircle, PlusCircle, RotateCcw, ShieldAlert, Trash2, Upload, UserPlus, Wallet,
+  PauseCircle, PlayCircle, PlusCircle, Printer, RotateCcw, ShieldAlert, Trash2, Upload, UserPlus, Wallet,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -30,6 +30,7 @@ import { openInNewTab } from '@/lib/open'
 import type { BorrowerDocument, Guarantor, LoanView } from '@/types/db'
 import { BorrowerAvatar, BorrowerStatusBadge, RiskBadge, useBorrowerFileUrl } from './shared'
 import { labelOf } from '@/lib/loanLabel'
+import { openPrint } from '@/features/printing/PrintDialog'
 
 
 function IdImage({ path, label }: { path: string | null; label: string }) {
@@ -408,9 +409,14 @@ function AgreementsTab({ borrowerId }: { borrowerId: string }) {
       cell: (a) => {
         const path = a.signed_pdf_path ?? a.current_pdf_path ?? a.unsigned_pdf_path
         return path ? (
-          <Button size="sm" variant="outline" onClick={(e) => { e.stopPropagation(); openInNewTab(() => agreementsService.pdfUrl(path)).catch((err) => toast.error(errorMessage(err))) }}>
-            <Eye /> {a.signed_pdf_path ? 'Signed PDF' : 'PDF'}
-          </Button>
+          <span className="inline-flex gap-2">
+            <Button size="sm" variant="outline" onClick={(e) => { e.stopPropagation(); openInNewTab(() => agreementsService.pdfUrl(path)).catch((err) => toast.error(errorMessage(err))) }}>
+              <Eye /> {a.signed_pdf_path ? 'Signed PDF' : 'PDF'}
+            </Button>
+            <Button size="sm" variant="outline" onClick={(e) => { e.stopPropagation(); openPrint({ title: `Agreement ${a.agreement_number}`, pdf: () => agreementsService.pdfBytes(path) }) }}>
+              <Printer /> Print
+            </Button>
+          </span>
         ) : null
       },
     },

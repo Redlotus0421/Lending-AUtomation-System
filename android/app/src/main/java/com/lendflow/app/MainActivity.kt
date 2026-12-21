@@ -1,5 +1,6 @@
 package com.lendflow.app
 
+import com.lendflow.app.feature.payments.receipt.PrintHost
 import android.content.Intent
 import android.os.Bundle
 import android.view.MotionEvent
@@ -72,6 +73,7 @@ class MainActivity : ComponentActivity() {
                     Root(signingToken, { signingToken = null }, pendingPath, { pendingPath = null })
                     // new versions are announced whenever the app is opened (also on the sign-in screen)
                     if (signingToken == null) UpdatePrompt()
+                    PrintHost()
                     Box(Modifier.align(Alignment.BottomCenter)) { ToastHost() }
                 }
             }

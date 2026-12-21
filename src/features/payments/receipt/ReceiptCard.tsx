@@ -1,23 +1,18 @@
 // Receipt preview with Print receipt / Close. The ONE receipt of the app: shown right after a payment is
 // posted, and for every reprint (Records, the payment's page, a loan's payment history). It only reads
 // the stored receipt, so printing any number of times never creates a payment or a receipt.
-import { useMemo, useState } from 'react'
+import { useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { toast } from 'sonner'
-import { Bluetooth, ChevronDown, Printer, RefreshCw } from 'lucide-react'
+import { Printer } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import {
-  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu'
 import { ErrorState, Spinner } from '@/components/common'
 import { loansService } from '@/services/loans'
 import { paymentsService } from '@/services/payments'
-import { errorMessage } from '@/lib/errors'
 import { cn } from '@/lib/utils'
-import { buildCollectionReceiptModel, buildReceiptModel, paymentSlip, releaseSlip, type PaperWidth, type Slip } from './model'
+import { buildCollectionReceiptModel, buildReceiptModel, paymentSlip, releaseSlip, type Slip } from './model'
 import { receiptBodyHtml, RECEIPT_CSS } from './html'
-import { bluetoothSupported, connectedPrinterName, printReceipt, printReceiptBluetooth, savedPaper, savePaper } from './print'
+import { openPrint, usePaper } from '@/features/printing/PrintDialog'
 
 /** The slip of a payment's receipt; a payment collected with the borrower's other loans gets the one receipt for all of them. */
 export function usePaymentSlip(paymentId: string) {
@@ -78,29 +73,7 @@ function SlipCard({ slip: model, loading, error, onRetry, onClose, className, em
   className?: string
   empty: string
 }) {
-  const [paper, setPaper] = useState<PaperWidth>(savedPaper)
-  const [btBusy, setBtBusy] = useState(false)
-  const bt = bluetoothSupported()
-
-  const choosePaper = (w: PaperWidth) => { setPaper(w); savePaper(w) }
-  const systemPrint = () => {
-    if (!model) return
-    try { printReceipt(model, paper) } catch (e) { toast.error(errorMessage(e)) }
-  }
-  const bluetoothPrint = async (choose: boolean) => {
-    if (!model) return
-    setBtBusy(true)
-    try {
-      const name = await printReceiptBluetooth(model, paper, choose)
-      toast.success(`Sent to ${name}`)
-    } catch (e) {
-      // closing the device picker is not an error
-      if ((e as { name?: string })?.name !== 'NotFoundError') toast.error(errorMessage(e, 'The receipt could not be printed'))
-    } finally {
-      setBtBusy(false)
-    }
-  }
-  const connected = connectedPrinterName()
+  const [paper, choosePaper] = usePaper()
 
   return (
     <div className={cn('space-y-4', className)}>
@@ -130,32 +103,11 @@ function SlipCard({ slip: model, loading, error, onRetry, onClose, className, em
 
       <div className={cn('grid gap-2', onClose && 'grid-cols-2')}>
         {onClose && <Button variant="outline" className="h-12 text-base" onClick={onClose}>Close</Button>}
-        {bt ? (
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button className="h-12 text-base" disabled={!model || btBusy}>
-                {btBusy ? <Spinner /> : <Printer />} Print receipt <ChevronDown className="opacity-70" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-64">
-              <DropdownMenuLabel className="text-xs text-muted-foreground">Print to</DropdownMenuLabel>
-              <DropdownMenuItem onClick={() => void bluetoothPrint(false)}>
-                <Bluetooth /> {connected ? connected : 'Bluetooth thermal printer'}
-              </DropdownMenuItem>
-              {connected && <DropdownMenuItem onClick={() => void bluetoothPrint(true)}><RefreshCw /> Choose another printer</DropdownMenuItem>}
-              <DropdownMenuSeparator />
-              <DropdownMenuItem onClick={systemPrint}><Printer /> System print dialog</DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        ) : (
-          <Button className="h-12 text-base" disabled={!model} onClick={systemPrint}><Printer /> Print receipt</Button>
-        )}
+        {/* the print popup: Bluetooth printer (connected automatically) or Print / Save as PDF */}
+        <Button className="h-12 text-base" disabled={!model} onClick={() => model && openPrint({ title: `Receipt ${model.docNo}`.trim(), receipt: model })}>
+          <Printer /> Print receipt
+        </Button>
       </div>
-      {!bt && (
-        <p className="text-center text-[11px] text-muted-foreground">
-          Prints through your device's print dialog (AirPrint or a thermal-printer app). Direct Bluetooth printing works in Chrome on Android, Windows and Mac.
-        </p>
-      )}
     </div>
   )
 }

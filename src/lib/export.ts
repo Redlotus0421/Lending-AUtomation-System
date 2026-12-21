@@ -202,14 +202,25 @@ export async function exportXlsx(filename: string, sheetName: string, columns: E
 // ---------------------------------------------------------------------------
 export type PdfSection = { title?: string; columns: ExportColumn[]; rows: ExportRow[]; totals?: ExportTotals; note?: string }
 
-export async function exportPdfReport(filename: string, opts: {
+export type PdfReportOptions = {
   title: string
   subtitle?: string
   organization?: string
   sections: PdfSection[]
   orientation?: 'portrait' | 'landscape'
   footerNote?: string
-}) {
+}
+
+export async function exportPdfReport(filename: string, opts: PdfReportOptions) {
+  ;(await buildPdfReport(opts)).save(ensureExt(`${filename}-${stamp()}`, 'pdf'))
+}
+
+/** The same report as PDF bytes (for the print popup: print as PDF or on a Bluetooth printer). */
+export async function pdfReportBytes(opts: PdfReportOptions): Promise<Uint8Array> {
+  return new Uint8Array((await buildPdfReport(opts)).output('arraybuffer'))
+}
+
+async function buildPdfReport(opts: PdfReportOptions) {
   const [{ jsPDF }, { autoTable }] = await Promise.all([import('jspdf'), import('jspdf-autotable')])
   const orientation = opts.orientation ?? (Math.max(...opts.sections.map((s) => s.columns.length)) > 6 ? 'landscape' : 'portrait')
   const doc = new jsPDF({ orientation, unit: 'pt', format: 'a4' })
@@ -290,7 +301,7 @@ export async function exportPdfReport(filename: string, opts: {
     const label = `Page ${i} of ${pages}`
     doc.text(label, pageW - margin - doc.getTextWidth(label), h - 20)
   }
-  doc.save(ensureExt(`${filename}-${stamp()}`, 'pdf'))
+  return doc
 }
 
 export async function exportPdfTable(filename: string, opts: {

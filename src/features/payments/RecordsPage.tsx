@@ -14,13 +14,14 @@ import { useAuth } from '@/features/auth/AuthProvider'
 import { BorrowerAvatar } from '@/features/borrowers/shared'
 import { ExportMenu } from '@/features/reports/shared'
 import { recordsService, type RecordPayment } from '@/services/records'
-import { exportCsv, exportPdfTable, printElement, type ExportColumn } from '@/lib/export'
+import { exportCsv, exportPdfTable, pdfReportBytes, type ExportColumn } from '@/lib/export'
 import { FREQUENCY_LABEL, fmtDate, peso, phMobile, todayManila, toNumber } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import type { Borrower, LoanView } from '@/types/db'
 import { buildRecordRows, RECORD_STATUS, type RecordRow } from './records'
 import { ReceiptCard } from './receipt/ReceiptCard'
 import { labelOf } from '@/lib/loanLabel'
+import { openPrint } from '@/features/printing/PrintDialog'
 
 const EXPORT_COLUMNS: ExportColumn[] = [
   { key: 'no', label: '#', type: 'number' },
@@ -249,7 +250,7 @@ function LoanRecord({ loan, borrowerName }: { loan: LoanView; borrowerName: stri
             <ExportMenu disabled={loading || !rows.length}
               onCsv={() => exportCsv(fileBase, EXPORT_COLUMNS, exportRows)}
               onPdf={() => exportPdfTable(fileBase, { title: 'Payment record', subtitle, organization: organization?.legal_name || organization?.name, columns: EXPORT_COLUMNS, rows: exportRows, orientation: 'landscape' })}
-              onPrint={() => printElement(printRef.current, `Payment record ${loan.loan_number}`)} />
+              onPrint={() => openPrint({ title: `Payment record ${loan.loan_number}`, pdf: () => pdfReportBytes({ title: 'Payment record', subtitle, organization: organization?.legal_name || organization?.name, sections: [{ columns: EXPORT_COLUMNS, rows: exportRows }], orientation: 'landscape' }) })} />
           </div>
         }>
         <div ref={printRef}>

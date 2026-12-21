@@ -164,6 +164,14 @@ Business logic is **not** in React components:
   `borrower_identities`; the ATM sides are documents `atm_card` and `atm_card_back`.
 - **Signing:** every signature pad has an Expand button that opens a full-screen signing area (Clear, Save, Back); Save
   and Back both carry the signature back to the pad (Back with nothing drawn leaves the pad as it was).
+- **Printing:** every Print button (receipts, agreements, payment records, reports) opens one print popup
+  (`features/printing/PrintDialog.tsx`, `PrintDialog.kt`) with Print via Bluetooth and Print / Save as PDF. Receipts go
+  to thermal printers as ESC/POS text; full documents are rendered page by page, cropped to their content, fitted to
+  the roll width (384 dots on 58 mm, 576 on 80 mm) and sent as ESC/POS raster images. Android keeps the registered
+  printer connected (`PrinterHub`: connects when the app opens, reconnects on Bluetooth on/off, link loss and printer
+  power-on, retries while the app is in front; with no printer registered, the only paired printer is taken). The web
+  remembers the printer and reconnects through `navigator.bluetooth.getDevices()` where the browser offers it;
+  elsewhere the printer is chosen once per visit.
 - **Amendments:** a signed agreement can never be overwritten; rescheduling creates an amendment snapshot and a new
   agreement version with its own signing process.
 

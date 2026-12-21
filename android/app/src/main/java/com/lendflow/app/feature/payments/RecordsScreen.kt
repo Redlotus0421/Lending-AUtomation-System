@@ -1,5 +1,7 @@
 package com.lendflow.app.feature.payments
 
+import com.lendflow.app.feature.payments.receipt.Printing
+import com.lendflow.app.feature.payments.receipt.PrintJob
 import com.lendflow.app.util.labelWithNumber
 import com.lendflow.app.util.labelOf
 import androidx.compose.foundation.background
@@ -325,8 +327,9 @@ private fun LoanRecord(loan: Row, borrowerName: String) {
                     onCsv = { exportCsv(ctx, fileBase, EXPORT_COLUMNS, exportRows) },
                     onPdf = { exportPdfTable(ctx, fileBase, "Payment record", EXPORT_COLUMNS, exportRows, subtitle = subtitle, organization = org, landscape = true) },
                     onPrint = {
-                        val bytes = pdfReportBytes("Payment record", listOf(PdfSection(EXPORT_COLUMNS, exportRows)), subtitle, org, landscape = true)
-                        printPdf(ctx, "Payment record ${loan.str("loan_number")}", bytes)
+                        Printing.open(PrintJob.Pdf("Payment record ${loan.str("loan_number")}", load = {
+                            pdfReportBytes("Payment record", listOf(PdfSection(EXPORT_COLUMNS, exportRows)), subtitle, org, landscape = true)
+                        }))
                     },
                 )
             },

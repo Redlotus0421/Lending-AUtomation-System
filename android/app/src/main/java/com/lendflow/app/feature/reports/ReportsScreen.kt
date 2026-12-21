@@ -1,5 +1,7 @@
 package com.lendflow.app.feature.reports
 
+import com.lendflow.app.feature.payments.receipt.Printing
+import com.lendflow.app.feature.payments.receipt.PrintJob
 import androidx.compose.material.icons.filled.DriveFolderUpload
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -190,8 +192,9 @@ fun ReportsScreen() {
                     onXlsx = { exportXlsx(context, fileBase, def.label, columns, rows, totals) },
                     onCsv = { exportCsv(context, fileBase, columns, rows, totals) },
                     onPrint = {
-                        val bytes = pdfReportBytes(def.label, listOf(PdfSection(columns, rows, totals = totals, note = def.description)), subtitle, orgName)
-                        withContext(Dispatchers.Main) { printPdf(context, def.label, bytes) }
+                        Printing.open(PrintJob.Pdf(def.label, load = {
+                            pdfReportBytes(def.label, listOf(PdfSection(columns, rows, totals = totals, note = def.description)), subtitle, orgName)
+                        }))
                     },
                 )
             },

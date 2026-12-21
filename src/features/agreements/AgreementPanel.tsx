@@ -22,6 +22,7 @@ import { errorMessage } from '@/lib/errors'
 import { fmtDateTime, phMobile, SIGNER_LABEL, timeAgo } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import type { Agreement, LoanView, SigningSession } from '@/types/db'
+import { openPrint } from '@/features/printing/PrintDialog'
 
 const OPEN = ['pending_signatures', 'partially_signed']
 
@@ -265,7 +266,7 @@ function AgreementDetail({ agreement: a, loan, isCurrent, onChanged }: { agreeme
             {a.unsigned_pdf_path && <DownloadButton path={a.unsigned_pdf_path} name={`${a.agreement_number}-unsigned.pdf`} label="Unsigned" icon={<FileText />} />}
             {a.signed_pdf_path && <DownloadButton path={a.signed_pdf_path} name={`${a.agreement_number}-signed.pdf`} label="Signed PDF" icon={<Download />} primary />}
             {pdf.data && (
-              <Button variant="outline" size="sm" onClick={() => { const w = window.open(pdf.data!, '_blank'); w?.focus() }}><Printer /> Print</Button>
+              <Button variant="outline" size="sm" onClick={() => openPrint({ title: `Agreement ${a.agreement_number}`, pdf: () => agreementsService.pdfBytes(pdfPath!) })}><Printer /> Print</Button>
             )}
             <Button variant="outline" size="sm" onClick={() => setShowTrail(true)}><History /> Audit trail</Button>
           </div>
