@@ -10,11 +10,12 @@ import { EmptyState, ErrorState, NativeSelect, PageHeader, Panel, TableSkeleton 
 import { reportsService } from '@/services/payments'
 import { usersService } from '@/services/org'
 import { useAuth } from '@/features/auth/AuthProvider'
-import { exportCsv, exportPdfTable, exportXlsx, printElement } from '@/lib/export'
+import { exportCsv, exportPdfTable, exportXlsx, pdfReportBytes } from '@/lib/export'
 import { fmtDate, fmtDateTime } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import type { ReportColumn, ReportResult } from '@/types/db'
 import { DateRangeFilter, ExportMenu, formatReportCell, makeRange, type DateRange } from './shared'
+import { openPrint } from '@/features/printing/PrintDialog'
 
 type ReportDef = { key: string; label: string; description: string; icon: ReactNode; usesRange: boolean; pointInTime?: boolean }
 
@@ -98,7 +99,7 @@ export default function ReportsPage() {
                 onPdf={() => exportPdfTable(fileBase, { title: def.label, subtitle, organization: organization?.legal_name || organization?.name, columns, rows, totals: result?.totals, note: def.description })}
                 onXlsx={() => exportXlsx(fileBase, def.label, columns, rows, result?.totals)}
                 onCsv={() => exportCsv(fileBase, columns, rows, result?.totals)}
-                onPrint={() => printElement(printRef.current, def.label)}
+                onPrint={() => openPrint({ title: def.label, pdf: () => pdfReportBytes({ title: def.label, subtitle, organization: organization?.legal_name || organization?.name, sections: [{ columns, rows, totals: result?.totals, note: def.description }] }) })}
               />
             </>
           }

@@ -17,6 +17,7 @@ import {
 import { ROLE_LABEL } from '@/lib/constants'
 import { initials, timeAgo } from '@/lib/format'
 import { NewLoanChooserProvider, useNewLoan } from '@/features/loans/NewLoanChooser'
+import { PrintHost } from '@/features/printing/PrintDialog'
 
 type NavItem = { to: string; label: string; icon: ReactNode; perm?: string | string[]; end?: boolean }
 
@@ -225,6 +226,7 @@ function ShellLayout() {
         </header>
         <main key={location.pathname.split('/')[1]} className="mx-auto w-full max-w-[1400px] px-3 pb-28 pt-5 sm:px-6 lg:pb-10">
           <Outlet />
+          <PrintHost />
         </main>
       </div>
 

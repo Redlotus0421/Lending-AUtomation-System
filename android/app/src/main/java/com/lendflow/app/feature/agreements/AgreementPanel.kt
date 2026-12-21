@@ -1,5 +1,7 @@
 package com.lendflow.app.feature.agreements
 
+import com.lendflow.app.feature.payments.receipt.Printing
+import com.lendflow.app.feature.payments.receipt.PrintJob
 import androidx.compose.runtime.LaunchedEffect
 import android.content.Intent
 import android.net.Uri
@@ -380,15 +382,9 @@ private fun AgreementDetail(a: Row, loan: Row, isCurrent: Boolean) {
                 a.strOrNull("signed_pdf_path")?.let { p -> buttons += { m -> DownloadButton(p, "$number-signed.pdf", "Signed PDF", Icons.Default.Download, true, m) } }
                 if (pdfPath != null) {
                     buttons += { m ->
-                        var busy by remember { mutableStateOf(false) }
                         Btn("Print", {
-                            busy = true
-                            scope.launch {
-                                try { printPdf(context, downloadName, Supa.download(AgreementsService.pdfUrl(pdfPath))) }
-                                catch (e: Exception) { Toasts.error(e.readable()) }
-                                finally { busy = false }
-                            }
-                        }, m, variant = BtnVariant.Outline, small = true, icon = Icons.Default.Print, loading = busy)
+                            Printing.open(PrintJob.Pdf("Agreement $number", load = { Supa.download(AgreementsService.pdfUrl(pdfPath)) }))
+                        }, m, variant = BtnVariant.Outline, small = true, icon = Icons.Default.Print)
                     }
                 }
                 buttons += { m -> Btn("Audit trail", { showTrail = true }, m, variant = BtnVariant.Outline, small = true, icon = Icons.Default.History) }

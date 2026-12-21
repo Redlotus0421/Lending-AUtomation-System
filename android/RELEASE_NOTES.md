@@ -3,6 +3,11 @@
 Each section is shown in the in-app update prompt (scripts/publish-android.mjs reads the section
 matching versionName in app/build.gradle.kts). Keep it short and in plain language.
 
+## 1.19
+• Print anything — receipts, agreements, payment records and reports: a print card lets you choose Print via Bluetooth or Print / Save as PDF.
+• Your Bluetooth printer is remembered and connects by itself: when the app opens, when the printer is turned off and on again, and after the phone or tablet restarts. The print card shows whether it is connected.
+• Agreements and other full pages can now go to the Bluetooth printer too (shrunk to the roll width).
+
 ## 1.18
 • Agreements: the borrower's and lender's names, dates, amounts and the other entered details are printed up to twice as large, and signatures twice their original size. The repayment schedule keeps the pay days on a second line.
 • Full-screen signature: Back now keeps the signature you drew, just like Save.

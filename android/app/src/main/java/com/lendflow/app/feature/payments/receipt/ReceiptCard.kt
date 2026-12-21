@@ -167,40 +167,9 @@ fun ReleaseReceiptDialog(loanId: String, title: String = "Release receipt", desc
 @Composable
 private fun ColumnScope.ReceiptCardBody(model: Slip?, loading: Boolean, error: String?, reload: () -> Unit, empty: String, onClose: (() -> Unit)?) {
     val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var paper by remember { mutableIntStateOf(ReceiptPrefs.paper(ctx)) }
-    var btBusy by remember { mutableStateOf(false) }
-    var menuOpen by remember { mutableStateOf(false) }
-    var pickerOpen by remember { mutableStateOf(false) }
-    var saved by remember { mutableStateOf(ReceiptPrefs.printer(ctx)) }
-    val bt = remember { Bt.adapter(ctx) != null }
-    val gate = rememberBluetoothGate()
-
-    fun choosePaper(w: Int) { paper = w; ReceiptPrefs.savePaper(ctx, w) }
-    fun systemPrint() {
-        val m = model ?: return
-        try { printReceiptSystem(ctx, m, paper) } catch (e: Exception) { Toasts.error(e.message ?: "The print dialog could not be opened") }
-    }
-    fun send(target: SavedPrinter) {
-        val m = model ?: return
-        btBusy = true
-        scope.launch {
-            try {
-                val name = ThermalPrinter.print(ctx, target, escposBytes(m, paper))
-                Toasts.success("Sent to $name")
-            } catch (e: Exception) {
-                Toasts.error(e.message?.ifBlank { null } ?: "The receipt could not be printed")
-            } finally {
-                btBusy = false
-            }
-        }
-    }
-    fun bluetoothPrint(choose: Boolean) {
-        gate.ensure(scan = false) {
-            val s = ReceiptPrefs.printer(ctx)
-            if (s == null || choose) pickerOpen = true else send(s)
-        }
-    }
+    if (Printing.paper == 0) Printing.paper = ReceiptPrefs.paper(ctx)
+    val paper = Printing.paper
+    fun choosePaper(w: Int) { Printing.paper = w; ReceiptPrefs.savePaper(ctx, w) }
 
     Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(LF.Slate100).padding(12.dp), contentAlignment = Alignment.TopCenter) {
         when {
@@ -228,45 +197,9 @@ private fun ColumnScope.ReceiptCardBody(model: Slip?, loading: Boolean, error: S
 
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         if (onClose != null) Btn("Close", onClose, Modifier.weight(1f).height(48.dp), variant = BtnVariant.Outline)
-        Box(Modifier.weight(1f)) {
-            if (bt) {
-                Btn("Print receipt", { menuOpen = true }, Modifier.fillMaxWidth().height(48.dp), icon = Icons.Default.Print, loading = btBusy, enabled = model != null)
-                DropdownMenu(menuOpen, { menuOpen = false }, Modifier.background(Color.White).width(256.dp)) {
-                    Text("Print to", Modifier.padding(horizontal = 16.dp, vertical = 6.dp), fontSize = 12.sp, color = LF.MutedForeground)
-                    DropdownMenuItem(
-                        { Text(saved?.name ?: "Bluetooth thermal printer", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        { menuOpen = false; bluetoothPrint(false) },
-                        leadingIcon = { Icon(Icons.Default.Bluetooth, null) },
-                    )
-                    if (saved != null) {
-                        DropdownMenuItem({ Text("Choose another printer") }, { menuOpen = false; bluetoothPrint(true) }, leadingIcon = { Icon(Icons.Default.Refresh, null) })
-                    }
-                    HorizontalDivider(color = LF.Border)
-                    DropdownMenuItem({ Text("System print dialog") }, { menuOpen = false; systemPrint() }, leadingIcon = { Icon(Icons.Default.Print, null) })
-                }
-            } else {
-                Btn("Print receipt", { systemPrint() }, Modifier.fillMaxWidth().height(48.dp), icon = Icons.Default.Print, enabled = model != null)
-            }
-        }
-    }
-    if (!bt) {
-        Text("Prints through Android's print dialog (a print service or a thermal-printer app). This device has no Bluetooth for direct thermal printing.",
-            Modifier.fillMaxWidth(), fontSize = 11.sp, color = LF.MutedForeground, textAlign = TextAlign.Center)
-    }
-
-    if (pickerOpen) {
-        PrinterPickerDialog(
-            gate = gate,
-            current = saved,
-            onDismiss = { pickerOpen = false },
-            onPick = { p ->
-                pickerOpen = false
-                ThermalPrinter.disconnect()
-                ReceiptPrefs.savePrinter(ctx, p)
-                saved = p
-                send(p)
-            },
-        )
+        // the print popup: Bluetooth printer (connected automatically) or Print / Save as PDF
+        Btn("Print receipt", { model?.let { Printing.open(PrintJob.Receipt("Receipt ${it.docNo}".trim(), it)) } },
+            Modifier.weight(1f).height(48.dp), icon = Icons.Default.Print, enabled = model != null)
     }
 }
 
@@ -433,7 +366,7 @@ private fun bondedDevices(ctx: Context): List<FoundDevice> = try {
 
 @SuppressLint("MissingPermission")
 @Composable
-private fun PrinterPickerDialog(gate: BluetoothGate, current: SavedPrinter?, onDismiss: () -> Unit, onPick: (SavedPrinter) -> Unit) {
+internal fun PrinterPickerDialog(gate: BluetoothGate, current: SavedPrinter?, onDismiss: () -> Unit, onPick: (SavedPrinter) -> Unit) {
     val ctx = LocalContext.current
     val bonded = remember { mutableStateListOf<FoundDevice>().apply { addAll(bondedDevices(ctx)) } }
     val found = remember { mutableStateListOf<FoundDevice>() }

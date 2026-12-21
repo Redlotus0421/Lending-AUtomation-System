@@ -76,6 +76,12 @@ export const agreementsService = {
   wake: (what: 'agreement-generate' | 'agreement-sign') => wakeFunction(what),
   rebuild: (agreementId: string) => invoke('agreement-sign', { action: 'rebuild', agreement_id: agreementId }),
   pdfUrl: (path: string, download?: string) => signedUrl('agreements', path, 900, download),
+  /** The agreement PDF itself (for the print popup). */
+  async pdfBytes(path: string): Promise<Uint8Array> {
+    const res = await fetch(await signedUrl('agreements', path, 300))
+    if (!res.ok) throw new Error('The agreement could not be loaded. Try again.')
+    return new Uint8Array(await res.arrayBuffer())
+  },
   signatureUrl: (path: string) => signedUrl('agreements', path, 600),
   signingLink: (token: string) => `${window.location.origin}/sign/${token}`,
 }

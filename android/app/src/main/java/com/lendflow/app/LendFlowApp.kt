@@ -1,5 +1,6 @@
 package com.lendflow.app
 
+import com.lendflow.app.feature.payments.receipt.PrinterHub
 import android.app.Application
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
@@ -30,17 +31,21 @@ class LendFlowApp : Application() {
             cacheDir.resolve("shared").deleteRecursively()
         }
         AppState.start()
+        // the registered Bluetooth printer is connected while the app is open, and reconnected when it comes back
+        PrinterHub.init(this)
 
         ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onStart(owner: LifecycleOwner) {
                 AppState.onResume()
                 if (Supa.session.value != null) Realtime.start()
                 startPolling()
+                PrinterHub.onForeground()
             }
 
             override fun onStop(owner: LifecycleOwner) {
                 poller?.cancel()
                 Realtime.stop()
+                PrinterHub.onBackground()
             }
         })
     }
