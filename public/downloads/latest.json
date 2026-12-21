@@ -1,10 +1,10 @@
 {
-  "versionCode": 21,
-  "versionName": "1.20",
-  "url": "/downloads/LendFlow-v1.20.apk",
-  "sha256": "7531491a84a63502bde3d8bfd37186cb272936d0ee2645e3dd1e181d51086602",
+  "versionCode": 22,
+  "versionName": "1.21",
+  "url": "/downloads/LendFlow-v1.21.apk",
+  "sha256": "d479698ee4cbc652db7c55aa2d8b2d772ecdd61ccac074f50b54479ef452173b",
   "size": 2766061,
   "minVersionCode": 1,
-  "notes": "• Fixed: printing to a Bluetooth printer that shows \"Connected\" but printed nothing. Each print now uses a fresh connection to the printer, like before, while the printer still connects by itself.\n• New \"Test print\" in the print card prints a short test slip.",
-  "publishedAt": "2026-12-21T13:00:15.817Z"
+  "notes": "• Includes the Bluetooth printing fix from 1.20 (each print uses a fresh connection) and the Test print button.\n• Updates are noticed sooner: the app checks every time it is opened and every 20 minutes while it stays open.",
+  "publishedAt": "2026-12-21T13:07:29.094Z"
 }
