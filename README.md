@@ -157,12 +157,13 @@ Business logic is **not** in React components:
   are recorded normally. `dashboard_summary`, `collections_summary` and the due/overdue lists leave their balances out;
   `suspended_borrowers_summary` and the dashboard's `suspended` block show them. Reactivating restores them everywhere.
 - **Agreement form:** the borrower's profile photo is printed in the upper-left corner (EXIF orientation respected), the
-  entered values are bold and larger, and each signature line has room for a 48 pt signature. Agreements generated before
+  entered values are bold and up to 24 pt (twice the form's 12 pt), and each signature line has room for a 64 pt signature
+  (twice the original 32 pt); a long repayment schedule continues on a second line. Agreements generated before
   keep their own layout and signature positions.
 - **ID and ATM photos:** front and back of both (backs optional), with preview, retake and replace. The ID sides are on
   `borrower_identities`; the ATM sides are documents `atm_card` and `atm_card_back`.
 - **Signing:** every signature pad has an Expand button that opens a full-screen signing area (Clear, Save, Back); Save
-  carries the signature back to the pad, Back leaves the pad as it was.
+  and Back both carry the signature back to the pad (Back with nothing drawn leaves the pad as it was).
 - **Amendments:** a signed agreement can never be overwritten; rescheduling creates an amendment snapshot and a new
   agreement version with its own signing process.
 

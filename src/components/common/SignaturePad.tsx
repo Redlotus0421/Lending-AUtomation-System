@@ -144,8 +144,9 @@ export const SignaturePad = forwardRef<SignaturePadHandle, { className?: string;
 )
 
 /**
- * Full-screen signing area. Back leaves the signature below exactly as it was; Save puts this one in its place.
- * The signature already drawn is shown here to continue or redo.
+ * Full-screen signing area. Save and Back both return with the signature drawn here (Back with an empty area leaves
+ * the signature below as it was; Save with an empty area clears it). The signature already drawn is shown here to
+ * continue or redo.
  */
 function ExpandedSignature({ title, initial, onBack, onSave }: {
   title: string
@@ -194,6 +195,12 @@ function ExpandedSignature({ title, initial, onBack, onSave }: {
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   const clear = () => { padRef.current?.clear(); setEmpty(true) }
+  /** going back keeps what was drawn here; with nothing drawn, the signature below stays */
+  const back = () => {
+    const data = padRef.current?.toData() ?? []
+    if (data.length) onSave(data)
+    else onBack()
+  }
   const undo = () => {
     const pad = padRef.current
     if (!pad) return
@@ -204,14 +211,14 @@ function ExpandedSignature({ title, initial, onBack, onSave }: {
   }
 
   return (
-    <Dialog open onOpenChange={(o) => !o && onBack()}>
+    <Dialog open onOpenChange={(o) => !o && back()}>
       <DialogContent showCloseButton={false} onInteractOutside={(e) => e.preventDefault()}
         className="top-0 left-0 flex h-[100dvh] w-screen max-w-none translate-x-0 translate-y-0 flex-col gap-0 rounded-none border-0 p-0 sm:max-w-none">
         <div className="flex items-center gap-2 border-b px-3 py-2 sm:px-4">
-          <Button type="button" variant="ghost" className="h-11" onClick={onBack}><ArrowLeft /> Back</Button>
+          <Button type="button" variant="ghost" className="h-11" onClick={back}><ArrowLeft /> Back</Button>
           <div className="min-w-0 flex-1 text-center">
             <DialogTitle className="truncate text-base">{title}</DialogTitle>
-            <DialogDescription className="text-xs">Sign in the large area. Save to use it, or go back to keep the one you had.</DialogDescription>
+            <DialogDescription className="text-xs">Sign in the large area. Save or Back both keep the signature.</DialogDescription>
           </div>
           <span className="w-[84px]" />
         </div>

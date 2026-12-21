@@ -201,7 +201,7 @@ fun SignaturePad(state: SignatureState, modifier: Modifier = Modifier, height: D
         }
     }
     if (expanded) {
-        // a snapshot of the inline strokes: Back leaves the inline pad untouched
+        // a snapshot of the inline strokes, shown in the large area to continue or redo
         val initial = remember { state.points() }
         ExpandedSignature(
             title = title,
@@ -249,8 +249,8 @@ private fun SignatureCanvas(state: SignatureState, modifier: Modifier, inkWidth:
 }
 
 /**
- * Full-screen signing area. Back (or the system back) leaves the inline signature exactly as it was; Save puts this
- * one in its place. The signature already drawn is shown here, scaled to fit, to continue or redo. Turning the device
+ * Full-screen signing area. Save and Back (or the system back) both put this signature in the inline pad; Back with
+ * nothing drawn leaves the inline signature as it was, Save with nothing drawn clears it. The signature already drawn is shown here, scaled to fit, to continue or redo. Turning the device
  * refits the strokes to the new size.
  */
 @Composable
@@ -265,8 +265,13 @@ private fun ExpandedSignature(
     val phonePortrait = conf.orientation == Configuration.ORIENTATION_PORTRAIT && conf.smallestScreenWidthDp < 600
     // the system bars are read from the activity: a dialog window is not told about them reliably
     val bars = rememberSystemBarPadding()
+    // Back (and the system back) also keeps what was drawn here; with nothing drawn, the inline signature stays
+    val back = {
+        val pts = big.points()
+        if (pts.isNotEmpty()) onSave(pts) else onBack()
+    }
     Dialog(
-        onDismissRequest = onBack,
+        onDismissRequest = back,
         properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false, dismissOnBackPress = true, decorFitsSystemWindows = false),
     ) {
         // Android places a full-screen dialog window differently per version (behind the system bars, or below
@@ -290,10 +295,10 @@ private fun ExpandedSignature(
             val end = bars.end
             Column(Modifier.fillMaxSize().padding(top = top, bottom = bottom, start = start, end = end)) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Btn("Back", onBack, Modifier.heightIn(min = 48.dp).widthIn(min = 96.dp), variant = BtnVariant.Ghost, icon = Icons.AutoMirrored.Filled.ArrowBack)
+                    Btn("Back", back, Modifier.heightIn(min = 48.dp).widthIn(min = 96.dp), variant = BtnVariant.Ghost, icon = Icons.AutoMirrored.Filled.ArrowBack)
                     Column(Modifier.weight(1f).padding(horizontal = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(title, color = LF.Foreground, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text("Sign in the large area. Save to use it, or go back to keep the one you had.", color = LF.Slate400, fontSize = 12.sp,
+                        Text("Sign in the large area. Save or Back both keep the signature.", color = LF.Slate400, fontSize = 12.sp,
                             textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
                     Spacer(Modifier.width(96.dp))

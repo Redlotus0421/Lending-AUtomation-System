@@ -15,25 +15,28 @@ const FAINT = rgb(0.55, 0.58, 0.62)
 /** The borrower's photo: upper-left, passport proportions. */
 export const PHOTO_BOX = { x: LEFT, y: 730, width: 72, height: 88 }
 
+/** What was entered for the loan is printed at up to twice the size of the original form (12 pt), never below the labels when it fits. */
+export const VALUE_MAX_SIZE = 24
+
 /** label, its baseline, and where its line starts */
 const LINES = [
-  ['borrower', 'BORROWER', 706, 132.4765],
-  ['lender', 'LENDER', 672, 108.5653],
-  ['date', 'DATE LOAN IS MADE', 638, 184.4194],
-  ['place', 'PLACE WHERE LOAN IS MADE', 604, 241.8235],
-  ['amount', 'AMOUNT OF LOAN', 570, 170.7418],
-  ['final_date', 'FINAL LOAN REPAYMENT DATE', 536, 250.0153],
-  ['schedule', 'LOAN REPAYMENT SCHEDULE', 502, 244.5541],
-  ['collateral', 'COLLATERAL', 186.8898, 141.3571],
+  ['borrower', 'BORROWER', 708, 132.4765],
+  ['lender', 'LENDER', 676, 108.5653],
+  ['date', 'DATE LOAN IS MADE', 644, 184.4194],
+  ['place', 'PLACE WHERE LOAN IS MADE', 612, 241.8235],
+  ['amount', 'AMOUNT OF LOAN', 580, 170.7418],
+  ['final_date', 'FINAL LOAN REPAYMENT DATE', 548, 250.0153],
+  ['schedule', 'LOAN REPAYMENT SCHEDULE', 516, 244.5541],
+  ['collateral', 'COLLATERAL', 146, 141.3571],
 ] as const
 
-/** Signature lines 74 pt apart, so each signature can be drawn 48 pt tall (it was 32). */
+/** Signature lines 90 pt apart, so each signature can be drawn 64 pt tall (twice the original 32). */
 const SIGNATURES = [
-  ['borrower', 'SIGNATURE OF BORROWER', 382, 228.8347, 'BORROWER'],
-  ['lender', 'SIGNATURE OF LENDER', 308, 204.9235, 'LENDER'],
-  ['co_maker', 'SIGNATURE OF CO-MAKER', 234, 221.9959, 'CO-MAKER'],
+  ['borrower', 'SIGNATURE OF BORROWER', 372, 228.8347, 'BORROWER'],
+  ['lender', 'SIGNATURE OF LENDER', 282, 204.9235, 'LENDER'],
+  ['co_maker', 'SIGNATURE OF CO-MAKER', 192, 221.9959, 'CO-MAKER'],
 ] as const
-const SIGNATURE_HEIGHT = 52
+const SIGNATURE_HEIGHT = 68
 
 /** Signer roles that have a line on the form. */
 export const PERSONAL_FORM_SIGNERS: readonly string[] = SIGNATURES.map((s) => s[0])
@@ -45,14 +48,24 @@ export async function drawPersonalForm(w: DocWriter, data: RenderData, photo?: U
   const line = (x: number, y: number) => page.drawLine({ start: { x, y }, end: { x: RIGHT, y }, thickness: 0.75, color: INK })
   const centered = (t: string, y: number, size: number) => w.text(t, (w.size.width - w.width(t, bold, size)) / 2, y, { font: bold, size, color: INK })
 
-  /** The first wording that fits on the line, at the largest size from 14pt down; the last one is cut short if none fits. */
+  /**
+   * The wording and size for a line: each wording at the largest size that fits (24 pt down to 8 pt). The fullest
+   * wording is kept when it is still at least 16 pt (or as large as any shorter one); otherwise a shorter wording is
+   * printed larger. The last one is cut short if none fits.
+   */
   const fit = (options: string[], maxWidth: number) => {
     const list = options.map((o) => String(o ?? '').trim()).filter(Boolean)
     if (!list.length) return null
-    for (const text of list) {
-      for (let size = 14; size >= 8; size -= 0.5) {
-        if (w.width(text, bold, size) <= maxWidth) return { text, size }
-      }
+    const largest = (text: string) => {
+      for (let size = VALUE_MAX_SIZE; size >= 8; size -= 0.5) if (w.width(text, bold, size) <= maxWidth) return size
+      return 0
+    }
+    const sizes = list.map(largest)
+    const best = Math.max(...sizes)
+    if (best > 0) {
+      const enough = Math.min(best, 16) - 0.5
+      const i = sizes.findIndex((z) => z >= enough)
+      return { text: list[i], size: sizes[i] }
     }
     let text = list[list.length - 1]
     while (text.length > 1 && w.width(`${text}...`, bold, 8) > maxWidth) text = text.slice(0, -1)
@@ -62,6 +75,25 @@ export async function drawPersonalForm(w: DocWriter, data: RenderData, photo?: U
   const write = (options: string[], x: number, y: number) => {
     const f = fit(options, RIGHT - x - 8)
     if (f) w.text(f.text, x + 6, y, { font: bold, size: f.size, color: INK })
+  }
+
+  /**
+   * The repayment schedule keeps all its words (pay days, last payment) on two lines when one line would make it
+   * smaller than 14 pt: "12 semi-monthly payments of PHP 2,166.67" / "(every 15th and 30th)".
+   */
+  const writeTwoLines = (text: string | undefined, x: number, y: number) => {
+    if (!text) return false
+    const maxWidth = RIGHT - x - 8
+    const one = fit([text], maxWidth)
+    const cut = text.indexOf(' (')
+    if (!one || one.size >= 14 || cut < 0) return false
+    const parts = [text.slice(0, cut), text.slice(cut + 1)]
+    let size = 18
+    while (size > 12 && parts.some((t) => w.width(t, bold, size) > maxWidth)) size -= 0.5
+    if (parts.some((t) => w.width(t, bold, size) > maxWidth)) return false
+    w.text(parts[0], x + 6, y, { font: bold, size, color: INK })
+    w.text(parts[1], x + 6, y - 17, { font: bold, size, color: INK })
+    return true
   }
 
   // the borrower's photo in the upper-left corner, the title beside it
@@ -90,11 +122,13 @@ export async function drawPersonalForm(w: DocWriter, data: RenderData, photo?: U
     w.text(label, LEFT, y, { font: bold, size: LABEL_SIZE, color: INK })
     line(x, y - 3)
     const v = values[key]
-    write(Array.isArray(v) ? v : [v], x, y)
+    const options = (Array.isArray(v) ? v : [v]).map((o) => String(o ?? '').trim()).filter(Boolean)
+    if (key === 'schedule' && writeTwoLines(options[0], x, y)) continue
+    write(options, x, y)
   }
-  page.drawLine({ start: { x: LEFT, y: 476 }, end: { x: RIGHT, y: 476 }, thickness: 0.75, color: INK })
-  centered('AGREEMENT: BORROWER AND LENDER BOTH', 454, LABEL_SIZE)
-  centered('AGREE TO THE TERMS AS DESCRIBED ABOVE.', 436, LABEL_SIZE)
+  page.drawLine({ start: { x: LEFT, y: 487 }, end: { x: RIGHT, y: 487 }, thickness: 0.75, color: INK })
+  centered('AGREEMENT: BORROWER AND LENDER BOTH', 466, LABEL_SIZE)
+  centered('AGREE TO THE TERMS AS DESCRIBED ABOVE.', 449, LABEL_SIZE)
 
   const fields: Record<string, SignatureField> = {}
   const signers = data.agreement.required_signers ?? []
@@ -109,8 +143,8 @@ export async function drawPersonalForm(w: DocWriter, data: RenderData, photo?: U
     }
   }
 
-  w.text('No online banking. Payments must be made on the agreed repayment date.', LEFT, 146.8898, { font: w.fonts.sans, size: 11.5, color: INK })
-  w.text('Penalties apply to incomplete or unpaid payments.', LEFT, 127.8898, { font: w.fonts.sans, size: 11.5, color: INK })
+  w.text('No online banking. Payments must be made on the agreed repayment date.', LEFT, 114, { font: w.fonts.sans, size: 11.5, color: INK })
+  w.text('Penalties apply to incomplete or unpaid payments.', LEFT, 97, { font: w.fonts.sans, size: 11.5, color: INK })
   centered('THE AGREEMENT IS NOW IN FORCE', 68.88976, 19)
   return fields
 }
