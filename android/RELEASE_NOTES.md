@@ -3,6 +3,10 @@
 Each section is shown in the in-app update prompt (scripts/publish-android.mjs reads the section
 matching versionName in app/build.gradle.kts). Keep it short and in plain language.
 
+## 1.18
+• Agreements: the borrower's and lender's names, dates, amounts and the other entered details are printed up to twice as large, and signatures twice their original size. The repayment schedule keeps the pay days on a second line.
+• Full-screen signature: Back now keeps the signature you drew, just like Save.
+
 ## 1.17
 • Every loan has an account name everywhere: Regular Loan #1, Regular Loan #2, Cash Advance #1 (CA). Receipts show it too.
 • Suspend or reactivate a borrower from the profile (a reason is needed). A suspended borrower gets no new loan, renewal or cash advance; payments are still recorded and their balance is kept in a separate Suspended summary.

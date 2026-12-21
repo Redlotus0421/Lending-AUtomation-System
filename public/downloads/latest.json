@@ -1,10 +1,10 @@
 {
-  "versionCode": 18,
-  "versionName": "1.17",
-  "url": "/downloads/LendFlow-v1.17.apk",
-  "sha256": "cd7f8b5cd396a00c42af27b67bb6f08c024ff2950e4a05a38be199029f9d1393",
+  "versionCode": 19,
+  "versionName": "1.18",
+  "url": "/downloads/LendFlow-v1.18.apk",
+  "sha256": "b6d227eb22f2524bb15d4958027a348d37f5da586811a3718dfca25290957d1b",
   "size": 2749677,
   "minVersionCode": 1,
-  "notes": "• Every loan has an account name everywhere: Regular Loan #1, Regular Loan #2, Cash Advance #1 (CA). Receipts show it too.\n• Suspend or reactivate a borrower from the profile (a reason is needed). A suspended borrower gets no new loan, renewal or cash advance; payments are still recorded and their balance is kept in a separate Suspended summary.\n• A clearer dashboard: what to collect today and this week, money in and out, and what is still owed.\n• ID and ATM card: take or upload the front and the back (back optional), preview, retake or replace.\n• Agreements show the borrower's photo, larger bold details and bigger signatures.\n• Expand the signature box to sign on a full screen; Save brings the signature back.",
-  "publishedAt": "2026-12-21T12:08:36.921Z"
+  "notes": "• Agreements: the borrower's and lender's names, dates, amounts and the other entered details are printed up to twice as large, and signatures twice their original size. The repayment schedule keeps the pay days on a second line.\n• Full-screen signature: Back now keeps the signature you drew, just like Save.",
+  "publishedAt": "2026-12-21T12:26:33.657Z"
 }

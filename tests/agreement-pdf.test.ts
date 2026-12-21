@@ -4,7 +4,7 @@ import { deflateSync } from 'node:zlib'
 import { PDFDict, PDFDocument, PDFName } from 'pdf-lib'
 import { describe, expect, it } from 'vitest'
 import { embedSignatures, renderAgreementPdf } from '../supabase/functions/_shared/pdf/agreement.ts'
-import { PHOTO_BOX } from '../supabase/functions/_shared/pdf/personalForm.ts'
+import { PHOTO_BOX, VALUE_MAX_SIZE } from '../supabase/functions/_shared/pdf/personalForm.ts'
 import { jpegOrientation } from '../supabase/functions/_shared/pdf/writer.ts'
 import { personalFormValues, repaymentSummary, sampleRenderData, type RenderData } from '../supabase/functions/_shared/template.ts'
 
@@ -115,13 +115,13 @@ describe('Personal Loan Agreement Form', () => {
     }
     expect(await images(withPhoto.bytes)).toBe(1)
     expect(await images(without.bytes)).toBe(0)
-    // the photo box is above the first line and left of the title
+    // the photo box is above the first line (whose value is up to 24 pt tall) and left of the title
     expect(PHOTO_BOX.x).toBe(48)
-    expect(PHOTO_BOX.y).toBeGreaterThan(706 + 14)
-    // signatures are drawn up to 48 pt tall (32 before) and do not reach the line above or its small print
+    expect(PHOTO_BOX.y).toBeGreaterThan(708 + 0.72 * VALUE_MAX_SIZE)
+    // signatures are drawn up to 64 pt tall (twice the original 32) and do not reach the line above or its small print
     const f = withPhoto.fields
-    expect(f.borrower.height - 4).toBe(48)
-    expect(f.borrower.y + f.borrower.height - 4).toBeLessThan(436 - 3)
+    expect(f.borrower.height - 4).toBe(64)
+    expect(f.borrower.y + f.borrower.height - 4).toBeLessThan(449 - 3)
     expect(f.borrower.textY - 8.5 - 2).toBeGreaterThan(f.lender.y + f.lender.height - 4)
     expect(f.lender.textY - 8.5 - 2).toBeGreaterThan(f.co_maker.y + f.co_maker.height - 4)
     // a photo that is not a PNG or JPEG is left out without failing the agreement
