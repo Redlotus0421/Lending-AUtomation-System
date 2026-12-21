@@ -1,5 +1,6 @@
 package com.lendflow.app.feature.payments
 
+import com.lendflow.app.util.labelOf
 import android.graphics.BitmapFactory
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
@@ -231,7 +232,7 @@ private fun BorrowerPayment(
         key(id) {
             PaymentForm(
                 loanId = id,
-                loanName = if (several) l.str("label") else if (l.str("loan_type") == "cash_advance") "Cash advance" else "",
+                loanName = l.str("label"),
                 installmentId = if (id == preferLoanId) installmentId else null,
                 defaultType = "regular",
                 canChangeLoan = several || canChangePerson,
@@ -563,7 +564,7 @@ private fun round2(v: Double) = (v * 100).roundToLong() / 100.0
 @Composable
 private fun PaymentForm(
     loanId: String,
-    /** the name on the card that was tapped ("Loan 1", "Cash advance") */
+    /** the name on the card that was tapped ("Regular Loan #1", "Cash Advance #1 (CA)") */
     loanName: String,
     installmentId: String?,
     defaultType: String,
@@ -739,7 +740,7 @@ private fun PaymentForm(
     val collectors = staffQ.data.orEmpty().filter { it.bool("is_active", true) }
 
     Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
-        LoanHeader(loan, loanName.ifEmpty { if (loan.str("loan_type") == "cash_advance") "Cash advance" else "" }, projectedTotal, canChangeLoan, onChangeLoan)
+        LoanHeader(loan, loanName.ifEmpty { labelOf(loan) }, projectedTotal, canChangeLoan, onChangeLoan)
 
         if (!payable) {
             Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(LF.Amber50).border(1.dp, LF.Amber200, RoundedCornerShape(8.dp)).padding(12.dp),
@@ -974,6 +975,7 @@ private fun LoanHeader(loan: Row, name: String, projectedPenalty: Double, canCha
                 Text(loan.str("borrower_name"), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (name.isNotEmpty()) Text(name, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = LF.Blue)
                 Text("${loan.str("loan_number")} · ${loan.str("borrower_code")} · ${loan.str("borrower_mobile")}", fontSize = 12.sp, color = LF.MutedForeground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (loan.bool("borrower_suspended")) Text("Suspended borrower — repayments are still recorded.", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = LF.Amber800)
             }
             Spacer(Modifier.width(8.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {

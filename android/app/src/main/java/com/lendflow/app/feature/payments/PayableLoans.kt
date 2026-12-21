@@ -3,6 +3,9 @@ package com.lendflow.app.feature.payments
 // Step 1 of "Record payment" (who is paying) and the loan cards used when one loan is paid on its own.
 // Port of src/features/payments/payable.ts and the PersonPicker / LoanCards of RecordPaymentDialog.tsx
 
+import com.lendflow.app.data.bool
+import com.lendflow.app.data.intOrNull
+import com.lendflow.app.util.labelOf
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -90,14 +93,13 @@ internal fun groupPayers(rows: List<DataRow>): List<Payer> = rows.groupBy { it.s
     .sortedWith(compareBy({ urgency(it.mostUrgent) }, { it.name }))
 
 /**
- * "Loan 1", "Loan 2", "Cash advance": numbered by the order the loans were made, not by due date, so a
- * loan keeps its name from one collection to the next.
+ * "Regular Loan #1", "Regular Loan #2", "Cash Advance #1 (CA)": each loan's account name, which never changes
+ * (regular loans first, then cash advances, each by account number).
  */
 internal fun nameLoans(loans: List<DataRow>): List<Pair<DataRow, String>> {
-    val ordered = loans.sortedWith(compareBy({ it.str("created_at") }, { it.str("loan_number") }))
-    fun part(list: List<DataRow>, name: String) = list.mapIndexed { i, l -> l to if (list.size > 1) "$name ${i + 1}" else name }
+    val ordered = loans.sortedWith(compareBy({ it.intOrNull("type_seq") ?: Int.MAX_VALUE }, { it.str("created_at") }, { it.str("loan_number") }))
     val (ca, other) = ordered.partition { it.str("loan_type") == "cash_advance" }
-    return part(other, "Loan") + part(ca, "Cash advance")
+    return (other + ca).map { it to labelOf(it) }
 }
 
 private const val PEOPLE_LIMIT = 500
@@ -141,6 +143,7 @@ internal fun PersonPicker(onPick: (Payer) -> Unit) {
                         Avatar(initials(p.name), 40.dp, bg = LF.Slate100, fg = LF.Slate700)
                         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                             Text(p.name, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (p.mostUrgent.bool("borrower_suspended")) Text("Suspended", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = LF.Amber800)
                             Text("${due.label} · ${peso(due.amount)}", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = due.color)
                         }
                         if (p.loans.size > 1) { Pill("${p.loans.size} loans", Tone.blue, dot = false); Spacer(Modifier.width(8.dp)) }

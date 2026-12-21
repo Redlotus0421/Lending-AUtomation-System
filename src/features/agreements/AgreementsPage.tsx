@@ -13,6 +13,7 @@ import { agreementsService, type AgreementListItem } from '@/services/agreements
 import { errorMessage } from '@/lib/errors'
 import { openInNewTab } from '@/lib/open'
 import { fmtDateTime } from '@/lib/format'
+import { labelOf } from '@/lib/loanLabel'
 
 const TABS = [
   { value: 'all', label: 'All' },
@@ -68,7 +69,7 @@ export default function AgreementsPage() {
               columns={[
                 { key: 'no', header: 'Agreement', cell: (a) => <div><p className="font-medium">{a.agreement_number}</p><p className="text-xs text-muted-foreground">v{a.version}{a.kind === 'amendment' ? ' · amendment' : ''}</p></div>, mobile: 'title' },
                 { key: 'b', header: 'Borrower', cell: (a) => a.loans?.borrowers?.full_name ?? '—', mobile: 'subtitle' },
-                { key: 'l', header: 'Loan', cell: (a) => a.loans?.loan_number ?? '—', mobile: 'meta' },
+                { key: 'l', header: 'Loan', cell: (a) => a.loans ? `${labelOf(a.loans)} · ${a.loans.loan_number}` : '—', mobile: 'meta' },
                 { key: 'sig', header: 'Signatures', cell: (a) => <Pill tone={a.current_signature_count >= a.required_signers.length ? 'green' : 'slate'} dot={false}>{a.current_signature_count}/{a.required_signers.length}</Pill>, mobile: 'meta' },
                 { key: 'gen', header: 'Generated', cell: (a) => <span className="text-xs">{fmtDateTime(a.generated_at)}</span> },
                 { key: 'signed', header: 'Fully signed', cell: (a) => a.fully_signed_at ? <span className="text-xs">{fmtDateTime(a.fully_signed_at)}</span> : <span className="text-muted-foreground">—</span> },

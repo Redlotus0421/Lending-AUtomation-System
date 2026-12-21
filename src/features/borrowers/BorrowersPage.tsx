@@ -1,10 +1,10 @@
 import { useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
-import { Phone, UserPlus, Users } from 'lucide-react'
+import { PauseCircle, Phone, UserPlus, Users } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
-  DataTable, EmptyState, ErrorState, NativeSelect, PageHeader, Pagination, Panel, SearchInput, useDebounced, type Column,
+  DataTable, EmptyState, ErrorState, NativeSelect, PageHeader, Pagination, Panel, Pill, SearchInput, StatCard, useDebounced, type Column,
 } from '@/components/common'
 import { useAuth } from '@/features/auth/AuthProvider'
 import { borrowersService, type BorrowerListItem } from '@/services/borrowers'
@@ -29,7 +29,8 @@ export default function BorrowersPage() {
   const { can } = useAuth()
   const navigate = useNavigate()
   const [search, setSearch] = useState('')
-  const [status, setStatus] = useState('')
+  const [params] = useSearchParams()
+  const [status, setStatus] = useState(() => params.get('status') ?? '')
   const [risk, setRisk] = useState('all')
   const [page, setPage] = useState(0)
   const debounced = useDebounced(search)
@@ -77,7 +78,7 @@ export default function BorrowersPage() {
       },
     },
     { key: 'risk', header: 'Risk', mobile: 'meta', cell: (b) => <RiskBadge risk={b.risk_rating} /> },
-    { key: 'status', header: 'Status', mobile: 'meta', cell: (b) => <BorrowerStatusBadge status={b.status} /> },
+    { key: 'status', header: 'Status', mobile: 'meta', cell: (b) => <span className="inline-flex flex-wrap gap-1"><BorrowerStatusBadge status={b.status} />{b.suspended_at && <Pill tone="amber">Suspended</Pill>}</span> },
     { key: 'created', header: 'Registered', mobile: false, cell: (b) => <span className="text-sm text-muted-foreground">{fmtDate(b.created_at)}</span> },
   ]
 
@@ -90,6 +91,7 @@ export default function BorrowersPage() {
           <Button asChild><Link to="/borrowers/new"><UserPlus /> Register borrower</Link></Button>
         )}
       />
+      {status === 'suspended' && <SuspendedSummaryPanel />}
       <Panel bodyClassName="p-3 sm:p-4">
         <div className="mb-4 grid gap-2 sm:grid-cols-[1fr_180px_180px]">
           <SearchInput value={search} onChange={(v) => { setSearch(v); setPage(0) }} placeholder="Search name, code, mobile or email" />
@@ -97,6 +99,7 @@ export default function BorrowersPage() {
             <option value="">Active & blacklisted</option>
             <option value="active">Active</option>
             <option value="blacklisted">Blacklisted</option>
+            <option value="suspended">Suspended</option>
             <option value="archived">Archived</option>
             <option value="all">All statuses</option>
           </NativeSelect>
@@ -134,5 +137,41 @@ export default function BorrowersPage() {
         )}
       </Panel>
     </div>
+  )
+}
+
+/** What suspended borrowers still owe: kept apart from the active collection figures, never written off. */
+function SuspendedSummaryPanel() {
+  const navigate = useNavigate()
+  const q = useQuery({ queryKey: ['borrowers', 'suspended-summary'], queryFn: borrowersService.suspendedSummary })
+  if (q.error) return <div className="mb-4"><ErrorState error={q.error} onRetry={() => void q.refetch()} /></div>
+  const d = q.data
+  return (
+    <Panel className="mb-4" title="Suspended borrowers" description="Their balances stay owed in full and repayments are still recorded; they are left out of the dashboard and collection totals.">
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+        <StatCard label="Suspended" value={d ? String(d.borrowers) : '…'} hint={d ? `${d.loans} open loan${d.loans === 1 ? '' : 's'}` : undefined} icon={<PauseCircle />} tone="amber" />
+        <StatCard label="Still owed" value={d ? peso(d.outstanding) : '…'} hint="Principal, interest, charges, penalties" icon={<PauseCircle />} tone="navy" />
+        <StatCard label="Unpaid principal" value={d ? peso(d.outstanding_principal) : '…'} icon={<PauseCircle />} tone="navy" />
+        <StatCard label="Overdue" value={d ? peso(d.overdue) : '…'} icon={<PauseCircle />} tone="red" />
+      </div>
+      {!!d?.rows.length && (
+        <ul className="mt-4 divide-y rounded-lg border">
+          {d.rows.map((r) => (
+            <li key={r.borrower_id}>
+              <button type="button" onClick={() => navigate(`/borrowers/${r.borrower_id}`)} className="flex w-full items-center justify-between gap-3 px-3 py-2.5 text-left hover:bg-muted/50">
+                <span className="min-w-0">
+                  <span className="block truncate text-sm font-medium">{r.full_name} <span className="text-xs font-normal text-muted-foreground">{r.borrower_code}</span></span>
+                  <span className="block truncate text-xs text-muted-foreground">Since {fmtDate(r.suspended_at)}{r.suspension_reason ? ` · ${r.suspension_reason}` : ''}{r.last_payment_date ? ` · last paid ${fmtDate(r.last_payment_date)}` : ''}</span>
+                </span>
+                <span className="shrink-0 text-right">
+                  <span className="tabular block text-sm font-semibold">{peso(r.outstanding)}</span>
+                  {toNumber(r.overdue) > 0 && <span className="tabular block text-xs text-red-600">{peso(r.overdue)} overdue</span>}
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Panel>
   )
 }

@@ -5,7 +5,16 @@ import { must, rpc, safeFileName, signedUrl, uploadFile } from './api'
 export type BorrowerAgreement = {
   id: string; loan_id: string; agreement_number: string; version: number; kind: string; status: string
   generated_at: string | null; fully_signed_at: string | null; unsigned_pdf_path: string | null; current_pdf_path: string | null
-  signed_pdf_path: string | null; signed_pdf_hash: string | null; loans: { loan_number: string; borrower_id: string } | null
+  signed_pdf_path: string | null; signed_pdf_hash: string | null; loans: { loan_number: string; loan_type?: LoanType; type_seq?: number | null; borrower_id: string } | null
+}
+
+export type SuspendedSummary = {
+  borrowers: number; loans: number; outstanding: number; outstanding_principal: number; overdue: number
+  rows: {
+    borrower_id: string; borrower_code: string; full_name: string; mobile_number: string; suspended_at: string
+    suspension_reason: string | null; suspended_by: string | null; loans: number; outstanding: number
+    outstanding_principal: number; overdue: number; last_payment_date: string | null
+  }[]
 }
 
 export type BorrowerInput = Partial<Omit<Borrower, 'id' | 'organization_id' | 'borrower_code' | 'full_name' | 'created_at' | 'updated_at'>>
@@ -23,7 +32,8 @@ export const borrowersService = {
       .from('borrowers')
       .select('*, loans(id, status, total_outstanding)', { count: 'exact' })
       .order('created_at', { ascending: false })
-    if (f.status && f.status !== 'all') q = q.eq('status', f.status)
+    if (f.status === 'suspended') q = q.not('suspended_at', 'is', null)
+    else if (f.status && f.status !== 'all') q = q.eq('status', f.status)
     else if (!f.status) q = q.neq('status', 'archived')
     if (f.risk && f.risk !== 'all') q = q.eq('risk_rating', f.risk)
     if (f.search?.trim()) {
@@ -94,6 +104,11 @@ export const borrowersService = {
   },
 
   setStatus: (id: string, status: Borrower['status']) => borrowersService.update(id, { status }),
+  /** Suspend (reason required) or reactivate. No loan, balance or payment is changed. */
+  setSuspension: (id: string, suspend: boolean, reason?: string) =>
+    rpc<{ id: string; suspended: boolean; suspended_at: string | null; suspension_reason: string | null }>('set_borrower_suspension', { p_borrower_id: id, p_suspend: suspend, p_reason: reason || null }),
+  /** Suspended borrowers with what they still owe. */
+  suspendedSummary: () => rpc<SuspendedSummary>('suspended_borrowers_summary'),
 
   checkDuplicates: (p: { first_name: string; last_name: string; date_of_birth?: string | null; mobile?: string; id_type?: string; id_number?: string; exclude?: string }) =>
     rpc<{ borrower_id: string; borrower_code: string; full_name: string; mobile_number: string; match_reason: string }[]>('check_borrower_duplicates', {
@@ -143,7 +158,7 @@ export const borrowersService = {
   },
   async agreements(borrowerId: string): Promise<BorrowerAgreement[]> {
     return must(await supabase.from('loan_agreements')
-      .select('id, loan_id, agreement_number, version, kind, status, generated_at, fully_signed_at, unsigned_pdf_path, current_pdf_path, signed_pdf_path, signed_pdf_hash, loans!inner(loan_number, borrower_id)')
+      .select('id, loan_id, agreement_number, version, kind, status, generated_at, fully_signed_at, unsigned_pdf_path, current_pdf_path, signed_pdf_path, signed_pdf_hash, loans!inner(loan_number, loan_type, type_seq, borrower_id)')
       .eq('loans.borrower_id', borrowerId)
       .order('created_at', { ascending: false })) as unknown as BorrowerAgreement[]
   },
@@ -151,8 +166,8 @@ export const borrowersService = {
     return must(await supabase.from('loan_notes').select('*, author:user_profiles(full_name)').eq('borrower_id', borrowerId)
       .order('created_at', { ascending: false }).limit(200)) as LoanNote[]
   },
-  async payments(borrowerId: string): Promise<(Payment & { loans: { loan_number: string } | null })[]> {
-    return must(await supabase.from('loan_payments').select('*, loans(loan_number)').eq('borrower_id', borrowerId)
-      .order('payment_date', { ascending: false }).order('created_at', { ascending: false })) as (Payment & { loans: { loan_number: string } | null })[]
+  async payments(borrowerId: string): Promise<(Payment & { loans: { loan_number: string; loan_type?: LoanType; type_seq?: number | null } | null })[]> {
+    return must(await supabase.from('loan_payments').select('*, loans(loan_number, loan_type, type_seq)').eq('borrower_id', borrowerId)
+      .order('payment_date', { ascending: false }).order('created_at', { ascending: false })) as (Payment & { loans: { loan_number: string; loan_type?: LoanType; type_seq?: number | null } | null })[]
   },
 }

@@ -1,5 +1,7 @@
 package com.lendflow.app.feature.payments.receipt
 
+import com.lendflow.app.data.intOrNull
+import com.lendflow.app.util.loanLabel
 import com.lendflow.app.data.Row
 import com.lendflow.app.data.has
 import com.lendflow.app.data.num
@@ -90,7 +92,7 @@ fun buildReceiptModel(d: Row, isVoid: Boolean = false): ReceiptModel {
         amount = amount,
         // cash returned is always withdrawal - payment, never typed in
         atm = atmW?.let { ReceiptAtm(it, amount, round2(it - amount)) },
-        loans = listOf(ReceiptLoan(if (d.str("loan_type") == "cash_advance") "Cash advance" else "Loan", d.str("loan_number"), amount, d.num("remaining_balance"), isVoid)),
+        loans = listOf(ReceiptLoan(d.text("loan_label") ?: loanLabel(d.text("loan_type"), d.intOrNull("type_seq")), d.str("loan_number"), amount, d.num("remaining_balance"), isVoid)),
         remaining = d.num("remaining_balance"),
         receivedBy = d.text("collector_name") ?: d.text("recorded_by"),
         isVoid = isVoid,
@@ -106,7 +108,7 @@ fun buildCollectionReceiptModel(d: Row, voided: List<String> = emptyList()): Rec
     val lines = d.objs("lines")
     val loans = lines.map { l ->
         ReceiptLoan(
-            label = l.text("label") ?: if (l.str("loan_type") == "cash_advance") "Cash advance" else "Loan",
+            label = l.text("label") ?: loanLabel(l.text("loan_type"), l.intOrNull("type_seq")),
             loanNo = l.str("loan_number"),
             amount = l.num("amount"),
             remaining = l.num("remaining_balance"),
@@ -249,7 +251,7 @@ fun releaseSlip(d: Row): Slip {
         add(SlipRow.Pair("Cash Released to Borrower", peso(d.num("cash_released")), bold = true, large = true))
     }
     val terms = buildList {
-        add(SlipRow.Text(if (ca) "Cash advance" else "Loan", bold = true))
+        add(SlipRow.Text(d.text("loan_label") ?: loanLabel(d.text("loan_type"), d.intOrNull("type_seq")), bold = true))
         add(SlipRow.Text(d.str("loan_number")))
         if (ca) {
             add(SlipRow.Pair("Interest (${trimRate(d.num("interest_rate"))}%, one time)", peso(d.num("total_interest"))))
@@ -273,7 +275,9 @@ fun releaseSlip(d: Row): Slip {
         if (previous.isNotEmpty()) add(SlipSection("PREVIOUS LOAN SETTLED", buildList {
             previous.forEachIndexed { i, p ->
                 if (i > 0) add(SlipRow.Gap)
-                add(SlipRow.Text(p.str("loan_number"), bold = true))
+                val label = p.text("loan_label")
+                if (label != null) { add(SlipRow.Text(label, bold = true)); add(SlipRow.Text(p.str("loan_number"))) }
+                else add(SlipRow.Text(p.str("loan_number"), bold = true))
                 add(SlipRow.Pair("Balance Settled", peso(p.num("amount"))))
                 add(SlipRow.Pair("Outstanding Balance", peso(0.0)))
             }

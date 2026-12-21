@@ -1,5 +1,6 @@
 package com.lendflow.app.feature.loans
 
+import com.lendflow.app.util.labelOf
 import com.lendflow.app.data.bool
 import com.lendflow.app.ui.components.BtnVariant
 import com.lendflow.app.app.MIGRATE_LOANS
@@ -129,8 +130,9 @@ fun LoansScreen(status: String?) {
                     columns = listOf(
                         Col<Row>("Loan", 1.2f, mobile = CellRole.Title, minWidth = 130.dp) { l ->
                             Column {
-                                Text(l.str("loan_number"), fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                                Text((if (l.str("loan_type") == "cash_advance") "Cash advance" else l.strOrNull("product_name") ?: if (l.bool("is_migrated")) "Installment" else "Custom") + if (l.bool("is_migrated")) " · Migrated" else "", fontSize = 12.sp, color = LF.MutedForeground)
+                                Text(labelOf(l), fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                                Text(l.str("loan_number") + (l.strOrNull("product_name")?.takeIf { l.str("loan_type") != "cash_advance" }?.let { " · $it" } ?: "") +
+                                    (if (l.bool("is_migrated")) " · Migrated" else "") + (if (l.bool("borrower_suspended")) " · Suspended borrower" else ""), fontSize = 12.sp, color = LF.MutedForeground)
                             }
                         },
                         Col("Borrower", 1.4f, mobile = CellRole.Subtitle, minWidth = 150.dp) { l ->

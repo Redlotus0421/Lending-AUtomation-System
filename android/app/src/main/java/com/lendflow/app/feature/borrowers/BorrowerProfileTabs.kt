@@ -1,5 +1,7 @@
 package com.lendflow.app.feature.borrowers
 
+import com.lendflow.app.util.labelWithNumber
+import com.lendflow.app.util.labelOf
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -124,7 +126,12 @@ private fun JRow.isOpenLoan() = str("status") in listOf("active", "defaulted")
 @Composable
 internal fun BorrowerLoansTable(loans: List<JRow>?, loading: Boolean, onOpen: (JRow) -> Unit) {
     val columns = listOf(
-        Col<JRow>("Loan #", mobile = CellRole.Title, minWidth = 120.dp) { l -> CellText(l.str("loan_number"), bold = true) },
+        Col<JRow>("Loan", mobile = CellRole.Title, minWidth = 150.dp) { l ->
+            Column {
+                Text(labelOf(l), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                Text(l.str("loan_number"), fontSize = 12.sp, color = LF.MutedForeground)
+            }
+        },
         Col<JRow>("Product", weight = 1.8f, mobile = CellRole.Subtitle, minWidth = 180.dp) { l ->
             val product = l.strOrNull("product_name")?.ifBlank { null } ?: titleCase(l.strOrNull("interest_method"))
             Text("$product · ${durationLabel(l.int("term_count"), l.str("repayment_frequency"))}", fontSize = if (isCompact()) 12.sp else 14.sp,
@@ -169,7 +176,7 @@ internal fun PaymentsTab(borrowerId: String) {
     val columns = listOf(
         Col<JRow>("Date", mobile = CellRole.Subtitle, minWidth = 100.dp) { p -> MetaText(fmtDate(p.strOrNull("payment_date"))) },
         Col<JRow>("Payment #", mobile = CellRole.Title, minWidth = 130.dp) { p -> CellText(p.str("payment_number"), bold = true) },
-        Col<JRow>("Loan", mobile = CellRole.Meta, minWidth = 110.dp) { p -> MetaText(p.objOrFirst("loans").strOrNull("loan_number") ?: "—") },
+        Col<JRow>("Loan", mobile = CellRole.Meta, minWidth = 110.dp) { p -> MetaText(p.objOrFirst("loans")?.let { labelWithNumber(it) } ?: "—") },
         Col<JRow>("Method", mobile = CellRole.Meta, minWidth = 100.dp) { p -> MetaText(titleCase(p.strOrNull("method"))) },
         Col<JRow>("Principal / interest", weight = 1.4f, mobile = CellRole.Hidden, minWidth = 160.dp) { p ->
             Text("${peso(p.num("principal_applied"))} / ${peso(p.num("interest_applied"))}", fontSize = 12.sp, color = LF.MutedForeground)
@@ -307,7 +314,7 @@ internal fun AgreementsTab(borrowerId: String) {
     val columns = listOf(
         Col<JRow>("Agreement #", weight = 1.3f, mobile = CellRole.Title, minWidth = 150.dp) { a -> CellText(a.str("agreement_number"), bold = true) },
         Col<JRow>("Loan", mobile = CellRole.Subtitle, minWidth = 110.dp) { a ->
-            LinkText(a.objOrFirst("loans").str("loan_number"), { router.go("/loans/${a.str("loan_id")}") }, color = LF.Blue700,
+            LinkText(labelWithNumber(a.objOrFirst("loans")), { router.go("/loans/${a.str("loan_id")}") }, color = LF.Blue700,
                 fontSize = if (isCompact()) 12.sp else 14.sp)
         },
         Col<JRow>("Version", mobile = CellRole.Meta, minWidth = 100.dp) { a ->

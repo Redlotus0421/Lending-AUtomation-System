@@ -1,5 +1,6 @@
 package com.lendflow.app.feature.payments
 
+import com.lendflow.app.util.labelWithNumber
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -86,6 +87,7 @@ private val TABS = listOf(
 private val EXPORT_COLUMNS = listOf(
     ExportCol("borrower_name", "Borrower"),
     ExportCol("mobile_number", "Mobile"),
+    ExportCol("loan_label", "Loan account"),
     ExportCol("loan_number", "Loan #"),
     ExportCol("installment_no", "Installment", "number"),
     ExportCol("due_date", "Due date", "date"),
@@ -143,7 +145,7 @@ fun DuePaymentsScreen(tab: String?) {
         },
         Col("Loan", 1.1f, mobile = CellRole.Subtitle, minWidth = 130.dp) { r ->
             Row {
-                Text(r.str("loan_number"), Modifier.clip(RoundedCornerShape(4.dp)).clickable { router.go("/loans/${r.str("loan_id")}") },
+                Text(labelWithNumber(r), Modifier.clip(RoundedCornerShape(4.dp)).clickable { router.go("/loans/${r.str("loan_id")}") },
                     fontSize = 13.sp, fontWeight = FontWeight.Medium, color = LF.Blue600)
                 Text(" · #${r.str("installment_no")}", fontSize = 13.sp, color = LF.MutedForeground)
             }

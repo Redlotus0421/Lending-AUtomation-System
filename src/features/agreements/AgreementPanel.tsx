@@ -452,7 +452,7 @@ function InAppSignDialog({ agreement, role, borrowerName = '', coMakerName = '',
           <div className="space-y-1.5"><label className="text-sm font-medium">Witness full name</label><Input value={name} onChange={(e) => setName(e.target.value)} className="h-11" /></div>
         )}
         {!preview ? (
-          <SignaturePad ref={pad} onChange={setEmpty} />
+          <SignaturePad ref={pad} onChange={setEmpty} title={`${role === 'lender' ? 'Lender' : isBorrower ? 'Borrower' : isCoMaker ? 'Co-maker' : 'Witness'} signature${signerName ? ` — ${signerName}` : ''}`} />
         ) : (
           <div className="rounded-xl border bg-white p-4">
             <p className="mb-2 text-xs text-muted-foreground">Signature preview</p>

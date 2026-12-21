@@ -1,5 +1,6 @@
 package com.lendflow.app.feature.loans
 
+import com.lendflow.app.util.labelWithNumber
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -118,7 +119,7 @@ fun LoanApplicationsScreen(tab: String?) {
             } else {
                 DataTable(
                     columns = listOf(
-                        Col<Row>("Loan", 1f, mobile = CellRole.Title, minWidth = 120.dp) { l -> CellText(l.str("loan_number"), bold = true) },
+                        Col<Row>("Loan", 1f, mobile = CellRole.Title, minWidth = 120.dp) { l -> CellText(labelWithNumber(l), bold = true) },
                         Col("Borrower", 1.3f, mobile = CellRole.Subtitle, minWidth = 150.dp) { l -> CellText(l.str("borrower_name")) },
                         Col("Amount", 1f, Align.End, mobile = CellRole.Value, minWidth = 110.dp) { l -> CellText(peso(l.num("principal")), bold = true, align = TextAlign.End) },
                         Col("Terms", 1.8f, mobile = CellRole.Meta, minWidth = 200.dp) { l ->

@@ -175,7 +175,11 @@ internal fun validateBorrower(v: BorrowerDraft, migrating: Boolean = false): Map
     return e
 }
 
-internal data class BorrowerFiles(val photo: PickedFile? = null, val id: PickedFile? = null, val atm: PickedFile? = null)
+/** id / atm: the front (required); idBack / atmBack: the back (optional) */
+internal data class BorrowerFiles(
+    val photo: PickedFile? = null, val id: PickedFile? = null, val atm: PickedFile? = null,
+    val idBack: PickedFile? = null, val atmBack: PickedFile? = null,
+)
 
 /** Loan statuses in which the wizard may still change the terms (a new agreement version is then signed). */
 internal val EDITABLE_STATUSES = listOf("draft", "pending_review", "approved", "awaiting_borrower_signature", "awaiting_lender_signature")
@@ -844,7 +848,7 @@ internal suspend fun saveBorrower(s: SimplifiedState): Pair<String, Boolean> {
         s.savedBorrower = vJson
     }
     if (!s.uploadsDone) {
-        if (f.photo != null || f.id != null || f.atm != null) {
+        if (f.photo != null || f.id != null || f.atm != null || f.idBack != null || f.atmBack != null) {
             s.progress = "Uploading the photos…"
             val id: String = bid
             val org = newOrg ?: BorrowersService.get(id).str("organization_id")
@@ -858,12 +862,18 @@ internal suspend fun saveBorrower(s: SimplifiedState): Pair<String, Boolean> {
                 listOf(
                     async { send("photo", f.photo) { BorrowersService.update(id, mapOf("profile_photo_path" to BorrowersService.uploadBorrowerFile(org, id, "profile", it))) } },
                     async {
+                        // front, then back: both are saved on the same identity record
                         send("id", f.id) {
                             if (identity != null) BorrowersService.saveIdentity(id, mapOf("id_front_path" to BorrowersService.uploadBorrowerFile(org, id, "identity", it)))
                             else BorrowersService.addDocument(org, id, it, "valid_id", "Valid ID", "identity")
                         }
+                        send("id_back", f.idBack) {
+                            if (identity != null) BorrowersService.saveIdentity(id, mapOf("id_back_path" to BorrowersService.uploadBorrowerFile(org, id, "identity", it)))
+                            else BorrowersService.addDocument(org, id, it, "valid_id", "Valid ID (back)", "identity")
+                        }
                     },
-                    async { send("atm", f.atm) { BorrowersService.addDocument(org, id, it, "atm_card", "ATM card", "identity") } },
+                    async { send("atm", f.atm) { BorrowersService.addDocument(org, id, it, "atm_card", "ATM card (front)", "identity") } },
+                    async { send("atm_back", f.atmBack) { BorrowersService.addDocument(org, id, it, "atm_card_back", "ATM card (back)", "identity") } },
                 ).also { it.joinAll() }.awaitAll()
             }
         }

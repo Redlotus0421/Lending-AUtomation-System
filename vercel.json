@@ -6,87 +6,92 @@
   "redirects": [
     {
       "source": "/downloads/LendFlow-v1.0.apk",
-      "destination": "/downloads/LendFlow-v1.16.apk",
+      "destination": "/downloads/LendFlow-v1.17.apk",
       "permanent": false
     },
     {
       "source": "/downloads/LendFlow-v1.1.apk",
-      "destination": "/downloads/LendFlow-v1.16.apk",
+      "destination": "/downloads/LendFlow-v1.17.apk",
       "permanent": false
     },
     {
       "source": "/downloads/LendFlow-v1.10.apk",
-      "destination": "/downloads/LendFlow-v1.16.apk",
+      "destination": "/downloads/LendFlow-v1.17.apk",
       "permanent": false
     },
     {
       "source": "/downloads/LendFlow-v1.11.apk",
-      "destination": "/downloads/LendFlow-v1.16.apk",
+      "destination": "/downloads/LendFlow-v1.17.apk",
       "permanent": false
     },
     {
       "source": "/downloads/LendFlow-v1.12.apk",
-      "destination": "/downloads/LendFlow-v1.16.apk",
+      "destination": "/downloads/LendFlow-v1.17.apk",
       "permanent": false
     },
     {
       "source": "/downloads/LendFlow-v1.13.apk",
-      "destination": "/downloads/LendFlow-v1.16.apk",
+      "destination": "/downloads/LendFlow-v1.17.apk",
       "permanent": false
     },
     {
       "source": "/downloads/LendFlow-v1.14.apk",
-      "destination": "/downloads/LendFlow-v1.16.apk",
+      "destination": "/downloads/LendFlow-v1.17.apk",
       "permanent": false
     },
     {
       "source": "/downloads/LendFlow-v1.15.apk",
-      "destination": "/downloads/LendFlow-v1.16.apk",
+      "destination": "/downloads/LendFlow-v1.17.apk",
+      "permanent": false
+    },
+    {
+      "source": "/downloads/LendFlow-v1.16.apk",
+      "destination": "/downloads/LendFlow-v1.17.apk",
       "permanent": false
     },
     {
       "source": "/downloads/LendFlow-v1.2.apk",
-      "destination": "/downloads/LendFlow-v1.16.apk",
+      "destination": "/downloads/LendFlow-v1.17.apk",
       "permanent": false
     },
     {
       "source": "/downloads/LendFlow-v1.3.apk",
-      "destination": "/downloads/LendFlow-v1.16.apk",
+      "destination": "/downloads/LendFlow-v1.17.apk",
       "permanent": false
     },
     {
       "source": "/downloads/LendFlow-v1.4.apk",
-      "destination": "/downloads/LendFlow-v1.16.apk",
+      "destination": "/downloads/LendFlow-v1.17.apk",
       "permanent": false
     },
     {
       "source": "/downloads/LendFlow-v1.5.apk",
-      "destination": "/downloads/LendFlow-v1.16.apk",
+      "destination": "/downloads/LendFlow-v1.17.apk",
       "permanent": false
     },
     {
       "source": "/downloads/LendFlow-v1.6.apk",
-      "destination": "/downloads/LendFlow-v1.16.apk",
+      "destination": "/downloads/LendFlow-v1.17.apk",
       "permanent": false
     },
     {
       "source": "/downloads/LendFlow-v1.7.apk",
-      "destination": "/downloads/LendFlow-v1.16.apk",
+      "destination": "/downloads/LendFlow-v1.17.apk",
       "permanent": false
     },
     {
       "source": "/downloads/LendFlow-v1.8.apk",
-      "destination": "/downloads/LendFlow-v1.16.apk",
+      "destination": "/downloads/LendFlow-v1.17.apk",
       "permanent": false
     },
     {
       "source": "/downloads/LendFlow-v1.9.apk",
-      "destination": "/downloads/LendFlow-v1.16.apk",
+      "destination": "/downloads/LendFlow-v1.17.apk",
       "permanent": false
     },
     {
       "source": "/downloads/LendFlow.apk",
-      "destination": "/downloads/LendFlow-v1.16.apk",
+      "destination": "/downloads/LendFlow-v1.17.apk",
       "permanent": false
     }
   ],

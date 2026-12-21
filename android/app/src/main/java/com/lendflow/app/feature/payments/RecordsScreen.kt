@@ -1,5 +1,7 @@
 package com.lendflow.app.feature.payments
 
+import com.lendflow.app.util.labelWithNumber
+import com.lendflow.app.util.labelOf
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -159,7 +161,8 @@ fun RecordsScreen(borrowerId: String?, loanId: String?) {
                                     .clickable { router.replace("/records?borrower=$borrowerId&loan=${l.str("id")}") }
                                     .padding(horizontal = 12.dp, vertical = 8.dp),
                             ) {
-                                Text(l.str("loan_number"), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                                Text(labelOf(l), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                                Text(l.str("loan_number"), fontSize = 12.sp, color = LF.MutedForeground)
                                 val st = when (l.str("status")) { "completed" -> "Completed"; "defaulted" -> "Defaulted"; else -> "Active" }
                                 Text("${peso(l.num("principal"))} · $st", fontSize = 12.sp, color = LF.MutedForeground)
                             }
@@ -243,7 +246,7 @@ private fun LoanRecord(loan: Row, borrowerName: String) {
     }
     val fileBase = "records-${loan.str("loan_number")}"
     val freq = FREQUENCY_LABEL[loan.str("repayment_frequency")] ?: loan.str("repayment_frequency")
-    val subtitle = "$borrowerName · ${loan.str("loan_number")} · $freq · as of ${fmtDate(today, "long")}"
+    val subtitle = "$borrowerName · ${labelWithNumber(loan)} · $freq · as of ${fmtDate(today, "long")}"
     val org = auth.organization.strOrNull("legal_name")?.ifBlank { null } ?: auth.organization.strOrNull("name")
 
     val columns = listOf<Col<RecordRow>>(
@@ -313,7 +316,7 @@ private fun LoanRecord(loan: Row, borrowerName: String) {
 
         Panel(
             title = "Repayment schedule",
-            description = "${loan.str("loan_number")} · ${peso(loan.num("principal"))} · $freq · released ${fmtDate(loan.strOrNull("actual_release_date") ?: loan.strOrNull("release_date"))}",
+            description = "${labelWithNumber(loan)} · ${peso(loan.num("principal"))} · $freq · released ${fmtDate(loan.strOrNull("actual_release_date") ?: loan.strOrNull("release_date"))}",
             actions = {
                 LoanStatusBadge(loan.str("status"))
                 Btn("Open loan", { router.go("/loans/$loanId") }, variant = BtnVariant.Outline, small = true)

@@ -35,6 +35,7 @@ import { Disclosures, oneTimeRate, rateLabel, ScheduleTable, SummaryGrid } from 
 import { RenewalPanel } from './simplified/RenewalPanel'
 import { migrationService } from '@/services/migration'
 import { simplifiedService } from '@/services/simplified'
+import { labelOf } from '@/lib/loanLabel'
 
 type Dlg = null | 'approve' | 'reject' | 'cancel' | 'release' | 'releaseReceipt' | 'pay' | 'settle' | 'reschedule' | 'adjust' | 'assign' | 'default' | 'reinstate' | 'close' | 'submit' | 'discard' | 'unmigrate'
 
@@ -93,7 +94,7 @@ export default function LoanDetailPage() {
     <div>
       <PageHeader
         back={<button onClick={() => navigate(-1)} className="mb-2 inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"><ArrowLeft className="size-3.5" /> Back</button>}
-        title={<span className="flex flex-wrap items-center gap-2">{loan.loan_number} <LoanStatusBadge status={s} />{loan.lending_mode === 'simplified' && <Pill tone="teal" dot={false}>Simplified</Pill>}{loan.loan_type === 'cash_advance' && <Pill tone="violet" dot={false}>Cash advance</Pill>}{loan.is_migrated && <Pill tone="blue" dot={false}>Migrated</Pill>}</span>}
+        title={<span className="flex flex-wrap items-center gap-2">{labelOf(loan)} <span className="text-base font-medium text-muted-foreground">{loan.loan_number}</span> <LoanStatusBadge status={s} />{loan.borrower_suspended && <Pill tone="amber" dot={false}>Borrower suspended</Pill>}{loan.lending_mode === 'simplified' && <Pill tone="teal" dot={false}>Simplified</Pill>}{loan.loan_type === 'cash_advance' && <Pill tone="violet" dot={false}>Cash advance</Pill>}{loan.is_migrated && <Pill tone="blue" dot={false}>Migrated</Pill>}</span>}
         description={<><Link to={`/borrowers/${loan.borrower_id}`} className="font-medium text-foreground hover:underline">{loan.borrower_name}</Link> · {loan.borrower_code} · {peso(loan.principal)} · {loan.loan_type === 'cash_advance' ? oneTimeRate(loan.interest_rate) : `${METHOD_LABEL[loan.interest_method]} ${rateLabel(loan.interest_rate, loan.rate_period)}`}</>}
         actions={
           <>

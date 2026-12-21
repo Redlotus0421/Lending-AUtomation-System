@@ -27,15 +27,13 @@ serve(async (req) => {
   const agreementId = data.agreement.id as string
 
   try {
-    let logo: Uint8Array | null = null
-    if (data.organization.logo_path) {
-      try {
-        logo = await downloadBytes(admin, 'branding', data.organization.logo_path)
-      } catch (_) {
-        logo = null
-      }
-    }
-    const pdf = await renderAgreementPdf(data, logo)
+    // the logo and the borrower's photo are read together; a missing or unreadable file is left out
+    const read = (bucket: string, path?: string | null) => path ? downloadBytes(admin, bucket, path).catch(() => null) : Promise.resolve(null)
+    const [logo, photo] = await Promise.all([
+      read('branding', data.organization.logo_path),
+      read('borrower-files', data.borrower?.profile_photo_path),
+    ])
+    const pdf = await renderAgreementPdf(data, logo, photo)
     const hash = await sha256Hex(pdf.bytes)
     const path = `${data.organization.id}/${agreementId}/unsigned-v${data.agreement.version}-${hash.slice(0, 16)}.pdf`
     await uploadOnce(admin, 'agreements', path, pdf.bytes, 'application/pdf')

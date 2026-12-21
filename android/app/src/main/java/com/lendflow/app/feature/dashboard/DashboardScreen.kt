@@ -1,5 +1,9 @@
 package com.lendflow.app.feature.dashboard
 
+import androidx.compose.foundation.border
+import androidx.compose.material.icons.filled.DateRange
+import androidx.compose.material.icons.filled.PauseCircle
+import com.lendflow.app.data.has
 import com.lendflow.app.feature.payments.StatGrid
 import com.lendflow.app.ui.components.GroupTitle
 import androidx.compose.foundation.background
@@ -113,28 +117,30 @@ private val MONTH_COLUMNS = listOf(
 
 private val SUMMARY_COLUMNS = listOf(ExportCol("group", "Group"), ExportCol("metric", "Metric"), ExportCol("value", "Value"), ExportCol("basis", "Basis"))
 
+/** Income = interest + charges + penalties actually received (what the business earned, not the capital coming back). */
+private fun incomeOf(col: Row?) = if (col.has("income")) col.num("income") else col.num("interest") + col.num("charges") + col.num("penalties")
+
 private fun summaryRows(d: Row): List<Row> {
     val range = d.obj("range"); val fin = d.obj("financial"); val col = d.obj("collections"); val od = d.obj("overdue"); val op = d.obj("operational")
+    val e = d.obj("expected"); val today = d.obj("collected_today"); val sus = d.obj("suspended")
     val p = "${fmtDate(range.str("from"))} – ${fmtDate(range.str("to"))}"
     fun r(group: String, metric: String, value: String, basis: String) = jsonOf("group" to group, "metric" to metric, "value" to value, "basis" to basis)
-    return listOf(
-        r("Financial", "Capital released", peso(fin.num("capital_released")), p),
-        r("Financial", "Capital released (all time)", peso(fin.num("capital_released_all_time")), "All time"),
-        r("Financial", "Outstanding principal", peso(fin.num("outstanding_principal")), "As of today"),
-        r("Financial", "Remaining receivables", peso(fin.num("remaining_receivables")), "As of today"),
-        r("Financial", "Interest expected (remaining, contractual)", peso(fin.num("interest_expected_remaining")), "As of today"),
-        r("Financial", "Interest accrued (fell due)", peso(d.num("interest_accrued")), p),
-        r("Financial", "Interest collected", peso(col.num("interest")), p),
-        r("Financial", "Payments collected", "${peso(col.num("total"))} (${col.int("count")} payments)", p),
-        r("Financial", "Overdue amount", peso(od.num("amount")), "As of today"),
-        r("Operational", "Active borrowers", num(op.num("borrowers")), "As of today"),
-        r("Operational", "Active loans", num(op.num("active_loans")), "As of today"),
-        r("Operational", "Pending applications", num(op.num("pending_applications")), "As of today"),
-        r("Operational", "Agreements awaiting signature", num(op.num("awaiting_signature")), "As of today"),
-        r("Operational", "Ready for release", num(op.num("ready_for_release")), "As of today"),
-        r("Operational", "Loans due today", "${num(op.num("due_today"))} (${peso(op.num("due_today_amount"))})", "Today"),
-        r("Operational", "Overdue loans", num(od.num("loans")), "As of today"),
-    )
+    return buildList {
+        add(r("To collect", "Due today", peso(if (e != null) e.num("today") else op.num("due_today_amount")), "Today"))
+        add(r("To collect", "Overdue", "${peso(od.num("amount"))} (${od.int("loans")} loans)", "As of today"))
+        add(r("To collect", "Due in the next 7 days", peso(e.num("next_7_days")), "Next 7 days"))
+        add(r("To collect", "Due for the rest of the month", peso(e.num("rest_of_month")), e?.strOrNull("month_end")?.let { "Until ${fmtDate(it)}" } ?: ""))
+        add(r("To collect", "Collected today", "${peso(today.num("amount"))} (${today.int("count")} payments)", "Today"))
+        add(r("Money in and out", "Collected", "${peso(col.num("total"))} (${col.int("count")} payments)", p))
+        add(r("Money in and out", "Principal returned", peso(col.num("principal")), p))
+        add(r("Money in and out", "Income received (interest, charges, penalties)", peso(incomeOf(col)), p))
+        add(r("Money in and out", "Released to borrowers", peso(fin.num("capital_released")), p))
+        add(r("Portfolio", "Still owed to you", peso(fin.num("remaining_receivables")), "As of today"))
+        add(r("Portfolio", "Unpaid principal", peso(fin.num("outstanding_principal")), "As of today"))
+        add(r("Portfolio", "Interest still to come", peso(fin.num("interest_expected_remaining")), "As of today"))
+        add(r("Portfolio", "Active loans", num(op.num("active_loans")), "As of today"))
+        if (sus.int("borrowers") > 0) add(r("Suspended borrowers (not in the figures above)", "${sus.int("borrowers")} borrowers, ${sus.int("loans")} loans", peso(sus.num("outstanding")), "As of today"))
+    }
 }
 
 private fun plural(n: Int, word: String) = "$n $word${if (n == 1) "" else "s"}"
@@ -144,12 +150,17 @@ fun DashboardScreen() {
     val auth by AppState.state.collectAsState()
     val router = LocalRouter.current
     val context = LocalContext.current
-    var preset by rememberSaveable { mutableStateOf("last_12") }
-    var from by rememberSaveable { mutableStateOf(makeRange("last_12").from) }
-    var to by rememberSaveable { mutableStateOf(makeRange("last_12").to) }
+    var preset by rememberSaveable { mutableStateOf("this_month") }
+    var from by rememberSaveable { mutableStateOf(makeRange("this_month").from) }
+    var to by rememberSaveable { mutableStateOf(makeRange("this_month").to) }
     val range = DateRange(preset, from, to)
     val q = rememberLoad(range.from, range.to) { ReportsService.dashboard(range.from, range.to) }
     val d = q.data
+    // the trend charts always cover the last 12 months, whatever period the cards show
+    val trendRange = makeRange("last_12")
+    val sameRange = trendRange.from == range.from && trendRange.to == range.to
+    val trendQ = rememberLoad(trendRange.from, trendRange.to, enabled = !sameRange) { ReportsService.dashboard(trendRange.from, trendRange.to) }
+    val trend = (if (sameRange) d else trendQ.data) ?: d
     val firstName = (auth.access.strOrNull("full_name") ?: "").split(' ').first()
     val periodLabel = "${fmtDate(range.from)} – ${fmtDate(range.to)}"
     val fileBase = "dashboard-${range.from}-to-${range.to}"
@@ -160,7 +171,7 @@ fun DashboardScreen() {
         val bp = LocalBreaks.current
         PageHeader(
             title = if (firstName.isNotBlank()) "Good day, $firstName" else "Dashboard",
-            description = "Lending performance for ${auth.organization.strOrNull("name") ?: "your organization"} · amounts in PHP",
+            description = "Collections and lending for ${auth.organization.strOrNull("name") ?: "your organization"} · amounts in PHP",
             actions = {
                 OutlinedIconButton(onClick = { q.reload() }, enabled = !q.loading, modifier = Modifier.size(44.dp)) {
                     if (q.loading) Spinner() else Icon(Icons.Default.Refresh, "Refresh", Modifier.size(18.dp))
@@ -172,7 +183,7 @@ fun DashboardScreen() {
                             context, fileBase, "Lending dashboard summary",
                             listOf(
                                 PdfSection(SUMMARY_COLUMNS, summaryRows(d), title = "Key figures",
-                                    note = "Interest expected = contractual interest not yet paid on open loans. Interest accrued = scheduled interest that fell due in the period. Interest collected = interest actually received in the period."),
+                                    note = "Suspended borrowers are left out of the collection and portfolio figures; what they owe is shown on its own line and is not written off."),
                                 PdfSection(MONTH_COLUMNS, d.objs("monthly"), title = "Monthly series"),
                             ),
                             subtitle = periodLabel, organization = orgName, landscape = true,
@@ -197,43 +208,81 @@ fun DashboardScreen() {
             d == null -> DashboardSkeleton()
             else -> Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
                 val fin = d.obj("financial"); val col = d.obj("collections"); val od = d.obj("overdue"); val op = d.obj("operational")
-                val monthly = d.objs("monthly")
+                val e = d.obj("expected"); val today = d.obj("collected_today"); val sus = d.obj("suspended")
+                val monthly = (trend ?: d).objs("monthly")
                 val aging = d.objs("portfolio_aging")
+                val asOf = fmtDate(d.obj("range").strOrNull("today"))
 
-                // what to do now
+                // what to collect, from today on
                 Column {
-                    GroupTitle("To do today")
-                    val due = op.int("due_today"); val late = od.int("loans")
-                    StatGrid(if (bp.lg) 5 else 6, listOf(
-                        (if (bp.lg) 1 else 3) to { m -> TaskCard("Due today", peso(op.num("due_today_amount")), Icons.Default.Schedule, m, "amber", "$due to collect") { router.go("/due") } },
-                        (if (bp.lg) 1 else 3) to { m -> TaskCard("Overdue", peso(od.num("amount")), Icons.Default.Warning, m, "red", "${plural(late, "loan")} late") { router.go("/overdue") } },
-                        (if (bp.lg) 1 else 2) to { m -> TaskCard("To finish", num(op.int("pending_applications")), Icons.AutoMirrored.Filled.Assignment, m) { router.go("/applications") } },
-                        (if (bp.lg) 1 else 2) to { m -> TaskCard("To sign", num(op.int("awaiting_signature")), Icons.Default.Draw, m) { router.go("/applications") } },
-                        (if (bp.lg) 1 else 2) to { m -> TaskCard("To release", num(op.int("ready_for_release")), Icons.Default.Inventory, m) { router.go("/applications") } },
+                    GroupTitle("To collect", "as of $asOf")
+                    val dueLoans = if (e != null) e.int("today_loans") else op.int("due_today")
+                    val late = od.int("loans"); val lateBorrowers = od.int("borrowers")
+                    StatGrid(if (bp.lg) 4 else 2, listOf(
+                        1 to { m -> TaskCard("Due today", peso(if (e != null) e.num("today") else op.num("due_today_amount")), Icons.Default.Schedule, m, "amber", plural(dueLoans, "loan")) { router.go("/due") } },
+                        1 to { m -> TaskCard("Overdue", peso(od.num("amount")), Icons.Default.Warning, m, "red", plural(late, "loan") + if (lateBorrowers > 0) " · ${plural(lateBorrowers, "borrower")}" else "") { router.go("/overdue") } },
+                        1 to { m -> TaskCard("Next 7 days", peso(e.num("next_7_days")), Icons.Default.DateRange, m, "slate",
+                            e?.strOrNull("month_end")?.let { "${peso(e.num("rest_of_month"), compact = e.num("rest_of_month") >= 1_000_000)} due by ${fmtDate(it)}" }) { router.go("/due") } },
+                        1 to { m -> TaskCard("Collected today", peso(today.num("amount")), Icons.Default.AccountBalanceWallet, m, "green", plural(today.int("count"), "payment")) { router.go("/payments") } },
                     ))
                 }
                 Column {
                     GroupTitle("Money in and out", periodLabel)
-                    StatGrid(if (bp.lg) 4 else 2, listOf(
+                    StatGrid(if (bp.lg) 3 else 2, listOf(
                         1 to { m -> StatCard("Collected", peso(col.num("total")), m, icon = Icons.Default.AccountBalanceWallet, tone = StatTone.green,
-                            hint = plural(col.int("count"), "payment") + d.obj("renewals_settled").let { x -> if (x.int("count") > 0) " · plus ${peso(x.num("total"))} settled by renewal, no cash" else "" }, onClick = if (canPayments) ({ router.go("/payments") }) else null) },
-                        1 to { m -> StatCard("Released", peso(fin.num("capital_released")), m, icon = Icons.Default.Payments, tone = StatTone.blue,
-                            hint = "${peso(fin.num("capital_released_all_time"), compact = true)} all time" +
-                                if (fin.int("migrated_loans") > 0) " · excludes ${fin.int("migrated_loans")} migrated" else "") },
-                        2 to { m -> InterestCard(fin.num("interest_expected_remaining"), d.num("interest_accrued"), col.num("interest"), m) },
+                            hint = plural(col.int("count"), "payment") + " · ${peso(col.num("principal"), compact = true)} principal back" +
+                                d.obj("renewals_settled").let { x -> if (x.int("count") > 0) " · plus ${peso(x.num("total"), compact = true)} settled by renewal" else "" },
+                            onClick = if (canPayments) ({ router.go("/payments") }) else null) },
+                        1 to { m -> StatCard("Income received", peso(incomeOf(col)), m, icon = Icons.AutoMirrored.Filled.TrendingUp, tone = StatTone.teal,
+                            hint = "Interest ${peso(col.num("interest"), compact = true)} · charges & penalties ${peso(col.num("charges") + col.num("penalties"), compact = true)}") },
+                        (if (bp.lg) 1 else 2) to { m -> StatCard("Released", peso(fin.num("capital_released")), m, icon = Icons.Default.Payments, tone = StatTone.blue,
+                            hint = (if (fin.has("loans_released")) "${plural(fin.int("loans_released"), "loan")} · " else "") + "${peso(fin.num("capital_released_all_time"), compact = true)} all time") },
                     ))
                 }
                 Column {
-                    GroupTitle("Loans now", "as of ${fmtDate(d.obj("range").strOrNull("today"))}")
+                    GroupTitle("Portfolio", "as of $asOf" + if (sus.int("borrowers") > 0) " · suspended borrowers not included" else "")
                     StatGrid(if (bp.lg) 4 else 2, listOf(
-                        1 to { m -> StatCard("Still owed to you", peso(fin.num("remaining_receivables")), m, icon = Icons.Default.Savings, tone = StatTone.teal, hint = "Principal, interest, charges, penalties") },
-                        1 to { m -> StatCard("Unpaid principal", peso(fin.num("outstanding_principal")), m, icon = Icons.Default.AccountBalance, tone = StatTone.navy, hint = "On open loans") },
-                        1 to { m -> StatCard("Active loans", num(op.int("active_loans")), m, icon = Icons.Default.Money, tone = StatTone.blue, onClick = if (auth.can("loans.view")) ({ router.go("/loans") }) else null) },
-                        1 to { m -> StatCard("Borrowers", num(op.int("borrowers")), m, icon = Icons.Default.People, tone = StatTone.navy, onClick = if (auth.can("borrowers.view")) ({ router.go("/borrowers") }) else null) },
+                        1 to { m -> StatCard("Still owed to you", peso(fin.num("remaining_receivables")), m, icon = Icons.Default.Savings, tone = StatTone.navy, hint = "Principal, interest, charges, penalties") },
+                        1 to { m -> StatCard("Unpaid principal", peso(fin.num("outstanding_principal")), m, icon = Icons.Default.AccountBalance, tone = StatTone.navy, hint = "Capital still out") },
+                        1 to { m -> StatCard("Interest still to come", peso(fin.num("interest_expected_remaining")), m, icon = Icons.AutoMirrored.Filled.TrendingUp, tone = StatTone.teal, hint = "Not yet paid on running loans") },
+                        1 to { m -> StatCard("Active loans", num(op.int("active_loans")), m, icon = Icons.Default.Money, tone = StatTone.blue,
+                            hint = if (op.has("borrowers_with_loans")) "${plural(op.int("borrowers_with_loans"), "borrower")} paying" else null,
+                            onClick = if (auth.can("loans.view")) ({ router.go("/loans") }) else null) },
                     ))
                 }
 
-                // who to follow up, then what happened last
+                if (sus.int("borrowers") > 0) {
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(LF.Amber50).border(1.dp, LF.Amber200, RoundedCornerShape(12.dp))
+                            .clickable { router.go("/borrowers?status=suspended") }.padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Default.PauseCircle, null, Modifier.size(22.dp), tint = LF.Amber800)
+                        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                            Text("Suspended borrowers: ${sus.int("borrowers")}", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = LF.Amber800)
+                            Text("${plural(sus.int("loans"), "loan")} · not in the figures above · still owed in full", fontSize = 12.sp, color = LF.Amber800)
+                        }
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text(peso(sus.num("outstanding")), fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = LF.Amber800)
+                            if (sus.num("overdue") > 0) Text("${peso(sus.num("overdue"))} overdue", fontSize = 12.sp, color = LF.Red700)
+                        }
+                    }
+                }
+
+                val inProgress = op.int("pending_applications") + op.int("awaiting_signature") + op.int("ready_for_release")
+                if (inProgress > 0 && auth.can("loans.view")) {
+                    Row(
+                        Modifier.fillMaxWidth().card().clickable { router.go("/applications") }.padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.Assignment, null, Modifier.size(16.dp), tint = LF.Navy)
+                        Text("Loans in progress: ${op.int("pending_applications")} to finish · ${op.int("awaiting_signature")} to sign · ${op.int("ready_for_release")} to release",
+                            Modifier.weight(1f).padding(horizontal = 8.dp), fontSize = 13.sp, color = LF.Foreground)
+                        Icon(Icons.AutoMirrored.Filled.ArrowForward, null, Modifier.size(16.dp), tint = LF.Blue600)
+                    }
+                }
+
+                // who to follow up, what is coming, what came in
                 val lists: List<@Composable () -> Unit> = listOf(
                     {
                         Panel(title = "Overdue borrowers", description = "Largest overdue balances", contentPadding = 0.dp,
@@ -241,7 +290,7 @@ fun DashboardScreen() {
                             MiniList("No overdue accounts — great job!", d.objs("overdue_borrowers").map { r ->
                                 val days = r.int("days_overdue")
                                 MiniRow(r.str("loan_id"), "/loans/${r.str("loan_id")}", r.str("borrower_name"),
-                                    "${r.str("loan_number")} · $days day${if (days == 1) "" else "s"} overdue", peso(r.num("overdue_amount")), LF.Red600)
+                                    "${r.strOrNull("loan_label") ?: r.str("loan_number")} · $days day${if (days == 1) "" else "s"} overdue", peso(r.num("overdue_amount")), LF.Red600)
                             }) { router.go(it) }
                         }
                     },
@@ -250,7 +299,7 @@ fun DashboardScreen() {
                             actions = if (canPayments) ({ ViewAll { router.go("/due") } }) else null) {
                             MiniList("Nothing due in the next 7 days.", d.objs("upcoming_payments").map { r ->
                                 MiniRow(r.str("installment_id"), "/loans/${r.str("loan_id")}", r.str("borrower_name"),
-                                    "${r.str("loan_number")} · #${r.int("installment_no")} · due ${fmtDate(r.strOrNull("due_date"))}", peso(r.num("amount")))
+                                    "${r.strOrNull("loan_label") ?: r.str("loan_number")} · #${r.int("installment_no")} · due ${fmtDate(r.strOrNull("due_date"))}", peso(r.num("amount")))
                             }) { router.go(it) }
                         }
                     },
@@ -259,64 +308,37 @@ fun DashboardScreen() {
                             actions = if (canPayments) ({ ViewAll { router.go("/payments") } }) else null) {
                             MiniList("No payments recorded yet.", d.objs("recent_collections").map { r ->
                                 MiniRow(r.str("payment_id"), "/payments/${r.str("payment_id")}", r.str("borrower_name"),
-                                    "${r.str("payment_number")} · ${titleCase(r.strOrNull("method"))} · ${fmtDate(r.strOrNull("payment_date"))}", peso(r.num("amount")), LF.Green700)
-                            }) { router.go(it) }
-                        }
-                    },
-                    {
-                        Panel(title = "Recent loan applications", contentPadding = 0.dp,
-                            actions = if (auth.can("loans.view")) ({ ViewAll { router.go("/applications") } }) else null) {
-                            MiniList("No applications in the pipeline.", d.objs("recent_applications").map { r ->
-                                MiniRow(r.str("id"), "/loans/${r.str("id")}", r.str("borrower_name"), "${r.str("loan_number")} · ${fmtDate(r.strOrNull("created_at"))}",
-                                    peso(r.num("principal")), badge = { LoanStatusBadge(r.strOrNull("status")) })
+                                    "${r.strOrNull("loan_label") ?: r.str("loan_number")} · ${titleCase(r.strOrNull("method"))} · ${fmtDate(r.strOrNull("payment_date"))}", peso(r.num("amount")), LF.Green700)
                             }) { router.go(it) }
                         }
                     },
                 )
-                GridRows(if (bp.lg) 2 else 1, lists.size, gap = 16.dp) { i, _ -> lists[i]() }
+                GridRows(if (bp.xl) 3 else if (bp.lg) 2 else 1, lists.size, gap = 16.dp) { i, _ -> lists[i]() }
 
-                // charts
+                // trends: the last 12 months
                 val hasReleased = monthly.any { it.num("released") > 0 }
                 val hasCollected = monthly.any { it.num("collected") > 0 }
                 val hasScheduled = monthly.any { it.num("scheduled_due") > 0 }
                 val charts: List<@Composable () -> Unit> = listOf(
-                    { Panel(title = "Monthly loan releases", description = "Principal released per month") {
-                        if (hasReleased) ReleasesChart(monthly) else ChartEmpty("No loans were released in this period.") } },
-                    { Panel(title = "Monthly collections", description = "Total posted payments per month") {
-                        if (hasCollected) CollectionsChart(monthly) else ChartEmpty("No payments were collected in this period.") } },
-                    { Panel(title = "Principal vs interest collected", description = "Where each month's collections were applied") {
-                        if (hasCollected) ComponentsChart(monthly) else ChartEmpty("No payments were collected in this period.") } },
+                    { Panel(title = "Collections per month", description = "Principal returned and income received · last 12 months") {
+                        if (hasCollected) ComponentsChart(monthly) else ChartEmpty("No payments were collected in the last 12 months.") } },
+                    { Panel(title = "Loans released per month", description = "Principal released · last 12 months") {
+                        if (hasReleased) ReleasesChart(monthly) else ChartEmpty("No loans were released in the last 12 months.") } },
                     { Panel(title = "Payment performance", description = performanceSummary(monthly)) {
-                        if (hasScheduled) PerformanceChart(monthly) else ChartEmpty("No installments were scheduled in this period.") } },
+                        if (hasScheduled) PerformanceChart(monthly) else ChartEmpty("No installments were scheduled in the last 12 months.") } },
                     {
-                        Panel(title = "Outstanding portfolio", description = "Outstanding principal by days past due (portfolio at risk)") {
+                        Panel(title = "Unpaid principal by lateness", description = "Portfolio at risk (active borrowers)") {
                             if (aging.isNotEmpty()) {
                                 AgingChart(aging)
                                 PortfolioAtRisk(aging)
                             } else ChartEmpty("No open loans yet.")
                         }
                     },
-                    {
-                        Panel(title = "Recently signed agreements", contentPadding = 0.dp,
-                    actions = if (auth.can("agreements.view")) ({ ViewAll { router.go("/agreements") } }) else null) {
-                    MiniList("No fully signed agreements yet.", d.objs("recently_signed").map { r ->
-                        MiniRow(r.str("agreement_id"), "/loans/${r.str("loan_id")}", r.str("borrower_name"), "${r.str("agreement_number")} · ${r.str("loan_number")}",
-                            fmtDateTime(r.strOrNull("fully_signed_at")), valueSmall = true,
-                            badge = {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Default.Draw, null, Modifier.size(14.dp), tint = LF.Green700)
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("Signed", fontSize = 12.sp, color = LF.Green700)
-                                }
-                            })
-                    }) { router.go(it) }
-                }
-                    },
                 )
                 GridRows(if (bp.lg) 2 else 1, charts.size, gap = 16.dp) { i, _ -> charts[i]() }
 
                 Text(
-                    "Period figures cover $periodLabel; balances and overdue figures are as of ${fmtDate(d.obj("range").strOrNull("today"), "long")} (Asia/Manila).",
+                    "Money in and out covers $periodLabel; charts cover the last 12 months; balances and amounts to collect are as of ${fmtDate(d.obj("range").strOrNull("today"), "long")} (Asia/Manila).",
                     Modifier.fillMaxWidth(), fontSize = 11.sp, color = LF.MutedForeground, textAlign = TextAlign.Center,
                 )
             }
@@ -325,42 +347,11 @@ fun DashboardScreen() {
 }
 
 @Composable
-private fun InterestCard(expected: Double, accrued: Double, collected: Double, modifier: Modifier) {
-    Column(modifier.card().padding(14.dp)) {
-        Row(verticalAlignment = Alignment.Top) {
-            Text("INTEREST", Modifier.weight(1f), fontSize = 11.sp, fontWeight = FontWeight.Medium, color = LF.MutedForeground, letterSpacing = 0.4.sp)
-            Box(Modifier.size(30.dp).clip(RoundedCornerShape(8.dp)).background(LF.Teal50), contentAlignment = Alignment.Center) {
-                Icon(Icons.AutoMirrored.Filled.TrendingUp, null, Modifier.size(16.dp), tint = LF.Teal600)
-            }
-        }
-        Spacer(Modifier.height(8.dp))
-        Row(Modifier.fillMaxWidth()) {
-            InterestMeasure("Collected", "Received", collected, Modifier.weight(1f), strong = true, first = true)
-            InterestMeasure("Accrued", "Fell due", accrued, Modifier.weight(1f))
-            InterestMeasure("Expected", "Still to come", expected, Modifier.weight(1f), last = true)
-        }
-    }
-}
-
-@Composable
-private fun InterestMeasure(label: String, sub: String, value: Double, modifier: Modifier, strong: Boolean = false, first: Boolean = false, last: Boolean = false) {
-    Column(
-        modifier
-            .drawBehind { if (!first) drawLine(LF.Border, Offset(0f, 0f), Offset(0f, size.height), strokeWidth = 1.dp.toPx()) }
-            .padding(start = if (first) 0.dp else 10.dp, end = if (last) 0.dp else 10.dp),
-    ) {
-        Text(label.uppercase(), fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = LF.MutedForeground, letterSpacing = 0.4.sp)
-        AutoSizeText(peso(value, compact = value >= 1_000_000), Modifier.padding(top = 4.dp), maxSize = 18.sp, minSize = 11.sp,
-            fontWeight = FontWeight.SemiBold, color = if (strong) LF.Teal700 else LF.Foreground)
-        Text(sub, fontSize = 11.sp, color = LF.MutedForeground, lineHeight = 14.sp, modifier = Modifier.padding(top = 2.dp))
-    }
-}
-
-@Composable
 private fun TaskCard(label: String, value: String, icon: ImageVector, modifier: Modifier, tone: String = "slate", sub: String? = null, onClick: () -> Unit) {
     val (fg, bg) = when (tone) {
         "amber" -> Color(0xFFB45309) to LF.Amber50
         "red" -> LF.Red600 to LF.Red50
+        "green" -> LF.Green700 to LF.Green50
         else -> LF.Navy to LF.Navy.copy(alpha = 0.08f)
     }
     Column(modifier.card().clickable(onClick = onClick).padding(12.dp)) {

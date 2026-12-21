@@ -1,6 +1,8 @@
 // Minimal document layout engine on top of pdf-lib: wrapping (with bold runs),
 // justification, pagination, running headers, tables with repeated headers.
-import { PDFDocument, PDFFont, PDFPage, rgb, StandardFonts, type RGB } from 'npm:pdf-lib@1.17.1'
+import {
+  clip, degrees, endPath, PDFDocument, PDFFont, PDFPage, popGraphicsState, pushGraphicsState, rectangle, rgb, StandardFonts, type RGB,
+} from 'npm:pdf-lib@1.17.1'
 import type { Run } from '../template.ts'
 
 export const A4 = { width: 595.28, height: 841.89 }
@@ -307,4 +309,64 @@ export async function embedImage(pdf: PDFDocument, bytes: Uint8Array) {
   if (isPng) return await pdf.embedPng(bytes)
   if (isJpg) return await pdf.embedJpg(bytes)
   return null
+}
+
+/** The EXIF orientation of a JPEG (1 = upright), so phone photos taken sideways are drawn upright. */
+export function jpegOrientation(bytes: Uint8Array): number {
+  if (bytes[0] !== 0xff || bytes[1] !== 0xd8) return 1
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  let at = 2
+  while (at + 4 <= bytes.length) {
+    if (bytes[at] !== 0xff) return 1
+    const marker = bytes[at + 1]
+    const len = view.getUint16(at + 2)
+    if (marker === 0xda || marker === 0xd9) return 1 // image data starts: no EXIF
+    if (marker === 0xe1 && at + 10 <= bytes.length && view.getUint32(at + 4) === 0x45786966) { // "Exif"
+      const tiff = at + 10
+      if (tiff + 8 > bytes.length) return 1
+      const little = view.getUint16(tiff) === 0x4949
+      const u16 = (o: number) => view.getUint16(o, little)
+      const u32 = (o: number) => view.getUint32(o, little)
+      const ifd = tiff + u32(tiff + 4)
+      if (ifd + 2 > bytes.length) return 1
+      const count = u16(ifd)
+      for (let i = 0; i < count; i++) {
+        const e = ifd + 2 + i * 12
+        if (e + 12 > bytes.length) return 1
+        if (u16(e) === 0x0112) {
+          const v = u16(e + 8)
+          return v >= 1 && v <= 8 ? v : 1
+        }
+      }
+      return 1
+    }
+    at += 2 + len
+  }
+  return 1
+}
+
+/**
+ * Draw a photo filling a box (cropped to the box, like a passport photo), upright whatever the phone's
+ * EXIF orientation. Returns false when the bytes are not a PNG or JPEG.
+ */
+export async function drawPhoto(pdf: PDFDocument, page: PDFPage, bytes: Uint8Array, box: { x: number; y: number; width: number; height: number }) {
+  const img = await embedImage(pdf, bytes)
+  if (!img) return false
+  // mirrored orientations are drawn like their unmirrored rotation
+  const o = ({ 2: 1, 4: 3, 5: 8, 7: 6 } as Record<number, number>)[jpegOrientation(bytes)] ?? jpegOrientation(bytes)
+  const sideways = o === 6 || o === 8
+  const dw = sideways ? img.height : img.width
+  const dh = sideways ? img.width : img.height
+  const s = Math.max(box.width / dw, box.height / dh)
+  const DW = dw * s, DH = dh * s
+  const L = box.x + (box.width - DW) / 2
+  const B = box.y + (box.height - DH) / 2
+  const w = img.width * s, h = img.height * s
+  page.pushOperators(pushGraphicsState(), rectangle(box.x, box.y, box.width, box.height), clip(), endPath())
+  if (o === 3) page.drawImage(img, { x: L + DW, y: B + DH, width: w, height: h, rotate: degrees(180) })
+  else if (o === 6) page.drawImage(img, { x: L, y: B + DH, width: w, height: h, rotate: degrees(-90) })
+  else if (o === 8) page.drawImage(img, { x: L + DW, y: B, width: w, height: h, rotate: degrees(90) })
+  else page.drawImage(img, { x: L, y: B, width: w, height: h })
+  page.pushOperators(popGraphicsState())
+  return true
 }

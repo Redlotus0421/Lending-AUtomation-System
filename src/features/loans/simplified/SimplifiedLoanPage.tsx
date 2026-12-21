@@ -22,7 +22,6 @@ import {
   EmptyState, ErrorState, Field, KeyValue, LoanStatusBadge, NativeSelect, PageHeader, PageLoader, Panel, Pill, Spinner, useDebounced,
 } from '@/components/common'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
-import { FileDrop } from '@/components/common/FileDrop'
 import { MoneyInput } from '@/components/common/MoneyInput'
 import { PdfViewer, preparePdfViewer } from '@/components/common/PdfViewer'
 import { SignaturePad, type SignaturePadHandle } from '@/components/common/SignaturePad'
@@ -39,6 +38,8 @@ import { FREQUENCIES } from '@/lib/constants'
 import { errorMessage } from '@/lib/errors'
 import { shrinkPhoto } from '@/lib/image'
 import { cn } from '@/lib/utils'
+import { PhotoSlot } from '@/components/common/PhotoSlot'
+import { labelOf } from '@/lib/loanLabel'
 import type { Agreement, AgreementSignature, Borrower, LoanType, LoanView, Money, SimplifiedBorrowerStatus, SimplifiedPreview } from '@/types/db'
 import { addDays, differenceInCalendarDays, format, parseISO } from 'date-fns'
 import { ScheduleTable } from '../LoanPreview'
@@ -84,7 +85,8 @@ const borrowerSchema = z.object({
 })
 const hasCoMaker = (v: { co_on?: boolean; co_name?: string }) => !!v.co_on && !!v.co_name?.trim()
 type BorrowerDraft = z.infer<typeof borrowerSchema>
-type Files = { photo: File | null; id: File | null; atm: File | null }
+/** id / atm: the front (required); id_back / atm_back: the back (optional) */
+type Files = { photo: File | null; id: File | null; id_back: File | null; atm: File | null; atm_back: File | null }
 
 /** Cash advance card: the borrower was chosen in the popup, so the loan itself comes first. */
 const CASH_ADVANCE_STAGES: Stage[] = [{ label: 'Loan details', keys: ['loan'] }, ...LAST_STAGES]
@@ -141,7 +143,7 @@ const EMPTY_BORROWER: BorrowerDraft = {
   first_name: '', middle_name: '', last_name: '', address: '', mobile: '', employer: '', id_type: '', id_number: '',
   co_on: false, co_name: '', co_relationship: '', co_mobile: '', co_address: '',
 }
-const NO_FILES: Files = { photo: null, id: null, atm: null }
+const NO_FILES: Files = { photo: null, id: null, id_back: null, atm: null, atm_back: null }
 /** Loan statuses in which the wizard may still change the terms (a new agreement version is then signed). */
 const EDITABLE: string[] = ['draft', 'pending_review', 'approved', 'awaiting_borrower_signature', 'awaiting_lender_signature']
 /** yyyy-mm-dd of today + n days (device clock; the server checks the business date) */
@@ -555,11 +557,21 @@ export default function SimplifiedLoanPage() {
             await save(await shrinkPhoto(f))
             sent.current[k] = f
           }
+          // both sides of the ID are saved on the identity record in one update
+          const sendId = async () => {
+            const sides = (['id', 'id_back'] as const).filter((k) => files[k] && sent.current[k] !== files[k])
+            if (!sides.length) return
+            const picked = sides.map((k) => files[k]!)
+            const paths = await Promise.all(picked.map(async (f) => borrowersService.uploadBorrowerFile(orgId, id, 'identity', await shrinkPhoto(f))))
+            await borrowersService.saveIdentity(id, Object.fromEntries(sides.map((k, i) => [k === 'id' ? 'id_front_path' : 'id_back_path', paths[i]])))
+            sides.forEach((k, i) => { sent.current[k] = picked[i] })
+          }
           // together, each one made small enough for mobile data
           const results = await Promise.allSettled([
             send('photo', async (f) => borrowersService.update(id, { profile_photo_path: await borrowersService.uploadBorrowerFile(orgId, id, 'profile', f) })),
-            send('id', async (f) => borrowersService.saveIdentity(id, { id_front_path: await borrowersService.uploadBorrowerFile(orgId, id, 'identity', f) })),
-            send('atm', (f) => borrowersService.addDocument(orgId, id, f, 'atm_card', 'ATM card', 'identity')),
+            sendId(),
+            send('atm', (f) => borrowersService.addDocument(orgId, id, f, 'atm_card', 'ATM card (front)', 'identity')),
+            send('atm_back', (f) => borrowersService.addDocument(orgId, id, f, 'atm_card_back', 'ATM card (back)', 'identity')),
           ])
           const failed = results.find((x) => x.status === 'rejected')
           if (failed) throw failed.reason
@@ -789,8 +801,6 @@ function NewBorrowerStep({ form, files, setFiles, fileErrors, setFileErrors, onB
   const { register, formState: { errors } } = form
   const coOn = useWatch({ control: form.control, name: 'co_on' })
   const photoUrl = useObjectUrl(files.photo)
-  const idUrl = useObjectUrl(files.id?.type.startsWith('image') ? files.id : null)
-  const atmUrl = useObjectUrl(files.atm?.type.startsWith('image') ? files.atm : null)
   const [dups, setDups] = useState<Awaited<ReturnType<typeof borrowersService.checkDuplicates>> | null>(null)
   const [checking, setChecking] = useState(false)
 
@@ -807,8 +817,8 @@ function NewBorrowerStep({ form, files, setFiles, fileErrors, setFileErrors, onB
     const fe: Partial<Record<keyof Files, string>> = {}
     if (!filesSaved) {
       if (!files.photo) fe.photo = "Add the borrower's photo"
-      if (!files.id) fe.id = 'Upload the ID'
-      if (!files.atm) fe.atm = 'Upload the ATM card'
+      if (!files.id) fe.id = 'Add the front of the ID'
+      if (!files.atm) fe.atm = 'Add the front of the ATM card'
     }
     setFileErrors(fe)
     if (!ok || Object.keys(fe).length) return toast.error('Please complete the highlighted fields')
@@ -864,15 +874,15 @@ function NewBorrowerStep({ form, files, setFiles, fileErrors, setFileErrors, onB
             </NativeSelect>
           </Field>
           <Field label="ID number" required error={errors.id_number?.message}><Input className="h-11" autoComplete="off" {...register('id_number')} /></Field>
-          <div>
-            <FileDrop onFile={pick('id')} preview={idUrl} label={files.id ? files.id.name : 'Upload ID'} hint="Photo or PDF of the ID · max 10 MB"
-              className={cn(fileErrors.id && 'border-red-300')} />
-            {fileErrors.id && <p className="mt-1 text-xs text-red-600">{fileErrors.id}</p>}
-          </div>
-          <div>
-            <FileDrop onFile={pick('atm')} preview={atmUrl} label={files.atm ? files.atm.name : 'Upload ATM card'} hint="Front of the card · max 10 MB"
-              className={cn(fileErrors.atm && 'border-red-300')} />
-            {fileErrors.atm && <p className="mt-1 text-xs text-red-600">{fileErrors.atm}</p>}
+          <div className="grid gap-4 sm:col-span-2 sm:grid-cols-2">
+            <PhotoSlot label="ID — front" required file={files.id} onFile={pick('id')} error={fileErrors.id} hint="All text readable · photo or PDF · max 10 MB"
+              savedName={filesSaved && !files.id ? 'Saved with the borrower' : null} />
+            <PhotoSlot label="ID — back" optional file={files.id_back} onFile={pick('id_back')} onRemove={() => setFiles((x) => ({ ...x, id_back: null }))}
+              hint="Leave empty for a one-sided ID" />
+            <PhotoSlot label="ATM card — front" required file={files.atm} onFile={pick('atm')} error={fileErrors.atm} hint="Card name and number visible"
+              savedName={filesSaved && !files.atm ? 'Saved with the borrower' : null} />
+            <PhotoSlot label="ATM card — back" optional file={files.atm_back} onFile={pick('atm_back')} onRemove={() => setFiles((x) => ({ ...x, atm_back: null }))}
+              hint="Optional" />
           </div>
         </div>
       </Panel>
@@ -955,7 +965,7 @@ function SearchStep({ selected, onSelect, onBack, locked }: { selected: string |
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-sm font-medium">{b.full_name}</span>
                   <span className="block truncate text-xs text-muted-foreground">{b.borrower_code} · {phMobile(b.mobile_number)}{b.employer_name ? ` · ${b.employer_name}` : ''}</span>
-                  <LoanCountPills loans={b.loans} />
+                  <LoanCountPills loans={b.loans} suspended={!!b.suspended_at} />
                 </span>
                 <ArrowRight className="size-4 text-muted-foreground" />
               </button>
@@ -1011,7 +1021,7 @@ function BalanceStep({ data, mode, renewIds, editingLoan, onChange, onBack, onNe
   }
   const selected = open.filter((l) => renewIds.includes(l.loan_id))
   const selectedPayoff = selected.reduce((t, l) => t + toNumber(l.payoff), 0)
-  const ready = b.status === 'active' && (
+  const ready = b.status === 'active' && !b.suspended && (
     mode === 'renewal' ? selected.length > 0 && selected.every((l) => !busyElsewhere(l))
       : mode === 'additional' ? canAdd
       : mode === 'new' ? !open.length && canAdd
@@ -1047,8 +1057,9 @@ function BalanceStep({ data, mode, renewIds, editingLoan, onChange, onBack, onNe
                 return (
                   <div key={l.loan_id} className={cn('rounded-xl border p-4', on && 'border-[#2563EB] ring-1 ring-[#2563EB]')}>
                     <div className="flex flex-wrap items-center gap-2">
-                      <Checkbox checked={on} disabled={disabled} aria-label={`Renew ${l.loan_number}`} onCheckedChange={(c) => toggle(l.loan_id, !!c)} />
-                      <Link to={`/loans/${l.loan_id}`} target="_blank" className="font-semibold text-[#2563EB] hover:underline">{l.loan_number}</Link>
+                      <Checkbox checked={on} disabled={disabled} aria-label={`Renew ${labelOf(l)} ${l.loan_number}`} onCheckedChange={(c) => toggle(l.loan_id, !!c)} />
+                      <Link to={`/loans/${l.loan_id}`} target="_blank" className="font-semibold text-[#2563EB] hover:underline">{labelOf(l)}</Link>
+                      <span className="text-xs text-muted-foreground">{l.loan_number}</span>
                       <LoanStatusBadge status={l.status} />
                       {l.pending_renewal_loan && <Pill tone="amber">{disabled ? `Already being renewed by ${l.pending_renewal_loan}` : 'Renewed by this application'}</Pill>}
                     </div>
@@ -1077,7 +1088,7 @@ function BalanceStep({ data, mode, renewIds, editingLoan, onChange, onBack, onNe
           {!!data.pipeline_loans.filter((l) => l.id !== editingLoan?.id).length && (
             <div className="mt-3 flex gap-2 rounded-lg bg-blue-50 p-3 text-xs text-blue-900">
               <Info className="mt-0.5 size-4 shrink-0" />
-              <span>Not yet released: {data.pipeline_loans.filter((l) => l.id !== editingLoan?.id).map((l) => `${l.loan_number} (${l.status.replace(/_/g, ' ')})`).join(', ')}. Make sure you are not creating a duplicate loan.</span>
+              <span>Not yet released: {data.pipeline_loans.filter((l) => l.id !== editingLoan?.id).map((l) => `${labelOf(l)} ${l.loan_number} (${l.status.replace(/_/g, ' ')})`).join(', ')}. Make sure you are not creating a duplicate loan.</span>
             </div>
           )}
         </Panel>
@@ -1088,8 +1099,8 @@ function BalanceStep({ data, mode, renewIds, editingLoan, onChange, onBack, onNe
               {data.history.map((l) => (
                 <li key={l.id} className="flex items-center justify-between gap-3 py-2.5 text-sm">
                   <span className="min-w-0">
-                    <Link to={`/loans/${l.id}`} target="_blank" className="font-medium hover:underline">{l.loan_number}</Link>
-                    <span className="block text-xs text-muted-foreground">{peso(l.principal, { decimals: 0 })} · released {fmtDate(l.release_date)} · paid {peso(l.total_paid, { decimals: 0 })}{toNumber(l.renewal_deduction) > 0 ? ` · offset ${peso(l.renewal_deduction, { decimals: 0 })}` : ''}</span>
+                    <Link to={`/loans/${l.id}`} target="_blank" className="font-medium hover:underline">{labelOf(l)}</Link>
+                    <span className="block text-xs text-muted-foreground">{l.loan_number} · {peso(l.principal, { decimals: 0 })} · released {fmtDate(l.release_date)} · paid {peso(l.total_paid, { decimals: 0 })}{toNumber(l.renewal_deduction) > 0 ? ` · offset ${peso(l.renewal_deduction, { decimals: 0 })}` : ''}</span>
                   </span>
                   <LoanStatusBadge status={l.status} />
                 </li>
@@ -1124,7 +1135,7 @@ function BalanceStep({ data, mode, renewIds, editingLoan, onChange, onBack, onNe
               <div className={cn('rounded-xl p-4 text-white', selected.length ? 'bg-amber-500' : 'bg-slate-400')}>
                 <p className="text-xs uppercase tracking-wide text-white/80">Balance to deduct ({selected.length} loan{selected.length === 1 ? '' : 's'})</p>
                 <p className="tabular text-2xl font-semibold">{peso(selectedPayoff)}</p>
-                <p className="text-xs text-white/80">{selected.length ? `Settles ${selected.map((l) => l.loan_number).join(', ')}` : 'Tick at least one loan to renew'}</p>
+                <p className="text-xs text-white/80">{selected.length ? `Settles ${selected.map((l) => labelOf(l)).join(', ')}` : 'Tick at least one loan to renew'}</p>
               </div>
             ) : (
               <div className="rounded-xl bg-green-600 p-4 text-white">
@@ -1139,6 +1150,7 @@ The new loan must be at least this amount. The balance is computed again on the 
               </p>
             )}
             {b.status !== 'active' && <p className="rounded-lg bg-red-50 p-3 text-xs text-red-700">This borrower is {b.status}; loans can only be created for active borrowers.</p>}
+            {b.suspended && <p className="rounded-lg bg-red-50 p-3 text-xs text-red-700"><b>This borrower is suspended</b>{b.suspension_reason ? `: ${b.suspension_reason}` : ''}. New loans, renewals and cash advances are not allowed until the owner reactivates the borrower. Payments can still be recorded.</p>}
             <Button className="h-12 w-full text-base" disabled={!ready} onClick={onNext}>
               {mode === 'renewal' ? 'Continue with renewal' : mode === 'additional' ? 'Continue with additional loan' : 'Continue'} <ArrowRight />
             </Button>
@@ -1747,7 +1759,7 @@ function SignBox({ title, signerName, agreementNumber, consent, sign, onSigned, 
     <Panel title={<span className="flex items-center gap-2"><PenLine className="size-4" /> {title}</span>} description={hint}>
       <div className="space-y-3">
         <p className="text-sm font-semibold">{signerName}</p>
-        <SignaturePad ref={pad} onChange={setEmpty} />
+        <SignaturePad ref={pad} onChange={setEmpty} title={`${title} — ${signerName}`} />
         <label className="flex items-start gap-2 text-xs">
           <Checkbox checked={ok} onCheckedChange={(c) => setOk(!!c)} className="mt-0.5" />
           <span>{consent}</span>

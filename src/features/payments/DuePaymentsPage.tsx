@@ -16,6 +16,7 @@ import { cn } from '@/lib/utils'
 import type { InstallmentView } from '@/types/db'
 import { DateRangeFilter, ExportMenu, makeRange, smsReminderLink, telLink, type DateRange } from '@/features/reports/shared'
 import { RecordPaymentDialog } from './RecordPaymentDialog'
+import { labelOf } from '@/lib/loanLabel'
 
 type View = 'due_today' | 'upcoming' | 'partially_paid' | 'paid'
 const PAGE_SIZE = 50
@@ -30,6 +31,7 @@ const TABS: { key: View; label: string; icon: ReactNode }[] = [
 const EXPORT_COLUMNS: ExportColumn[] = [
   { key: 'borrower_name', label: 'Borrower' },
   { key: 'mobile_number', label: 'Mobile' },
+  { key: 'loan_label', label: 'Loan account' },
   { key: 'loan_number', label: 'Loan #' },
   { key: 'installment_no', label: 'Installment', type: 'number' },
   { key: 'due_date', label: 'Due date', type: 'date' },
@@ -105,7 +107,7 @@ export default function DuePaymentsPage() {
       key: 'loan', header: 'Loan', mobile: 'subtitle',
       cell: (r) => (
         <span>
-          <Link to={`/loans/${r.loan_id}`} className="font-medium text-blue-600 hover:underline" onClick={(e) => e.stopPropagation()}>{r.loan_number}</Link>
+          <Link to={`/loans/${r.loan_id}`} className="font-medium text-blue-600 hover:underline" onClick={(e) => e.stopPropagation()}>{labelOf(r)}</Link> <span className="text-xs text-muted-foreground">{r.loan_number}</span>
           <span className="text-muted-foreground"> · #{r.installment_no}</span>
         </span>
       ),

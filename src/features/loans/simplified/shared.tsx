@@ -81,7 +81,7 @@ export function RenewalBreakdown({ quote, principal, fees, netRelease }: {
           peso(quote.interest ?? quote.loans.reduce((t, l) => t + toNumber(l.payoff_interest), 0)))}
         {toNumber(quote.charges) > 0 && line('Unpaid charges', peso(quote.charges))}
         {toNumber(quote.penalties) > 0 && line('Late penalties', peso(quote.penalties))}
-        {line(`Total settlement balance${quote.loans.length ? ` (${quote.loans.map((l) => l.loan_number).join(', ')})` : ''}`, peso(quote.total), { bold: true })}
+        {line(`Total settlement balance${quote.loans.length ? ` (${quote.loans.map((l) => l.loan_label || l.loan_number).join(', ')})` : ''}`, peso(quote.total), { bold: true })}
         {line('New loan amount', peso(principal))}
         {toNumber(fees) > 0 && line('Less: fees & charges deducted', `− ${peso(fees)}`, { minus: true })}
         {line('Less: settlement balance', `− ${peso(quote.total)}`, { minus: true })}
@@ -102,12 +102,13 @@ export function RenewalBreakdown({ quote, principal, fees, netRelease }: {
 }
 
 /** "2 Regular Loans" / "1 CA": what a borrower in a list already has running. Nothing when they have none. */
-export function LoanCountPills({ loans, className }: { loans?: { loan_type: LoanType }[]; className?: string }) {
+export function LoanCountPills({ loans, suspended, className }: { loans?: { loan_type: LoanType }[]; suspended?: boolean; className?: string }) {
   const ca = loans?.filter((l) => l.loan_type === 'cash_advance').length ?? 0
   const regular = (loans?.length ?? 0) - ca
-  if (!ca && !regular) return null
+  if (!ca && !regular && !suspended) return null
   return (
     <span className={cn('mt-1 flex flex-wrap gap-1', className)}>
+      {suspended && <Pill tone="red" dot={false}>Suspended — no new loans</Pill>}
       {regular > 0 && <Pill tone="blue" dot={false}>{regular} Regular Loan{regular === 1 ? '' : 's'}</Pill>}
       {ca > 0 && <Pill tone="amber" dot={false}>{ca} CA</Pill>}
     </span>

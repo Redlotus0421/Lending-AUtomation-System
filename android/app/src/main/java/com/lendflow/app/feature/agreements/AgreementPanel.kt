@@ -623,7 +623,7 @@ private fun InAppSignDialog(agreement: Row, role: String, coMakerName: String, b
         }
         if (role != "lender" && !party) Field("Witness full name") { TextInput(name, { name = it }) }
         if (p == null) {
-            SignaturePad(sig)
+            SignaturePad(sig, title = "${when { role == "lender" -> "Lender"; isBorrower -> "Borrower"; isCoMaker -> "Co-maker"; else -> "Witness" }} signature" + if (signerName.isNotBlank()) " — $signerName" else "")
         } else {
             Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).border(1.dp, LF.Border, RoundedCornerShape(12.dp)).background(Color.White).padding(16.dp)) {
                 Text("Signature preview", fontSize = 12.sp, color = LF.MutedForeground)

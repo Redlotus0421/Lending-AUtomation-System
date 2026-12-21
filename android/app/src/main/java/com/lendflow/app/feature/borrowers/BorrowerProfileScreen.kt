@@ -1,5 +1,9 @@
 package com.lendflow.app.feature.borrowers
 
+import androidx.compose.foundation.border
+import com.lendflow.app.data.has
+import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material.icons.filled.PauseCircle
 import com.lendflow.app.app.MIGRATE_LOANS
 import androidx.compose.material.icons.filled.DriveFolderUpload
 import androidx.compose.foundation.background
@@ -114,6 +118,8 @@ fun BorrowerProfileScreen(id: String) {
     val initialTab = remember { Route(router.current).param("tab") }
     var tab by rememberSaveable(id) { mutableStateOf(initialTab ?: "overview") }
     var statusAction by remember { mutableStateOf<String?>(null) }
+    /** "suspend" or "reactivate" */
+    var suspendAction by remember { mutableStateOf<String?>(null) }
     var menu by remember { mutableStateOf(false) }
     val viewer = rememberBorrowerFileViewer()
 
@@ -128,6 +134,7 @@ fun BorrowerProfileScreen(id: String) {
     }
     val bid = b.str("id")
     val status = b.str("status")
+    val suspended = b.has("suspended_at")
 
     val loanRows = loans.data ?: emptyList()
     val booked = loanRows.filter { it.str("status") in listOf("active", "completed", "defaulted") }
@@ -156,6 +163,7 @@ fun BorrowerProfileScreen(id: String) {
                         Text(b.str("full_name"), fontSize = if (compact) 20.sp else 24.sp, fontWeight = FontWeight.SemiBold, color = LF.Foreground,
                             modifier = Modifier.align(Alignment.CenterVertically))
                         Box(Modifier.align(Alignment.CenterVertically)) { BorrowerStatusBadge(status) }
+                        if (suspended) Box(Modifier.align(Alignment.CenterVertically)) { Pill("Suspended", Tone.amber) }
                         Box(Modifier.align(Alignment.CenterVertically)) { RiskBadge(b.strOrNull("risk_rating")) }
                     }
                     Text("${b.str("borrower_code")} · Registered ${fmtDate(b.strOrNull("created_at"))}", fontSize = 14.sp, color = LF.MutedForeground,
@@ -172,7 +180,7 @@ fun BorrowerProfileScreen(id: String) {
             }
             val actions: @Composable () -> Unit = {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (auth.can("loans.create") && status == "active") {
+                    if (auth.can("loans.create") && status == "active" && !suspended) {
                         Btn(if (auth.isSimplified) "Reloan / Renew" else "New loan", { router.go("/loans/new?borrower=$bid") }, icon = Icons.Default.AddCircle)
                     }
                     if (auth.can(MIGRATE_LOANS) && status != "archived") Btn("Migrate existing loan", { router.go("/loans/migrate?borrower=$bid") }, variant = BtnVariant.Outline, icon = Icons.Default.DriveFolderUpload)
@@ -184,6 +192,11 @@ fun BorrowerProfileScreen(id: String) {
                                 Icon(Icons.Default.MoreHoriz, "More actions", tint = LF.Foreground)
                             }
                             DropdownMenu(menu, { menu = false }, modifier = Modifier.background(Color.White)) {
+                                if (suspended) DropdownMenuItem(text = { Text("Reactivate account (lift suspension)") }, leadingIcon = { Icon(Icons.Default.PlayCircle, null) },
+                                    onClick = { menu = false; suspendAction = "reactivate" })
+                                else if (status != "archived") DropdownMenuItem(text = { Text("Suspend account") }, leadingIcon = { Icon(Icons.Default.PauseCircle, null) },
+                                    onClick = { menu = false; suspendAction = "suspend" })
+                                HorizontalDivider(color = LF.Border)
                                 if (status != "active") DropdownMenuItem(text = { Text("Reactivate") }, leadingIcon = { Icon(Icons.Default.Restore, null) },
                                     onClick = { menu = false; statusAction = "active" })
                                 if (status != "blacklisted") DropdownMenuItem(text = { Text("Blacklist") }, leadingIcon = { Icon(Icons.Default.Block, null) },
@@ -211,6 +224,21 @@ fun BorrowerProfileScreen(id: String) {
                     info(Modifier.weight(1f))
                     Spacer(Modifier.width(16.dp))
                     Box(Modifier.widthIn(max = 360.dp)) { actions() }
+                }
+            }
+            if (suspended) {
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 16.dp).clip(RoundedCornerShape(8.dp)).background(LF.Amber50).border(1.dp, LF.Amber200, RoundedCornerShape(8.dp)).padding(12.dp),
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    Icon(Icons.Default.PauseCircle, null, Modifier.padding(top = 2.dp).size(16.dp), tint = LF.Amber800)
+                    Spacer(Modifier.width(8.dp))
+                    Column {
+                        Text("Account suspended on ${fmtDate(b.strOrNull("suspended_at"))}${b.strOrNull("suspension_reason")?.let { " — $it" } ?: ""}.",
+                            fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = LF.Amber800)
+                        Text("No new loans, renewals or cash advances until reactivated. Repayments are still recorded. The balance stays owed in full, but is left out of the dashboard and collection totals.",
+                            fontSize = 12.sp, color = LF.Amber800)
+                    }
                 }
             }
             if (status == "blacklisted") {
@@ -264,7 +292,7 @@ fun BorrowerProfileScreen(id: String) {
             }
             "loans" -> Panel(
                 title = "Loan history",
-                actions = if (auth.can("loans.create") && status == "active") ({
+                actions = if (auth.can("loans.create") && status == "active" && !suspended) ({
                     Btn("New loan", { router.go("/loans/new?borrower=$bid") }, icon = Icons.Default.AddCircle, small = true)
                 }) else null,
             ) {
@@ -279,6 +307,21 @@ fun BorrowerProfileScreen(id: String) {
         }
     }
 
+    suspendAction?.let { action ->
+        val suspend = action == "suspend"
+        ConfirmDialog(
+            title = if (suspend) "Suspend ${b.str("full_name")}?" else "Reactivate ${b.str("full_name")}?",
+            onDismiss = { suspendAction = null },
+            message = if (suspend) "No new loans, renewals or cash advances can be made for this borrower. Existing loans, balances and payment history stay as they are, and repayments can still be recorded. The balance is shown in a separate Suspended summary instead of the active collection figures. Nothing is cancelled or forgiven."
+                else "The borrower can receive new loans and renewals again, and their balances count in the dashboard and collection figures again.",
+            confirmText = if (suspend) "Suspend account" else "Reactivate account",
+            destructive = suspend,
+            reasonLabel = if (suspend) "Reason for suspension" else null,
+            reasonRequired = suspend,
+            successMessage = if (suspend) "Borrower suspended" else "Borrower reactivated",
+            onConfirm = { reason -> BorrowersService.setSuspension(bid, suspend, reason); borrower.reload() },
+        )
+    }
     statusAction?.let { action ->
         val copy = STATUS_COPY.getValue(action)
         ConfirmDialog(
@@ -380,10 +423,20 @@ private fun OverviewTab(
                             }
                         }
                     }
+                    // the latest photo of each side of the ATM card
+                    val docs = rememberLoad(b.str("id")) { BorrowersService.documents(b.str("id")) }.data.orEmpty()
+                    val atmFront = docs.firstOrNull { it.str("document_type") == "atm_card" }?.strOrNull("file_path")
+                    val atmBack = docs.firstOrNull { it.str("document_type") == "atm_card_back" }?.strOrNull("file_path")
                     val images: @Composable (Modifier) -> Unit = { m ->
-                        Row(m, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            IdImage(identity.strOrNull("id_front_path"), "Front", viewer, Modifier.weight(1f))
-                            IdImage(identity.strOrNull("id_back_path"), "Back", viewer, Modifier.weight(1f))
+                        Column(m, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                IdImage(identity.strOrNull("id_front_path"), "ID front", viewer, Modifier.weight(1f))
+                                IdImage(identity.strOrNull("id_back_path"), "ID back", viewer, Modifier.weight(1f))
+                            }
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                IdImage(atmFront, "ATM front", viewer, Modifier.weight(1f))
+                                IdImage(atmBack, "ATM back", viewer, Modifier.weight(1f))
+                            }
                         }
                     }
                     if (wide) {

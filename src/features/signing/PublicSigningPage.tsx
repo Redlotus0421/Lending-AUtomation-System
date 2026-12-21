@@ -305,7 +305,7 @@ function Sign({ ctx, token, nonce, onBack, onSigned, onError }: {
         <p className="text-sm text-muted-foreground">{preview ? 'This exact signature will be placed on the agreement.' : 'Use your finger or a stylus. Turn your phone sideways for more space.'}</p>
       </div>
       {!preview ? (
-        <SignaturePad ref={pad} onChange={setEmpty} height={260} />
+        <SignaturePad ref={pad} onChange={setEmpty} height={260} title={`Signature — ${ctx.session.signer_name}`} />
       ) : (
         <div className="rounded-2xl border bg-white p-5 shadow-card">
           <img src={preview} alt="Your signature" className="mx-auto max-h-40" />

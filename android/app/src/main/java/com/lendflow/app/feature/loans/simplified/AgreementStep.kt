@@ -416,7 +416,7 @@ private fun SignBox(title: String, signerName: String, agreementNumber: String, 
     Panel(title = title, description = hint) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(signerName, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-            SignaturePad(sig)
+            SignaturePad(sig, title = "$title — $signerName")
             CheckboxRow(ok, { ok = it }, consent)
             Btn(
                 if (runner.busy) "Saving the signature…" else "Sign agreement",

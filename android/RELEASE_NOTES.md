@@ -3,6 +3,14 @@
 Each section is shown in the in-app update prompt (scripts/publish-android.mjs reads the section
 matching versionName in app/build.gradle.kts). Keep it short and in plain language.
 
+## 1.17
+• Every loan has an account name everywhere: Regular Loan #1, Regular Loan #2, Cash Advance #1 (CA). Receipts show it too.
+• Suspend or reactivate a borrower from the profile (a reason is needed). A suspended borrower gets no new loan, renewal or cash advance; payments are still recorded and their balance is kept in a separate Suspended summary.
+• A clearer dashboard: what to collect today and this week, money in and out, and what is still owed.
+• ID and ATM card: take or upload the front and the back (back optional), preview, retake or replace.
+• Agreements show the borrower's photo, larger bold details and bigger signatures.
+• Expand the signature box to sign on a full screen; Save brings the signature back.
+
 ## 1.16
 • Renewals now deduct the full settlement balance of the previous loan: remaining principal, outstanding interest, charges and penalties. Flat loans include all remaining interest; diminishing loans only interest due or earned so far.
 • You see each amount, the new loan amount and the cash to release. If the new loan is not enough, the shortfall is shown and the renewal cannot continue.

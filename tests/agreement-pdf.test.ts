@@ -1,9 +1,11 @@
 // Renders the agreement PDF the way the Edge Functions do (same code, pdf-lib in Node).
 import { writeFileSync } from 'node:fs'
 import { deflateSync } from 'node:zlib'
-import { PDFDocument } from 'pdf-lib'
+import { PDFDict, PDFDocument, PDFName } from 'pdf-lib'
 import { describe, expect, it } from 'vitest'
 import { embedSignatures, renderAgreementPdf } from '../supabase/functions/_shared/pdf/agreement.ts'
+import { PHOTO_BOX } from '../supabase/functions/_shared/pdf/personalForm.ts'
+import { jpegOrientation } from '../supabase/functions/_shared/pdf/writer.ts'
 import { personalFormValues, repaymentSummary, sampleRenderData, type RenderData } from '../supabase/functions/_shared/template.ts'
 
 const FORM_BODY = ['## Loan Details', '', '{{disclosure_table}}', '', '## Repayment Schedule', '',
@@ -97,5 +99,42 @@ describe('Personal Loan Agreement Form', () => {
     expect(pdf.pageCount).toBe(1)
     expect(Object.keys(pdf.fields).sort()).toEqual(['borrower', 'co_maker', 'lender'])
     expect(pdf.fields.borrower.height).toBe(54)
+  })
+
+  it('prints the borrower photo in the upper-left corner and leaves room for large signatures', async () => {
+    const d = formData()
+    const withPhoto = await renderAgreementPdf(d, null, png(300, 400))
+    const without = await renderAgreementPdf(d)
+    out('form-photo.pdf', withPhoto.bytes)
+    // the photo is an image on page 1; without one an empty box is drawn instead
+    const images = async (bytes: Uint8Array) => {
+      const doc = await PDFDocument.load(bytes)
+      const res = doc.getPage(0).node.Resources()
+      const xo = res?.lookupMaybe(PDFName.of('XObject'), PDFDict)
+      return xo ? xo.keys().length : 0
+    }
+    expect(await images(withPhoto.bytes)).toBe(1)
+    expect(await images(without.bytes)).toBe(0)
+    // the photo box is above the first line and left of the title
+    expect(PHOTO_BOX.x).toBe(48)
+    expect(PHOTO_BOX.y).toBeGreaterThan(706 + 14)
+    // signatures are drawn up to 48 pt tall (32 before) and do not reach the line above or its small print
+    const f = withPhoto.fields
+    expect(f.borrower.height - 4).toBe(48)
+    expect(f.borrower.y + f.borrower.height - 4).toBeLessThan(436 - 3)
+    expect(f.borrower.textY - 8.5 - 2).toBeGreaterThan(f.lender.y + f.lender.height - 4)
+    expect(f.lender.textY - 8.5 - 2).toBeGreaterThan(f.co_maker.y + f.co_maker.height - 4)
+    // a photo that is not a PNG or JPEG is left out without failing the agreement
+    const odd = await renderAgreementPdf(d, null, new Uint8Array([1, 2, 3, 4]))
+    expect(await images(odd.bytes)).toBe(0)
+  })
+
+  it('reads the orientation of phone photos so they are drawn upright', () => {
+    // SOI, APP1 "Exif" with a big-endian TIFF header and one IFD entry: orientation = 6
+    const exif = [0x45, 0x78, 0x69, 0x66, 0, 0, 0x4d, 0x4d, 0, 0x2a, 0, 0, 0, 8, 0, 1, 0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, 6, 0, 0, 0, 0, 0, 0]
+    const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe1, 0, exif.length + 2, ...exif, 0xff, 0xda, 0, 2])
+    expect(jpegOrientation(jpeg)).toBe(6)
+    expect(jpegOrientation(new Uint8Array([0xff, 0xd8, 0xff, 0xda, 0, 2]))).toBe(1)
+    expect(jpegOrientation(png(2, 2))).toBe(1)
   })
 })

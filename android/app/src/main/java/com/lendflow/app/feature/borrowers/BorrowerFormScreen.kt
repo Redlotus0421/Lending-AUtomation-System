@@ -1,5 +1,8 @@
 package com.lendflow.app.feature.borrowers
 
+import com.lendflow.app.ui.components.rememberCameraCapture
+import com.lendflow.app.ui.components.rememberFilePicker
+import com.lendflow.app.ui.components.PhotoSlot
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -149,7 +152,7 @@ private fun validate(v: Map<String, String>): Map<String, String> {
 
 private fun n(v: String?): String? = v?.trim()?.ifEmpty { null }
 
-private class Existing(val b: JRow, val identity: JRow?, val guarantor: JRow?)
+private class Existing(val b: JRow, val identity: JRow?, val guarantor: JRow?, val atm: JRow? = null, val atmBack: JRow? = null)
 
 private data class DupKey(val fn: String, val ln: String, val dob: String, val mobile: String, val idType: String, val idNumber: String)
 
@@ -180,11 +183,17 @@ fun BorrowerFormScreen(id: String?) {
 
     val existing = rememberLoad(id, live = false, enabled = isEdit) {
         if (id == null) null
-        else Existing(
-            BorrowersService.get(id),
-            if (canSensitive) BorrowersService.identity(id) else null,
-            BorrowersService.guarantors(id).firstOrNull(),
-        )
+        else {
+            // the latest photo of each side of the ATM card (documents are newest first)
+            val docs = if (canSensitive) try { BorrowersService.documents(id) } catch (_: Exception) { emptyList() } else emptyList()
+            Existing(
+                BorrowersService.get(id),
+                if (canSensitive) BorrowersService.identity(id) else null,
+                BorrowersService.guarantors(id).firstOrNull(),
+                docs.firstOrNull { it.str("document_type") == "atm_card" },
+                docs.firstOrNull { it.str("document_type") == "atm_card_back" },
+            )
+        }
     }
 
     val values = remember { mutableStateMapOf<String, String>().apply { putAll(blankValues()) } }
@@ -222,6 +231,20 @@ fun BorrowerFormScreen(id: String?) {
     var photo by remember { mutableStateOf<PickedFile?>(null) }
     var idFront by remember { mutableStateOf<PickedFile?>(null) }
     var idBack by remember { mutableStateOf<PickedFile?>(null) }
+    var atmFront by remember { mutableStateOf<PickedFile?>(null) }
+    var atmBack by remember { mutableStateOf<PickedFile?>(null) }
+    val atmFrontPath = existing.data?.atm.strOrNull("file_path")?.ifBlank { null }
+    val atmBackPath = existing.data?.atmBack.strOrNull("file_path")?.ifBlank { null }
+    // the camera and the file chooser fill whichever card side was tapped
+    var cardTarget by remember { mutableStateOf("id") }
+    fun takeCard(f: PickedFile) {
+        if (f.size > 10 * 1024 * 1024) { Toasts.error("Files must be 10 MB or smaller"); return }
+        when (cardTarget) { "id" -> idFront = f; "id_back" -> idBack = f; "atm" -> atmFront = f; else -> atmBack = f }
+    }
+    val cardPicker = rememberFilePicker { takeCard(it) }
+    val cardCamera = rememberCameraCapture { takeCard(it) }
+    fun shootCard(k: String) { cardTarget = k; cardCamera.launch() }
+    fun chooseCard(k: String) { cardTarget = k; cardPicker.launch(arrayOf("image/*", "application/pdf")) }
     val photoPath = existing.data?.b.strOrNull("profile_photo_path")?.ifBlank { null }
     val idFrontPath = existing.data?.identity.strOrNull("id_front_path")?.ifBlank { null }
     val idBackPath = existing.data?.identity.strOrNull("id_back_path")?.ifBlank { null }
@@ -319,6 +342,9 @@ fun BorrowerFormScreen(id: String?) {
                         idBack?.let { patch["id_back_path"] = BorrowersService.uploadBorrowerFile(orgId, borrowerId, "identity", it) }
                         BorrowersService.saveIdentity(borrowerId, patch)
                     }
+                    // the ATM card: front and (optional) back, kept with the identity documents
+                    if (canSensitive) atmFront?.let { BorrowersService.addDocument(orgId, borrowerId, it, "atm_card", "ATM card (front)", "identity") }
+                    if (canSensitive) atmBack?.let { BorrowersService.addDocument(orgId, borrowerId, it, "atm_card_back", "ATM card (back)", "identity") }
                 } catch (e: Exception) {
                     uploadFailed = true
                     Toasts.error("Borrower saved, but a file upload failed: ${e.readable()}")
@@ -472,24 +498,12 @@ fun BorrowerFormScreen(id: String?) {
                         GridCell { Select_("id_type", "ID type", withBlank("Select ID type", PH_ID_TYPES)) },
                         GridCell { Text_("id_number", "ID number") },
                         GridCell { Date_("id_expiry", "Expiry date", hint = "If applicable") },
-                        GridCell {
-                            Field("Front of ID") {
-                                FileDrop(
-                                    onFile = { idFront = it },
-                                    label = idFront?.name ?: if (idFrontPath != null) "Replace front image" else "Capture front of ID",
-                                    hint = "Ensure all text is readable", picked = idFront, existingPath = idFrontPath,
-                                )
-                            }
-                        },
-                        GridCell {
-                            Field("Back of ID") {
-                                FileDrop(
-                                    onFile = { idBack = it },
-                                    label = idBack?.name ?: if (idBackPath != null) "Replace back image" else "Capture back of ID",
-                                    hint = "Optional for single-sided IDs", picked = idBack, existingPath = idBackPath,
-                                )
-                            }
-                        },
+                        GridCell { PhotoSlot("ID — front", idFront, { shootCard("id") }, { chooseCard("id") }, savedPath = idFrontPath, hint = "Ensure all text is readable") },
+                        GridCell { PhotoSlot("ID — back", idBack, { shootCard("id_back") }, { chooseCard("id_back") }, savedPath = idBackPath, optional = true,
+                            onRemove = { idBack = null }, hint = "Leave empty for a one-sided ID") },
+                        GridCell { PhotoSlot("ATM card — front", atmFront, { shootCard("atm") }, { chooseCard("atm") }, savedPath = atmFrontPath, hint = "Card name and number visible") },
+                        GridCell { PhotoSlot("ATM card — back", atmBack, { shootCard("atm_back") }, { chooseCard("atm_back") }, savedPath = atmBackPath, optional = true,
+                            onRemove = { atmBack = null }) },
                         GridCell {
                             Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(LF.Slate50).padding(12.dp)) {
                                 Icon(Icons.Default.Lock, null, Modifier.size(14.dp).padding(top = 2.dp), tint = LF.MutedForeground)

@@ -2,6 +2,7 @@ package com.lendflow.app.feature.loans.simplified
 
 // Port of src/features/loans/simplified/shared.tsx
 
+import com.lendflow.app.data.has
 import com.lendflow.app.util.Tone
 import com.lendflow.app.ui.components.Pill
 import androidx.compose.foundation.layout.FlowRow
@@ -121,7 +122,7 @@ fun RenewalBreakdown(quote: Row, principal: Double, fees: Double, netRelease: Do
         Line("Outstanding interest", peso(loans.sumOf { it.num("payoff_interest") }), note = if (bases.size == 1) interestNote(bases[0]) else null)
         loans.sumOf { it.num("payoff_charges") }.let { if (it > 0) Line("Unpaid charges", peso(it)) }
         loans.sumOf { it.num("payoff_penalties") }.let { if (it > 0) Line("Late penalties", peso(it)) }
-        Line("Total settlement balance" + if (loans.isNotEmpty()) " (${loans.joinToString(", ") { it.str("loan_number") }})" else "", peso(total), bold = true)
+        Line("Total settlement balance" + if (loans.isNotEmpty()) " (${loans.joinToString(", ") { it.strOrNull("loan_label") ?: it.str("loan_number") }})" else "", peso(total), bold = true)
         Line("New loan amount", peso(principal))
         if (fees > 0) Line("Less: fees & charges deducted", "− ${peso(fees)}", minus = true)
         Line("Less: settlement balance", "− ${peso(total)}", minus = true)
@@ -148,8 +149,10 @@ fun LoanCountPills(borrower: Row) {
     val loans = borrower.objs("loans")
     val ca = loans.count { it.str("loan_type") == "cash_advance" }
     val regular = loans.size - ca
-    if (loans.isEmpty()) return
+    val suspended = borrower.has("suspended_at")
+    if (loans.isEmpty() && !suspended) return
     FlowRow(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (suspended) Pill("Suspended — no new loans", Tone.red, dot = false)
         if (regular > 0) Pill("$regular Regular Loan${if (regular == 1) "" else "s"}", Tone.blue, dot = false)
         if (ca > 0) Pill("$ca CA", Tone.amber, dot = false)
     }
