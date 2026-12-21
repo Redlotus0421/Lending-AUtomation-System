@@ -111,6 +111,22 @@ fun PrintDialog(job: PrintJob, onDismiss: () -> Unit) {
             }
         }
     }
+    fun testPrint() {
+        gate.ensure(scan = false) {
+            val s = ReceiptPrefs.printer(ctx) ?: run { pickerOpen = true; return@ensure }
+            busy = "test"
+            scope.launch {
+                try {
+                    val when_ = java.text.SimpleDateFormat("MMM d, yyyy h:mm a", java.util.Locale.US).format(java.util.Date())
+                    val text = "\u001b@\u001ba\u0001\u001bE\u0001LendFlow test print\n\u001bE\u0000${s.name}\n$when_\n$paper mm paper\n\n\n\n"
+                    val name = ThermalPrinter.print(ctx, s, text.toByteArray(Charsets.US_ASCII) + byteArrayOf(0x1d, 0x56, 0x42, 0x00))
+                    Toasts.success("Test sent to $name")
+                } catch (e: Exception) {
+                    Toasts.error(e.message?.ifBlank { null } ?: "The test could not be printed")
+                } finally { busy = null }
+            }
+        }
+    }
     fun printBluetooth() {
         gate.ensure(scan = false) {
             PrinterHub.nudge()
@@ -144,6 +160,10 @@ fun PrintDialog(job: PrintJob, onDismiss: () -> Unit) {
     ) {
         if (hasBt) {
             PrinterStatusCard(status, saved, onChoose = { gate.ensure(scan = false) { pickerOpen = true } }, onFix = { gate.ensure(scan = false) { PrinterHub.nudge() } })
+            if (saved != null) {
+                Btn(if (busy == "test") "Printing test…" else "Test print", { testPrint() }, Modifier.fillMaxWidth(), variant = BtnVariant.Ghost,
+                    icon = Icons.Default.Print, small = true, loading = busy == "test", enabled = busy == null)
+            }
         }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("Paper width", Modifier.weight(1f), fontSize = 13.sp, fontWeight = FontWeight.Medium, color = LF.MutedForeground)

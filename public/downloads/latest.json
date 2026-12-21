@@ -1,10 +1,10 @@
 {
-  "versionCode": 20,
-  "versionName": "1.19",
-  "url": "/downloads/LendFlow-v1.19.apk",
-  "sha256": "6822d5daf73b4f1e62391835acc793cfbd48c7a8f22e1527b7a80276cc9956cf",
+  "versionCode": 21,
+  "versionName": "1.20",
+  "url": "/downloads/LendFlow-v1.20.apk",
+  "sha256": "7531491a84a63502bde3d8bfd37186cb272936d0ee2645e3dd1e181d51086602",
   "size": 2766061,
   "minVersionCode": 1,
-  "notes": "• Print anything — receipts, agreements, payment records and reports: a print card lets you choose Print via Bluetooth or Print / Save as PDF.\n• Your Bluetooth printer is remembered and connects by itself: when the app opens, when the printer is turned off and on again, and after the phone or tablet restarts. The print card shows whether it is connected.\n• Agreements and other full pages can now go to the Bluetooth printer too (shrunk to the roll width).",
-  "publishedAt": "2026-12-21T12:53:01.617Z"
+  "notes": "• Fixed: printing to a Bluetooth printer that shows \"Connected\" but printed nothing. Each print now uses a fresh connection to the printer, like before, while the printer still connects by itself.\n• New \"Test print\" in the print card prints a short test slip.",
+  "publishedAt": "2026-12-21T13:00:15.817Z"
 }

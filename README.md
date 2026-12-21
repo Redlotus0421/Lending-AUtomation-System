@@ -169,7 +169,9 @@ Business logic is **not** in React components:
   to thermal printers as ESC/POS text; full documents are rendered page by page, cropped to their content, fitted to
   the roll width (384 dots on 58 mm, 576 on 80 mm) and sent as ESC/POS raster images. Android keeps the registered
   printer connected (`PrinterHub`: connects when the app opens, reconnects on Bluetooth on/off, link loss and printer
-  power-on, retries while the app is in front; with no printer registered, the only paired printer is taken). The web
+  power-on, retries while the app is in front; with no printer registered, the only paired printer is taken). Each print
+  on a Bluetooth Classic printer still uses a fresh connection (closed after the printer has taken the data): printers
+  close idle connections without the phone noticing. The web
   remembers the printer and reconnects through `navigator.bluetooth.getDevices()` where the browser offers it;
   elsewhere the printer is chosen once per visit.
 - **Amendments:** a signed agreement can never be overwritten; rescheduling creates an amendment snapshot and a new

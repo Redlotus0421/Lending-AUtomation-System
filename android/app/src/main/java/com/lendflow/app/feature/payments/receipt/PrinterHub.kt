@@ -202,14 +202,17 @@ object PrinterHub {
             try {
                 lock.withLock {
                     _status.value = PrinterStatus.Connecting(target.name)
-                    try {
-                        if (!isConnected(target)) connect(target, adapter)
-                        send(target, data)
-                    } catch (e: PrintError) {
-                        // the link may have dropped since the last print: connect again once and resend
-                        closeAll()
-                        connect(target, adapter)
-                        send(target, data)
+                    when (target.type) {
+                        PrinterType.Classic -> printClassicJob(adapter, target, data)
+                        PrinterType.Ble -> try {
+                            if (!isConnected(target)) connect(target, adapter)
+                            send(target, data)
+                        } catch (e: PrintError) {
+                            // the link may have dropped since the last print: connect again once and resend
+                            closeAll()
+                            connect(target, adapter)
+                            send(target, data)
+                        }
                     }
                     _status.value = PrinterStatus.Connected(target.name)
                 }
@@ -223,6 +226,35 @@ object PrinterHub {
             }
             target.name
         }
+    }
+
+    /**
+     * One print job on a Bluetooth Classic printer, on a connection of its own. Many printers close their end of an
+     * idle connection without the phone noticing: writing to the connection kept since the app opened then "works"
+     * but nothing prints. So the kept connection (which only shows that the printer is there) is closed, a fresh one
+     * is opened, the data is written, the printer is given time to take it all, and the connection is closed — as
+     * before automatic connection. The loop opens the presence connection again afterwards.
+     */
+    private suspend fun printClassicJob(adapter: BluetoothAdapter, target: SavedPrinter, data: ByteArray) {
+        closeClassic()
+        delay(300) // printers that take one connection at a time need a moment after the previous one closed
+        var last: Exception? = null
+        for (attempt in 1..2) {
+            try {
+                connectClassic(adapter, target)
+                send(target, data)
+                // the printer's buffer is small: wait until it has taken everything before closing
+                delay((600L + data.size / 8).coerceAtMost(20_000L))
+                closeClassic()
+                scope.launch { delay(2_000); nudge() } // reopen the presence connection
+                return
+            } catch (e: PrintError) {
+                last = e
+                closeClassic()
+                delay(800)
+            }
+        }
+        throw last ?: PrintError("Could not print on ${target.name}.")
     }
 
     // -----------------------------------------------------------------------
