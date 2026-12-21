@@ -3,6 +3,10 @@
 Each section is shown in the in-app update prompt (scripts/publish-android.mjs reads the section
 matching versionName in app/build.gradle.kts). Keep it short and in plain language.
 
+## 1.21
+• Includes the Bluetooth printing fix from 1.20 (each print uses a fresh connection) and the Test print button.
+• Updates are noticed sooner: the app checks every time it is opened and every 20 minutes while it stays open.
+
 ## 1.20
 • Fixed: printing to a Bluetooth printer that shows "Connected" but printed nothing. Each print now uses a fresh connection to the printer, like before, while the printer still connects by itself.
 • New "Test print" in the print card prints a short test slip.

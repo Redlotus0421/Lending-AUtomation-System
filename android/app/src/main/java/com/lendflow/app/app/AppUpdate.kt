@@ -4,8 +4,8 @@ package com.lendflow.app.app
 //
 // * The web app publishes downloads/latest.json next to the APK (scripts/publish-android.mjs):
 //   { versionCode, versionName, url, sha256, size, minVersionCode, notes, publishedAt }.
-// * Every time the app is opened (cold start or back from the background, at most every 15 minutes)
-//   it reads that file; a higher versionCode shows the update prompt.
+// * Every time the app is opened (cold start or back from the background, at most once a minute), and every
+//   20 minutes while it stays open, it reads that file; a higher versionCode shows the update prompt.
 // * "Update now" downloads the APK inside the app, checks its SHA-256, package name and version, and
 //   hands it to the Android package installer. Android itself also refuses an update that is not
 //   signed with the same release key, so a tampered file can never replace the app.
@@ -86,7 +86,7 @@ object AppUpdate {
     /** Reads latest.json. Returns the newer release, or null when this version is current. Never throws when [force] is false. */
     suspend fun check(force: Boolean): AppRelease? = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
-        if (!force && now - lastCheck < 15 * 60_000L) return@withContext _available.value
+        if (!force && now - lastCheck < 60_000L) return@withContext _available.value
         try {
             val base = BuildConfig.UPDATE_URL.toHttpUrl()
             val req = Request.Builder()
