@@ -1,9 +1,10 @@
 // What the "Record payment" steps show: who has loans to pay, and what is due on each of their loans.
 import { toNumber } from '@/lib/format'
+import { labelOf } from '@/lib/loanLabel'
 import type { LoanView } from '@/types/db'
 
 export type Payable = Pick<LoanView,
-  'id' | 'borrower_id' | 'borrower_name' | 'borrower_mobile' | 'loan_number' | 'loan_type' | 'created_at' | 'total_outstanding' |
+  'id' | 'borrower_id' | 'borrower_name' | 'borrower_mobile' | 'loan_number' | 'loan_type' | 'type_seq' | 'loan_label' | 'created_at' | 'total_outstanding' |
   'next_due_date' | 'next_due_amount' | 'overdue_amount' | 'overdue_count' | 'oldest_overdue_date'>
 
 export type Due = { kind: 'overdue' | 'today' | 'upcoming' | 'none'; date: string | null; amount: number }
@@ -33,14 +34,11 @@ export function groupPayers<T extends Payable>(rows: T[]): Payer<T>[] {
 }
 
 /**
- * "Loan 1", "Loan 2", "Cash advance": numbered by the order the loans were made, not by due date, so a
- * loan keeps its name from one collection to the next.
+ * "Regular Loan #1", "Regular Loan #2", "Cash Advance #1 (CA)": each loan's account name, which never changes
+ * (regular loans first, then cash advances, each by account number).
  */
 export function nameLoans<T extends Payable>(loans: T[]): { loan: T; name: string }[] {
-  const ordered = [...loans].sort((a, b) => a.created_at.localeCompare(b.created_at) || a.loan_number.localeCompare(b.loan_number))
-  const part = (list: T[], name: string) => list.map((loan, i) => ({ loan, name: list.length > 1 ? `${name} ${i + 1}` : name }))
-  return [
-    ...part(ordered.filter((l) => l.loan_type !== 'cash_advance'), 'Loan'),
-    ...part(ordered.filter((l) => l.loan_type === 'cash_advance'), 'Cash advance'),
-  ]
+  const order = (a: T, b: T) => (a.type_seq ?? 1e9) - (b.type_seq ?? 1e9) || a.created_at.localeCompare(b.created_at) || a.loan_number.localeCompare(b.loan_number)
+  const named = (list: T[]) => [...list].sort(order).map((loan) => ({ loan, name: labelOf(loan) }))
+  return [...named(loans.filter((l) => l.loan_type !== 'cash_advance')), ...named(loans.filter((l) => l.loan_type === 'cash_advance'))]
 }

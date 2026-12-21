@@ -1,5 +1,6 @@
 package com.lendflow.app.feature.payments
 
+import com.lendflow.app.data.with
 import com.lendflow.app.data.jsonOf
 import com.lendflow.app.feature.payments.receipt.ReceiptAtm
 import com.lendflow.app.feature.payments.receipt.Slip
@@ -106,7 +107,10 @@ class CollectionReceiptTest {
         )
         val m1 = buildReceiptModel(single)
         assertNull(m1.atm)
-        assertEquals("Cash advance", m1.loans.single().label)
+        assertEquals("Cash Advance (CA)", m1.loans.single().label)
+        // receipts issued now carry the loan's account name
+        assertEquals("Cash Advance #2 (CA)", buildReceiptModel(single.with("type_seq", 2)).loans.single().label)
+        assertEquals("Regular Loan #3", buildReceiptModel(single.with("loan_label", "Regular Loan #3")).loans.single().label)
         val cash = text(paymentSlip(m1), 80)
         assertFalse(cash.contains("ATM Withdrawal"))
         assertTrue(Regex("Amount Paid\\s+P2,500\\.00").containsMatchIn(cash))
@@ -165,7 +169,7 @@ class CollectionReceiptTest {
             row("Outstanding Balance", "P0.00"),
             rule,
             "NEW LOAN DETAILS",
-            "Loan",
+            "Regular Loan",
             "LN-2026-000012",
             row("Interest Rate", "3% per month"),
             row("Total Interest", "P3,600.00"),

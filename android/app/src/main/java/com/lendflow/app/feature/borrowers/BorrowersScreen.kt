@@ -1,5 +1,18 @@
 package com.lendflow.app.feature.borrowers
 
+import androidx.compose.foundation.layout.fillMaxWidth
+import com.lendflow.app.data.int
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.border
+import com.lendflow.app.ui.components.StatTone
+import com.lendflow.app.ui.components.StatCard
+import androidx.compose.material.icons.filled.PauseCircle
+import com.lendflow.app.util.Tone
+import com.lendflow.app.ui.components.Pill
+import com.lendflow.app.data.has
+import com.lendflow.app.app.Route
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -73,7 +86,7 @@ private fun loanTotals(b: JRow): LoanTotals {
 }
 
 private val STATUS_FILTERS = listOf(
-    Opt("", "Active & blacklisted"), Opt("active", "Active"), Opt("blacklisted", "Blacklisted"), Opt("archived", "Archived"), Opt("all", "All statuses"),
+    Opt("", "Active & blacklisted"), Opt("active", "Active"), Opt("blacklisted", "Blacklisted"), Opt("suspended", "Suspended"), Opt("archived", "Archived"), Opt("all", "All statuses"),
 )
 private val RISK_FILTERS = listOf(
     Opt("all", "All risk ratings"), Opt("low", "Low risk"), Opt("medium", "Medium risk"), Opt("high", "High risk"), Opt("unrated", "Unrated"),
@@ -84,7 +97,7 @@ fun BorrowersScreen() {
     val auth by AppState.state.collectAsState()
     val router = LocalRouter.current
     var search by rememberSaveable { mutableStateOf("") }
-    var status by rememberSaveable { mutableStateOf("") }
+    var status by rememberSaveable { mutableStateOf(Route(router.current).param("status") ?: "") }
     var risk by rememberSaveable { mutableStateOf("all") }
     var page by rememberSaveable { mutableIntStateOf(0) }
     val debounced = rememberDebounced(search)
@@ -136,7 +149,12 @@ fun BorrowersScreen() {
             else Text("—", fontSize = 14.sp, color = LF.MutedForeground)
         },
         Col<JRow>("Risk", mobile = CellRole.Meta, minWidth = 110.dp) { b -> RiskBadge(b.strOrNull("risk_rating")) },
-        Col<JRow>("Status", mobile = CellRole.Meta, minWidth = 110.dp) { b -> BorrowerStatusBadge(b.strOrNull("status")) },
+        Col<JRow>("Status", mobile = CellRole.Meta, minWidth = 110.dp) { b ->
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                BorrowerStatusBadge(b.strOrNull("status"))
+                if (b.has("suspended_at")) Pill("Suspended", Tone.amber)
+            }
+        },
         Col<JRow>("Registered", mobile = CellRole.Hidden, minWidth = 110.dp) { b -> CellText(fmtDate(b.strOrNull("created_at")), muted = true) },
     )
 
@@ -148,6 +166,7 @@ fun BorrowersScreen() {
                 Btn("Register borrower", { router.go("/borrowers/new") }, icon = Icons.Default.PersonAdd)
             }) else null,
         )
+        if (status == "suspended") SuspendedSummaryPanel()
         Panel(contentPadding = if (compact) 12.dp else 16.dp) {
             val searchBox: @Composable (Modifier) -> Unit = { m ->
                 SearchField(search, { search = it; page = 0 }, m, placeholder = "Search name, code, mobile or email")
@@ -187,6 +206,54 @@ fun BorrowersScreen() {
                     },
                 )
                 Pagination(page, PAGE_SIZE, data?.count ?: 0, { page = it })
+            }
+        }
+    }
+}
+
+/** What suspended borrowers still owe: kept apart from the active collection figures, never written off. */
+@Composable
+private fun SuspendedSummaryPanel() {
+    val router = LocalRouter.current
+    val q = rememberLoad("suspended-summary") { BorrowersService.suspendedSummary() }
+    val d = q.data
+    Panel(Modifier.padding(bottom = 16.dp), title = "Suspended borrowers",
+        description = "Their balances stay owed in full and repayments are still recorded; they are left out of the dashboard and collection totals.") {
+        if (q.error != null && d == null) { ErrorState(q.error, q.reload); return@Panel }
+        val cards = listOf(
+            Triple("Suspended", d?.let { "${it.int("borrowers")}" } ?: "…", d?.let { "${it.int("loans")} open loan${if (it.int("loans") == 1) "" else "s"}" }),
+            Triple("Still owed", d?.let { peso(it.num("outstanding")) } ?: "…", "Principal, interest, charges, penalties"),
+            Triple("Unpaid principal", d?.let { peso(it.num("outstanding_principal")) } ?: "…", null),
+            Triple("Overdue", d?.let { peso(it.num("overdue")) } ?: "…", null),
+        )
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            cards.chunked(2).forEach { row ->
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    row.forEachIndexed { i, (label, value, hint) ->
+                        StatCard(label, value, Modifier.weight(1f), hint = hint, icon = Icons.Default.PauseCircle,
+                            tone = if (label == "Overdue") StatTone.red else if (i == 0 && label == "Suspended") StatTone.amber else StatTone.navy)
+                    }
+                }
+            }
+            d?.objs("rows")?.takeIf { it.isNotEmpty() }?.let { rows ->
+                Column(Modifier.fillMaxWidth().border(1.dp, LF.Border, RoundedCornerShape(8.dp))) {
+                    rows.forEachIndexed { i, r ->
+                        if (i > 0) HorizontalDivider(color = LF.Border)
+                        Row(Modifier.fillMaxWidth().clickable { router.go("/borrowers/${r.str("borrower_id")}") }.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                                Text("${r.str("full_name")}  ${r.str("borrower_code")}", fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("Since ${fmtDate(r.strOrNull("suspended_at"))}" + (r.strOrNull("suspension_reason")?.let { " · $it" } ?: "") +
+                                    (r.strOrNull("last_payment_date")?.let { " · last paid ${fmtDate(it)}" } ?: ""),
+                                    fontSize = 12.sp, color = LF.MutedForeground, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            }
+                            Column(horizontalAlignment = Alignment.End) {
+                                Text(peso(r.num("outstanding")), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                                if (r.num("overdue") > 0) Text("${peso(r.num("overdue"))} overdue", fontSize = 12.sp, color = LF.Red600)
+                            }
+                        }
+                    }
+                }
             }
         }
     }

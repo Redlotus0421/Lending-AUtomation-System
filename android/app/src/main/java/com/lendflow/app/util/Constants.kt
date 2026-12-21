@@ -33,7 +33,8 @@ val DOCUMENT_TYPES = listOf(
     Opt("business_permit", "Business permit / DTI"),
     Opt("collateral", "Collateral document"),
     Opt("cedula", "Community tax certificate (cedula)"),
-    Opt("atm_card", "ATM card"),
+    Opt("atm_card", "ATM card (front)"),
+    Opt("atm_card_back", "ATM card (back)"),
     Opt("government_id", "Government ID"),
     Opt("other", "Other"),
 )

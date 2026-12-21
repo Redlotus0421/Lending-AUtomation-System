@@ -106,7 +106,8 @@ object AuditService {
 object BorrowersService {
     suspend fun list(search: String? = null, status: String? = null, risk: String? = null, page: Int = 0, pageSize: Int = 25): Supa.Page {
         val q = Supa.from("borrowers").select("*, loans(id, status, total_outstanding)").order("created_at", false)
-        if (!status.isNullOrBlank() && status != "all") q.eq("status", status)
+        if (status == "suspended") q.notNull("suspended_at")
+        else if (!status.isNullOrBlank() && status != "all") q.eq("status", status)
         else if (status.isNullOrBlank()) q.neq("status", "archived")
         if (!risk.isNullOrBlank() && risk != "all") q.eq("risk_rating", risk)
         if (!search.isNullOrBlank()) {
@@ -153,6 +154,13 @@ object BorrowersService {
 
     suspend fun setStatus(id: String, status: String) = update(id, mapOf("status" to status))
 
+    /** Suspend (reason required) or reactivate. No loan, balance or payment is changed. */
+    suspend fun setSuspension(id: String, suspend: Boolean, reason: String?): Row =
+        Supa.rpcObj("set_borrower_suspension", mapOf("p_borrower_id" to id, "p_suspend" to suspend, "p_reason" to reason?.ifBlank { null }))
+
+    /** Suspended borrowers with what they still owe: { borrowers, loans, outstanding, outstanding_principal, overdue, rows[] } */
+    suspend fun suspendedSummary(): Row = Supa.rpcObj("suspended_borrowers_summary")
+
     suspend fun checkDuplicates(firstName: String, lastName: String, dateOfBirth: String?, mobile: String?, idType: String?, idNumber: String?, exclude: String?): List<Row> =
         Supa.rpcList("check_borrower_duplicates", mapOf(
             "p_first_name" to firstName, "p_last_name" to lastName, "p_date_of_birth" to dateOfBirth?.ifBlank { null },
@@ -193,11 +201,11 @@ object BorrowersService {
 
     suspend fun loans(borrowerId: String): List<Row> = Supa.from("v_loans").select("*").eq("borrower_id", borrowerId).order("created_at", false).get()
     suspend fun agreements(borrowerId: String): List<Row> = Supa.from("loan_agreements")
-        .select("id, loan_id, agreement_number, version, kind, status, generated_at, fully_signed_at, unsigned_pdf_path, current_pdf_path, signed_pdf_path, signed_pdf_hash, loans!inner(loan_number, borrower_id)")
+        .select("id, loan_id, agreement_number, version, kind, status, generated_at, fully_signed_at, unsigned_pdf_path, current_pdf_path, signed_pdf_path, signed_pdf_hash, loans!inner(loan_number, loan_type, type_seq, borrower_id)")
         .eq("loans.borrower_id", borrowerId).order("created_at", false).get()
     suspend fun notes(borrowerId: String): List<Row> = Supa.from("loan_notes").select("*, author:user_profiles(full_name)").eq("borrower_id", borrowerId)
         .order("created_at", false).limit(200).get()
-    suspend fun payments(borrowerId: String): List<Row> = Supa.from("loan_payments").select("*, loans(loan_number)").eq("borrower_id", borrowerId)
+    suspend fun payments(borrowerId: String): List<Row> = Supa.from("loan_payments").select("*, loans(loan_number, loan_type, type_seq)").eq("borrower_id", borrowerId)
         .order("payment_date", false).order("created_at", false).get()
 }
 
@@ -319,7 +327,7 @@ object PaymentsService {
 
     suspend fun list(from: String? = null, to: String? = null, method: String? = null, status: String? = null, search: String? = null, collectorId: String? = null, page: Int = 0, pageSize: Int = 25): Supa.Page {
         val q = Supa.from("loan_payments")
-            .select("*, loans(loan_number), borrowers(full_name, borrower_code), payment_receipts(receipt_number, is_void), receiver:user_profiles!loan_payments_received_by_fkey(full_name)")
+            .select("*, loans(loan_number, loan_type, type_seq), borrowers(full_name, borrower_code), payment_receipts(receipt_number, is_void), receiver:user_profiles!loan_payments_received_by_fkey(full_name)")
             .order("payment_date", false).order("created_at", false)
         // money collected in LendFlow, the same as the totals and reports; payments made before LendFlow are on the loan page
         q.eq("is_migrated", false)
@@ -336,7 +344,7 @@ object PaymentsService {
     }
 
     suspend fun get(id: String): Row = Supa.from("loan_payments")
-        .select("*, loans(loan_number, status), borrowers(full_name, borrower_code, mobile_number), payment_receipts(*), payment_allocations(*, loan_installments(installment_no, due_date))")
+        .select("*, loans(loan_number, loan_type, type_seq, status), borrowers(full_name, borrower_code, mobile_number), payment_receipts(*), payment_allocations(*, loan_installments(installment_no, due_date))")
         .eq("id", id).single()
 
     suspend fun collectionsSummary(): Row = Supa.rpcObj("collections_summary")
@@ -344,6 +352,8 @@ object PaymentsService {
     /** view: due_today | upcoming | overdue | partially_paid | paid */
     suspend fun installments(view: String, today: String, days: Int = 14, search: String? = null, collectorId: String? = null, from: String? = null, to: String? = null, page: Int = 0, pageSize: Int = 50): Supa.Page {
         val q = Supa.from("v_installments").select("*").inList("loan_status", listOf("active", "defaulted", "completed"))
+        // what is still to be collected leaves out suspended borrowers (their payments still appear once made)
+        if (view != "paid") q.eq("borrower_suspended", false)
         when (view) {
             "due_today" -> q.eq("due_date", today).inList("status", listOf("pending", "partially_paid")).order("borrower_name")
             "upcoming" -> q.gt("due_date", today).lte("due_date", addDays(today, days)).inList("status", listOf("pending", "partially_paid"))
@@ -372,7 +382,7 @@ object PaymentsService {
 
     /** Loans with overdue installments; collectorId "none" = unassigned. */
     suspend fun overdueLoans(search: String? = null, collectorId: String? = null, minDays: Int? = null, maxDays: Int? = null, page: Int = 0, pageSize: Int = 25): Supa.Page {
-        val q = Supa.from("v_loans").select("*").inList("status", listOf("active", "defaulted")).gt("overdue_count", 0)
+        val q = Supa.from("v_loans").select("*").inList("status", listOf("active", "defaulted")).gt("overdue_count", 0).eq("borrower_suspended", false)
             .order("days_overdue", false).order("overdue_amount", false)
         if (minDays != null) q.gte("days_overdue", minDays)
         if (maxDays != null) q.lte("days_overdue", maxDays)
@@ -471,7 +481,7 @@ object TemplatesService {
 
 object AgreementsService {
     suspend fun list(status: String? = null, search: String? = null, page: Int = 0, pageSize: Int = 25): Supa.Page {
-        val q = Supa.from("loan_agreements").select("*, loans!inner(loan_number, borrower_id, status, borrowers(full_name))").order("created_at", false)
+        val q = Supa.from("loan_agreements").select("*, loans!inner(loan_number, loan_type, type_seq, borrower_id, status, borrowers(full_name))").order("created_at", false)
         if (!status.isNullOrBlank() && status != "all") q.eq("status", status)
         if (!search.isNullOrBlank()) q.or("agreement_number.ilike.%${cleanSearch(search)}%")
         return q.page(page, pageSize).getPage()

@@ -14,6 +14,7 @@ import { fmtDate, fmtDateTime, peso, titleCase, toNumber } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { ReceiptCard, usePaymentSlip } from './receipt/ReceiptCard'
 import { downloadReceiptPdf, printReceipt, savedPaper } from './receipt/print'
+import { labelOf } from '@/lib/loanLabel'
 
 type Allocation = {
   id: string; installment_id: string; principal_amount: number; interest_amount: number; charges_amount: number
@@ -80,7 +81,7 @@ export default function PaymentDetailPage() {
             </button>
           }
           title={<span className="flex flex-wrap items-center gap-2">{p.payment_number} {reversed ? <Pill tone="red">Reversed</Pill> : <Pill tone="green">Posted</Pill>}</span>}
-          description={<>{p.is_migrated ? 'Paid before LendFlow' : <>Receipt {receipt?.receipt_number ?? '—'}</>} · {p.borrowers?.full_name} · <Link className="text-blue-600 hover:underline" to={`/loans/${p.loan_id}`}>{p.loans?.loan_number}</Link></>}
+          description={<>{p.is_migrated ? 'Paid before LendFlow' : <>Receipt {receipt?.receipt_number ?? '—'}</>} · {p.borrowers?.full_name} · <Link className="text-blue-600 hover:underline" to={`/loans/${p.loan_id}`}>{p.loans ? `${labelOf(p.loans)} · ${p.loans.loan_number}` : ''}</Link></>}
           actions={
             <>
               <Button variant="outline" className="bg-white" onClick={printSlip} disabled={!receiptSlip.slip}>
@@ -119,7 +120,7 @@ export default function PaymentDetailPage() {
               { label: 'Type', value: p.method === 'renewal' ? 'Renewal settlement' : p.payment_type === 'settlement' ? 'Early settlement' : 'Regular' },
               { label: 'Method', value: titleCase(p.method) },
               { label: 'Reference', value: p.reference_no || '—' },
-              { label: 'Loan', value: <span className="flex items-center gap-2"><Link className="text-blue-600 hover:underline" to={`/loans/${p.loan_id}`}>{p.loans?.loan_number}</Link>{p.loans?.status && <LoanStatusBadge status={p.loans.status} />}</span> },
+              { label: 'Loan', value: <span className="flex items-center gap-2"><Link className="text-blue-600 hover:underline" to={`/loans/${p.loan_id}`}>{p.loans ? `${labelOf(p.loans)} · ${p.loans.loan_number}` : ''}</Link>{p.loans?.status && <LoanStatusBadge status={p.loans.status} />}</span> },
               { label: 'Borrower', value: <Link className="text-blue-600 hover:underline" to={`/borrowers/${p.borrower_id}`}>{p.borrowers?.full_name}</Link> },
               { label: 'Received by', value: r.collector_name ?? '—' },
               { label: 'Recorded', value: `${fmtDateTime(p.created_at)}${r.recorded_by ? ` by ${r.recorded_by}` : ''}` },

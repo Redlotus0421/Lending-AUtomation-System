@@ -1,5 +1,6 @@
 package com.lendflow.app.feature.loans
 
+import com.lendflow.app.util.labelOf
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -303,10 +304,11 @@ private fun LoanHeader(loan: Row, onBack: () -> Unit, onBorrower: () -> Unit, ac
         }
         Spacer(Modifier.height(6.dp))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(loan.str("loan_number"), Modifier.align(Alignment.CenterVertically), style = MaterialTheme.typography.headlineSmall, color = LF.Foreground)
+            Text(labelOf(loan), Modifier.align(Alignment.CenterVertically), style = MaterialTheme.typography.headlineSmall, color = LF.Foreground)
+            Text(loan.str("loan_number"), Modifier.align(Alignment.CenterVertically), fontSize = 14.sp, color = LF.MutedForeground)
             LoanStatusBadge(loan.strOrNull("status"), Modifier.align(Alignment.CenterVertically))
+            if (loan.bool("borrower_suspended")) Pill("Borrower suspended", Tone.amber, dot = false, modifier = Modifier.align(Alignment.CenterVertically))
             if (loan.str("lending_mode") == "simplified") Pill("Simplified", Tone.teal, dot = false, modifier = Modifier.align(Alignment.CenterVertically))
-            if (loan.str("loan_type") == "cash_advance") Pill("Cash advance", Tone.violet, dot = false, modifier = Modifier.align(Alignment.CenterVertically))
             if (loan.bool("is_migrated")) Pill("Migrated", Tone.blue, dot = false, modifier = Modifier.align(Alignment.CenterVertically))
         }
         Spacer(Modifier.height(4.dp))

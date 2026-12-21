@@ -21,6 +21,7 @@ export function cashAdvanceFor(s: SimplifiedBorrowerStatus): { mode: 'new' | 'ad
   const name = s.borrower.full_name
   const cap = s.capacity
   if (s.borrower.status !== 'active') return { blocked: `${name} is not an active borrower.` }
+  if (s.borrower.suspended) return { blocked: `${name} is suspended${s.borrower.suspension_reason ? ` (${s.borrower.suspension_reason})` : ''}. No cash advance can be given until the account is reactivated.` }
   if (cap && !cap.can_add) {
     return {
       blocked: cap.allow_multiple
@@ -78,7 +79,7 @@ export function CashAdvancePicker({ onPick, onBack, onRegister }: {
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-base font-medium">{b.full_name}</span>
                   <span className="block truncate text-xs text-muted-foreground">{phMobile(b.mobile_number)}{b.employer_name ? ` · ${b.employer_name}` : ''}</span>
-                  <LoanCountPills loans={b.loans} />
+                  <LoanCountPills loans={b.loans} suspended={!!b.suspended_at} />
                 </span>
                 {checking === b.id ? <Spinner className="size-5" /> : <ArrowRight className="size-5 shrink-0 text-[#2563EB]" />}
               </button>

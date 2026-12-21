@@ -313,7 +313,7 @@ fun PublicSigningScreen(token: String, onClose: () -> Unit) {
                             if (p != null) "This exact signature will be placed on the agreement." else "Use your finger or a stylus. Turn your phone sideways for more space.",
                         )
                         if (p == null) {
-                            SignaturePad(sig, height = 260.dp)
+                            SignaturePad(sig, height = 260.dp, title = "Signature — $signerName")
                         } else {
                             Card {
                                 SignatureImage(p, maxHeight = 160.dp)

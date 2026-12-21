@@ -1,5 +1,5 @@
 import { supabase } from '@/lib/supabase'
-import type { CollectionQuote, CollectionResult, InstallmentView, LoanView, Payment, PaymentResult, Receipt, ReportResult } from '@/types/db'
+import type { CollectionQuote, CollectionResult, InstallmentView, LoanType, LoanView, Payment, PaymentResult, Receipt, ReportResult } from '@/types/db'
 import { invoke, must, rpc, safeFileName, signedUrl, uploadFile } from './api'
 
 export type PaymentInput = {
@@ -33,7 +33,7 @@ export type CollectionInput = {
 }
 
 export type PaymentListItem = Payment & {
-  loans: { loan_number: string } | null
+  loans: { loan_number: string; loan_type?: LoanType; type_seq?: number | null } | null
   borrowers: { full_name: string; borrower_code: string } | null
   payment_receipts: { receipt_number: string; is_void: boolean }[] | { receipt_number: string; is_void: boolean } | null
   receiver: { full_name: string } | null
@@ -65,7 +65,7 @@ export const paymentsService = {
   async list(f: { from?: string; to?: string; method?: string; status?: string; search?: string; collectorId?: string; page?: number; pageSize?: number } = {}) {
     const pageSize = f.pageSize ?? 25
     let q = supabase.from('loan_payments')
-      .select('*, loans(loan_number), borrowers(full_name, borrower_code), payment_receipts(receipt_number, is_void), receiver:user_profiles!loan_payments_received_by_fkey(full_name)', { count: 'exact' })
+      .select('*, loans(loan_number, loan_type, type_seq), borrowers(full_name, borrower_code), payment_receipts(receipt_number, is_void), receiver:user_profiles!loan_payments_received_by_fkey(full_name)', { count: 'exact' })
       .order('payment_date', { ascending: false }).order('created_at', { ascending: false })
       // money collected in LendFlow, the same as the totals and reports; earlier payments are on the loan page
       .eq('is_migrated', false)
@@ -84,12 +84,14 @@ export const paymentsService = {
   },
   async get(id: string) {
     return must(await supabase.from('loan_payments')
-      .select('*, loans(loan_number, status), borrowers(full_name, borrower_code, mobile_number), payment_receipts(*), payment_allocations(*, loan_installments(installment_no, due_date))')
+      .select('*, loans(loan_number, loan_type, type_seq, status), borrowers(full_name, borrower_code, mobile_number), payment_receipts(*), payment_allocations(*, loan_installments(installment_no, due_date))')
       .eq('id', id).single()) as Record<string, any>
   },
   collectionsSummary: () => rpc<{
     today: string; collected_today: number; collected_week: number; collected_month: number; count_today: number
     due_today: number; overdue: number; receivables: number; upcoming_7d: number
+    /** what suspended borrowers still owe: not in the figures above */
+    suspended_outstanding?: number; suspended_borrowers?: number
   }>('collections_summary'),
 
   /** Installments for the Due / Upcoming / Overdue / Partially paid / Completed pages */
@@ -100,6 +102,8 @@ export const paymentsService = {
   }) {
     const pageSize = f.pageSize ?? 50
     let q = supabase.from('v_installments').select('*', { count: 'exact' }).in('loan_status', ['active', 'defaulted', 'completed'])
+    // what is still to be collected leaves out suspended borrowers (their payments still appear once made)
+    if (f.view !== 'paid') q = q.eq('borrower_suspended', false)
     switch (f.view) {
       case 'due_today':
         q = q.eq('due_date', f.today).in('status', ['pending', 'partially_paid']).order('borrower_name')
@@ -142,7 +146,7 @@ export const paymentsService = {
   async overdueLoans(f: { search?: string; collectorId?: string; minDays?: number; maxDays?: number; page?: number; pageSize?: number } = {}) {
     const pageSize = f.pageSize ?? 25
     let q = supabase.from('v_loans').select('*', { count: 'exact' })
-      .in('status', ['active', 'defaulted']).gt('overdue_count', 0)
+      .in('status', ['active', 'defaulted']).gt('overdue_count', 0).eq('borrower_suspended', false)
       .order('days_overdue', { ascending: false }).order('overdue_amount', { ascending: false })
     if (f.minDays !== undefined) q = q.gte('days_overdue', f.minDays)
     if (f.maxDays !== undefined) q = q.lte('days_overdue', f.maxDays)

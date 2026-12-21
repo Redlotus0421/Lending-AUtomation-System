@@ -31,15 +31,16 @@ describe('people to collect from', () => {
 })
 
 describe('loan names', () => {
-  it('numbers loans by when they were made and names the cash advance', () => {
+  it('uses the account name of each loan: regular loans first, then cash advances, by account number', () => {
     const names = nameLoans([
-      loan({ id: 'ca', loan_type: 'cash_advance', created_at: '2026-02-01' }),
-      loan({ id: 'second', created_at: '2026-03-01', next_due_date: '2026-12-14' }),
-      loan({ id: 'first', created_at: '2026-01-01', next_due_date: '2026-12-30' }),
+      loan({ id: 'ca', loan_type: 'cash_advance', type_seq: 1, created_at: '2026-02-01' }),
+      loan({ id: 'second', type_seq: 2, created_at: '2026-03-01', next_due_date: '2026-12-14' }),
+      loan({ id: 'first', type_seq: 1, created_at: '2026-01-01', next_due_date: '2026-12-30' }),
     ])
-    expect(names.map((n) => [n.loan.id, n.name])).toEqual([['first', 'Loan 1'], ['second', 'Loan 2'], ['ca', 'Cash advance']])
+    expect(names.map((n) => [n.loan.id, n.name])).toEqual([['first', 'Regular Loan #1'], ['second', 'Regular Loan #2'], ['ca', 'Cash Advance #1 (CA)']])
   })
-  it('leaves out the number when there is only one of a kind', () => {
-    expect(nameLoans([loan({})])[0].name).toBe('Loan')
+  it('keeps the number when there is only one, and prefers the server label', () => {
+    expect(nameLoans([loan({ type_seq: 3 })])[0].name).toBe('Regular Loan #3')
+    expect(nameLoans([loan({ loan_label: 'Regular Loan #7' })])[0].name).toBe('Regular Loan #7')
   })
 })

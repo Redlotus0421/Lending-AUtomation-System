@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { FolderUp,
   Archive, ArrowLeft, Ban, Briefcase, Eye, FileSignature, FileText, HandCoins, Lock, Mail, MapPin, MoreHorizontal, Pencil, Phone,
-  PlusCircle, RotateCcw, ShieldAlert, Trash2, Upload, UserPlus, Wallet,
+  PauseCircle, PlayCircle, PlusCircle, RotateCcw, ShieldAlert, Trash2, Upload, UserPlus, Wallet,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -29,6 +29,7 @@ import { errorMessage } from '@/lib/errors'
 import { openInNewTab } from '@/lib/open'
 import type { BorrowerDocument, Guarantor, LoanView } from '@/types/db'
 import { BorrowerAvatar, BorrowerStatusBadge, RiskBadge, useBorrowerFileUrl } from './shared'
+import { labelOf } from '@/lib/loanLabel'
 
 
 function IdImage({ path, label }: { path: string | null; label: string }) {
@@ -52,10 +53,14 @@ export default function BorrowerProfilePage() {
   const { can, organization } = useAuth()
   const [tab, setTab] = useState('overview')
   const [statusAction, setStatusAction] = useState<null | 'archived' | 'blacklisted' | 'active'>(null)
+  const [suspendAction, setSuspendAction] = useState<null | 'suspend' | 'reactivate'>(null)
 
   const borrower = useQuery({ queryKey: ['borrower', id], queryFn: () => borrowersService.get(id) })
   const identity = useQuery({ queryKey: ['borrower', id, 'identity'], queryFn: () => borrowersService.identity(id), enabled: can('borrowers.view_sensitive') })
   const loans = useQuery({ queryKey: ['borrower', id, 'loans'], queryFn: () => borrowersService.loans(id), enabled: can('loans.view') })
+  const docs = useQuery({ queryKey: ['borrower', id, 'documents'], queryFn: () => borrowersService.documents(id), enabled: can('borrowers.view_sensitive') })
+  const atmFront = docs.data?.find((d) => d.document_type === 'atm_card')
+  const atmBack = docs.data?.find((d) => d.document_type === 'atm_card_back')
 
   if (borrower.isLoading) return <PageLoader />
   if (borrower.error || !borrower.data) return <ErrorState error={borrower.error ?? 'Borrower not found'} onRetry={() => void borrower.refetch()} />
@@ -86,6 +91,7 @@ export default function BorrowerProfilePage() {
             <div className="flex flex-wrap items-center gap-2">
               <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">{b.full_name}</h1>
               <BorrowerStatusBadge status={b.status} />
+              {b.suspended_at && <Pill tone="amber">Suspended</Pill>}
               <RiskBadge risk={b.risk_rating} />
             </div>
             <p className="mt-0.5 text-sm text-muted-foreground">{b.borrower_code} · Registered {fmtDate(b.created_at)}</p>
@@ -97,7 +103,7 @@ export default function BorrowerProfilePage() {
             </div>
           </div>
           <div className="flex flex-wrap gap-2">
-            {can('loans.create') && b.status === 'active' && (
+            {can('loans.create') && b.status === 'active' && !b.suspended_at && (
               <Button onClick={() => navigate(`/loans/new?borrower=${b.id}`)}><PlusCircle /> {organization?.lending_mode === 'simplified' ? 'Reloan / Renew' : 'New loan'}</Button>
             )}
             {can('loans.migrate') && b.status !== 'archived' && <Button variant="outline" onClick={() => navigate(`/loans/migrate?borrower=${b.id}`)}><FolderUp /> Migrate existing loan</Button>}
@@ -106,6 +112,10 @@ export default function BorrowerProfilePage() {
               <DropdownMenu>
                 <DropdownMenuTrigger asChild><Button variant="outline" size="icon" aria-label="More actions"><MoreHorizontal /></Button></DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
+                  {b.suspended_at
+                    ? <DropdownMenuItem onClick={() => setSuspendAction('reactivate')}><PlayCircle /> Reactivate account (lift suspension)</DropdownMenuItem>
+                    : b.status !== 'archived' && <DropdownMenuItem onClick={() => setSuspendAction('suspend')}><PauseCircle /> Suspend account</DropdownMenuItem>}
+                  <DropdownMenuSeparator />
                   {b.status !== 'active' && <DropdownMenuItem onClick={() => setStatusAction('active')}><RotateCcw /> Reactivate</DropdownMenuItem>}
                   {b.status !== 'blacklisted' && <DropdownMenuItem onClick={() => setStatusAction('blacklisted')}><Ban /> Blacklist</DropdownMenuItem>}
                   {b.status !== 'archived' && (<><DropdownMenuSeparator /><DropdownMenuItem variant="destructive" onClick={() => setStatusAction('archived')}><Archive /> Archive</DropdownMenuItem></>)}
@@ -114,6 +124,15 @@ export default function BorrowerProfilePage() {
             )}
           </div>
         </div>
+        {b.suspended_at && (
+          <div className="mt-4 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+            <PauseCircle className="mt-0.5 size-4 shrink-0" />
+            <div>
+              <p><b>Account suspended</b> on {fmtDate(b.suspended_at)}{b.suspension_reason ? ` — ${b.suspension_reason}` : ''}.</p>
+              <p className="text-xs">No new loans, renewals or cash advances until reactivated. Repayments are still recorded. The balance stays owed in full, but is left out of the dashboard and collection totals.</p>
+            </div>
+          </div>
+        )}
         {b.status === 'blacklisted' && (
           <div className="mt-4 flex items-center gap-2 rounded-lg bg-red-50 p-3 text-sm text-red-800"><ShieldAlert className="size-4" /> This borrower is blacklisted and cannot receive new loans.</div>
         )}
@@ -191,8 +210,10 @@ export default function BorrowerProfilePage() {
                   { label: 'Verification', value: identity.data.verified_at ? <Pill tone="green">Verified {fmtDate(identity.data.verified_at)}</Pill> : <Pill tone="amber">Not verified</Pill> },
                 ]} />
                 <div className="grid grid-cols-2 gap-3">
-                  <IdImage path={identity.data.id_front_path} label="Front" />
-                  <IdImage path={identity.data.id_back_path} label="Back" />
+                  <IdImage path={identity.data.id_front_path} label="ID front" />
+                  <IdImage path={identity.data.id_back_path} label="ID back" />
+                  <IdImage path={atmFront?.file_path ?? null} label="ATM front" />
+                  <IdImage path={atmBack?.file_path ?? null} label="ATM back" />
                 </div>
               </div>
             ) : (
@@ -204,7 +225,7 @@ export default function BorrowerProfilePage() {
 
         {can('loans.view') && (
           <TabsContent value="loans" className="mt-4">
-            <Panel title="Loan history" actions={can('loans.create') && b.status === 'active' && (
+            <Panel title="Loan history" actions={can('loans.create') && b.status === 'active' && !b.suspended_at && (
               <Button size="sm" onClick={() => navigate(`/loans/new?borrower=${b.id}`)}><PlusCircle /> New loan</Button>
             )}>
               <BorrowerLoansTable loans={loanRows} loading={loans.isLoading} onOpen={(l) => navigate(`/loans/${l.id}`)} />
@@ -218,6 +239,27 @@ export default function BorrowerProfilePage() {
         <TabsContent value="notes" className="mt-4"><NotesTab borrowerId={b.id} assessment={b.assessment_notes} internal={b.internal_notes} risk={b.risk_rating} /></TabsContent>
       </Tabs>
 
+      {suspendAction && (
+        <ConfirmDialog
+          open={!!suspendAction}
+          onOpenChange={(o) => !o && setSuspendAction(null)}
+          title={suspendAction === 'suspend' ? `Suspend ${b.full_name}?` : `Reactivate ${b.full_name}?`}
+          description={suspendAction === 'suspend'
+            ? 'No new loans, renewals or cash advances can be made for this borrower. Existing loans, balances and payment history stay as they are, and repayments can still be recorded. The balance is shown in a separate Suspended summary instead of the active collection figures. Nothing is cancelled or forgiven.'
+            : 'The borrower can receive new loans and renewals again, and their balances count in the dashboard and collection figures again.'}
+          confirmLabel={suspendAction === 'suspend' ? 'Suspend account' : 'Reactivate account'}
+          destructive={suspendAction === 'suspend'}
+          requireReason={suspendAction === 'suspend'}
+          reasonLabel="Reason for suspension"
+          onConfirm={async (reason) => {
+            await borrowersService.setSuspension(b.id, suspendAction === 'suspend', reason)
+            toast.success(suspendAction === 'suspend' ? 'Borrower suspended' : 'Borrower reactivated')
+            void qc.invalidateQueries({ queryKey: ['borrower', b.id] })
+            void qc.invalidateQueries({ queryKey: ['borrowers'] })
+            void qc.invalidateQueries({ queryKey: ['dashboard'] })
+          }}
+        />
+      )}
       {statusAction && (
         <ConfirmDialog
           open={!!statusAction}
@@ -240,7 +282,7 @@ export default function BorrowerProfilePage() {
 
 function BorrowerLoansTable({ loans, loading, onOpen }: { loans: LoanView[]; loading: boolean; onOpen: (l: LoanView) => void }) {
   const columns: Column<LoanView>[] = [
-    { key: 'no', header: 'Loan #', mobile: 'title', cell: (l) => <span className="font-medium">{l.loan_number}</span> },
+    { key: 'no', header: 'Loan', mobile: 'title', cell: (l) => <div><p className="font-medium">{labelOf(l)}</p><p className="text-xs text-muted-foreground">{l.loan_number}</p></div> },
     { key: 'product', header: 'Product', mobile: 'subtitle', cell: (l) => <span className="text-sm">{l.product_name ?? titleCase(l.interest_method)} · {durationLabel(l.term_count, l.repayment_frequency)}</span> },
     { key: 'principal', header: 'Principal', align: 'right', mobile: 'value', cell: (l) => peso(l.principal) },
     { key: 'outstanding', header: 'Outstanding', align: 'right', mobile: 'meta', cell: (l) => ['active', 'defaulted'].includes(l.status) ? peso(l.total_outstanding) : '—' },
@@ -260,7 +302,7 @@ function PaymentsTab({ borrowerId }: { borrowerId: string }) {
   const columns: Column<Row>[] = [
     { key: 'date', header: 'Date', mobile: 'subtitle', cell: (p) => fmtDate(p.payment_date) },
     { key: 'no', header: 'Payment #', mobile: 'title', cell: (p) => <span className="font-medium">{p.payment_number}</span> },
-    { key: 'loan', header: 'Loan', mobile: 'meta', cell: (p) => p.loans?.loan_number ?? '—' },
+    { key: 'loan', header: 'Loan', mobile: 'meta', cell: (p) => p.loans ? <span><span className="font-medium">{labelOf(p.loans)}</span> <span className="text-xs text-muted-foreground">{p.loans.loan_number}</span></span> : '—' },
     { key: 'method', header: 'Method', mobile: 'meta', cell: (p) => titleCase(p.method) },
     { key: 'breakdown', header: 'Principal / interest', mobile: false, cell: (p) => <span className="text-xs text-muted-foreground">{peso(p.principal_applied)} / {peso(p.interest_applied)}</span> },
     { key: 'amount', header: 'Amount', align: 'right', mobile: 'value', cell: (p) => <span className={p.status === 'reversed' ? 'text-muted-foreground line-through' : 'font-medium'}>{peso(p.amount)}</span> },
@@ -356,7 +398,7 @@ function AgreementsTab({ borrowerId }: { borrowerId: string }) {
   const q = useQuery({ queryKey: ['borrower', borrowerId, 'agreements'], queryFn: () => borrowersService.agreements(borrowerId) })
   const columns: Column<BorrowerAgreement>[] = [
     { key: 'no', header: 'Agreement #', mobile: 'title', cell: (a) => <span className="font-medium">{a.agreement_number}</span> },
-    { key: 'loan', header: 'Loan', mobile: 'subtitle', cell: (a) => <Link className="text-blue-700 hover:underline" to={`/loans/${a.loan_id}`} onClick={(e) => e.stopPropagation()}>{a.loans?.loan_number}</Link> },
+    { key: 'loan', header: 'Loan', mobile: 'subtitle', cell: (a) => <Link className="text-blue-700 hover:underline" to={`/loans/${a.loan_id}`} onClick={(e) => e.stopPropagation()}>{a.loans ? `${labelOf(a.loans)} · ${a.loans.loan_number}` : ''}</Link> },
     { key: 'ver', header: 'Version', mobile: 'meta', cell: (a) => `v${a.version}${a.kind === 'amendment' ? ' (amendment)' : ''}` },
     { key: 'gen', header: 'Generated', mobile: 'meta', cell: (a) => fmtDate(a.generated_at) },
     { key: 'signed', header: 'Fully signed', mobile: 'meta', cell: (a) => a.fully_signed_at ? fmtDateTime(a.fully_signed_at) : '—' },

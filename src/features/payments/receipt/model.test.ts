@@ -40,9 +40,12 @@ it('computes the cash returned from the withdrawal and the payment', () => {
   const m = buildReceiptModel(DATA)
   expect(m.atm).toEqual({ withdrawal: 7500, payment: 2500, cashReturned: 5000 })
   expect(m.time).toBe('1:30 PM')
-  expect(m.loans).toEqual([{ label: 'Loan', loanNo: 'LN-2026-000002', amount: 2500, remaining: 7500, isVoid: false }])
+  expect(m.loans).toEqual([{ label: 'Regular Loan', loanNo: 'LN-2026-000002', amount: 2500, remaining: 7500, isVoid: false }])
   expect(buildReceiptModel({ ...DATA, atm_withdrawal: null }).atm).toBeNull()
-  expect(buildReceiptModel({ ...DATA, loan_type: 'cash_advance' }).loans[0].label).toBe('Cash advance')
+  expect(buildReceiptModel({ ...DATA, loan_type: 'cash_advance' }).loans[0].label).toBe('Cash Advance (CA)')
+  // receipts issued now carry the loan's account name
+  expect(buildReceiptModel({ ...DATA, loan_type: 'cash_advance', type_seq: 2 }).loans[0].label).toBe('Cash Advance #2 (CA)')
+  expect(buildReceiptModel({ ...DATA, loan_label: 'Regular Loan #3' }).loans[0].label).toBe('Regular Loan #3')
 })
 
 it('prints the payment receipt exactly as the reference, line by line', () => {
@@ -189,7 +192,7 @@ it('prints a release receipt for a renewal: amount, deductions, cash released, t
     row('Outstanding Balance', 'P0.00'),
     rule,
     'NEW LOAN DETAILS',
-    'Loan',
+    'Regular Loan',
     'LN-2026-000012',
     row('Interest Rate', '3% per month'),
     row('Total Interest', 'P3,600.00'),

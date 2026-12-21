@@ -15,6 +15,7 @@ import { LOAN_PIPELINE, loansService } from '@/services/loans'
 import { fmtDate, peso, timeAgo } from '@/lib/format'
 import type { LoanStatus, LoanView } from '@/types/db'
 import { useNewLoan } from './NewLoanChooser'
+import { labelOf } from '@/lib/loanLabel'
 
 const TABS: { value: string; label: string; statuses: LoanStatus[] }[] = [
   { value: 'pipeline', label: 'In progress', statuses: LOAN_PIPELINE },
@@ -88,7 +89,7 @@ export default function LoanApplicationsPage() {
               onRowClick={(l) => navigate(`/loans/${l.id}`)}
               empty={<EmptyState icon={<ClipboardList />} title="No applications here" description="Create a loan to start a new application." />}
               columns={[
-                { key: 'no', header: 'Loan', cell: (l) => <span className="font-medium">{l.loan_number}</span>, mobile: 'title' },
+                { key: 'no', header: 'Loan', cell: (l) => <div><p className="font-medium">{labelOf(l)}</p><p className="text-xs text-muted-foreground">{l.loan_number}</p></div>, mobile: 'title' },
                 { key: 'b', header: 'Borrower', cell: (l) => l.borrower_name, mobile: 'subtitle' },
                 { key: 'amt', header: 'Amount', align: 'right', cell: (l) => <span className="font-semibold">{peso(l.principal)}</span>, mobile: 'value' },
                 { key: 'terms', header: 'Terms', cell: (l) => <span className="text-xs text-muted-foreground">{l.calc_summary?.duration_label} · {l.interest_method} · {peso(l.installment_amount)}/{l.repayment_frequency.replace('ly', '')}</span>, mobile: 'meta' },

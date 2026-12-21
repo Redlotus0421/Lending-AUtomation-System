@@ -21,6 +21,7 @@ import { cn } from '@/lib/utils'
 import type { LoanView } from '@/types/db'
 import { ExportMenu, smsReminderLink, telLink } from '@/features/reports/shared'
 import { RecordPaymentDialog } from './RecordPaymentDialog'
+import { labelOf } from '@/lib/loanLabel'
 
 const PAGE_SIZE = 25
 
@@ -40,6 +41,7 @@ function bucketTone(days: number) {
 const EXPORT_COLUMNS: ExportColumn[] = [
   { key: 'borrower_name', label: 'Borrower' },
   { key: 'borrower_mobile', label: 'Mobile' },
+  { key: 'loan_label', label: 'Loan account' },
   { key: 'loan_number', label: 'Loan #' },
   { key: 'status', label: 'Status', type: 'status' },
   { key: 'oldest_overdue_date', label: 'Oldest due', type: 'date' },
@@ -102,7 +104,7 @@ export default function OverdueLoansPage() {
       cell: (l) => (
         <div className="min-w-0">
           <Link to={`/borrowers/${l.borrower_id}`} className="font-medium hover:text-blue-600" onClick={(e) => e.stopPropagation()}>{l.borrower_name}</Link>
-          <p className="text-xs text-muted-foreground">{l.loan_number}{l.status === 'defaulted' && ' · defaulted'}</p>
+          <p className="text-xs text-muted-foreground">{labelOf(l)} · {l.loan_number}{l.status === 'defaulted' && ' · defaulted'}</p>
         </div>
       ),
     },
@@ -267,7 +269,7 @@ function AssignCollectorDialog({ loan, onClose }: { loan: LoanView | null; onClo
         <DialogHeader>
           <DialogTitle>Assign collector</DialogTitle>
           <DialogDescription>
-            {loan && <>Loan {loan.loan_number} · {loan.borrower_name} · <LoanStatusBadge status={loan.status} /></>}
+            {loan && <>{labelOf(loan)} · {loan.loan_number} · {loan.borrower_name} · <LoanStatusBadge status={loan.status} /></>}
           </DialogDescription>
         </DialogHeader>
         <Field label="Collector" hint="The collector will see this borrower and loan and can record payments. They are notified of the assignment.">

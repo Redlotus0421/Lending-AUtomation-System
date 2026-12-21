@@ -20,6 +20,7 @@ import { cn } from '@/lib/utils'
 import type { Borrower, LoanView } from '@/types/db'
 import { buildRecordRows, RECORD_STATUS, type RecordRow } from './records'
 import { ReceiptCard } from './receipt/ReceiptCard'
+import { labelOf } from '@/lib/loanLabel'
 
 const EXPORT_COLUMNS: ExportColumn[] = [
   { key: 'no', label: '#', type: 'number' },
@@ -79,7 +80,7 @@ export default function RecordsPage() {
                     onClick={() => setParams({ borrower: borrowerId, loan: l.id })}
                     className={cn('shrink-0 rounded-lg border-2 bg-white px-3 py-2 text-left text-sm transition',
                       l.id === loan?.id ? 'border-[#2563EB] bg-blue-50' : 'border-slate-200 hover:border-slate-300')}>
-                    <span className="block font-semibold">{l.loan_number}</span>
+                    <span className="block font-semibold">{labelOf(l)}</span><span className="block text-xs text-muted-foreground">{l.loan_number}</span>
                     <span className="block text-xs text-muted-foreground">{peso(l.principal)} · {l.status === 'completed' ? 'Completed' : l.status === 'defaulted' ? 'Defaulted' : 'Active'}</span>
                   </button>
                 ))}
@@ -161,7 +162,7 @@ function LoanRecord({ loan, borrowerName }: { loan: LoanView; borrowerName: stri
     remaining: r.remaining,
   }))
   const fileBase = `records-${loan.loan_number}`
-  const subtitle = `${borrowerName} · ${loan.loan_number} · ${FREQUENCY_LABEL[loan.repayment_frequency] ?? loan.repayment_frequency} · as of ${fmtDate(today, 'long')}`
+  const subtitle = `${borrowerName} · ${labelOf(loan)} · ${loan.loan_number} · ${FREQUENCY_LABEL[loan.repayment_frequency] ?? loan.repayment_frequency} · as of ${fmtDate(today, 'long')}`
 
   const columns: Column<RecordRow>[] = [
     { key: 'no', header: '#', cell: (r) => <span className="font-medium">#{r.inst.installment_no}</span>, mobile: 'title' },
@@ -241,7 +242,7 @@ function LoanRecord({ loan, borrowerName }: { loan: LoanView; borrowerName: stri
 
       <Panel
         title={<span className="flex flex-wrap items-center gap-2">Repayment schedule <LoanStatusBadge status={loan.status} /></span>}
-        description={`${loan.loan_number} · ${peso(loan.principal)} · ${FREQUENCY_LABEL[loan.repayment_frequency] ?? loan.repayment_frequency} · released ${fmtDate(loan.actual_release_date ?? loan.release_date)}`}
+        description={`${labelOf(loan)} · ${loan.loan_number} · ${peso(loan.principal)} · ${FREQUENCY_LABEL[loan.repayment_frequency] ?? loan.repayment_frequency} · released ${fmtDate(loan.actual_release_date ?? loan.release_date)}`}
         actions={
           <div className="flex flex-wrap gap-2">
             <Button variant="outline" className="bg-white" asChild><Link to={`/loans/${loan.id}`}>Open loan</Link></Button>

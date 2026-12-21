@@ -4,7 +4,7 @@ import {
   buildPlaceholderValues, disclosureRows, fillPlaceholders, isPersonalForm, orgAddress, parseTemplate, type RenderData, withAutomaticClauses,
 } from '../template.ts'
 import { dateTimeManila, longDate, money, plainAmount, shortDate, SIGNER_LABEL } from '../format.ts'
-import { COLORS, DocWriter, embedImage } from './writer.ts'
+import { COLORS, DocWriter, drawPhoto, embedImage } from './writer.ts'
 import { drawPersonalForm } from './personalForm.ts'
 
 export type SignatureField = { page: number; x: number; y: number; width: number; height: number; textY: number; label: string }
@@ -14,8 +14,11 @@ export const CONSENT_TEXT = (agreementNumber: string) =>
   'I agree to sign this agreement electronically and acknowledge that my electronic signature has the same legal effect as my ' +
   'handwritten signature under the Electronic Commerce Act of 2000 (R.A. No. 8792).'
 
-/** Render the unsigned agreement. Returns the PDF bytes and the signature field coordinates. */
-export async function renderAgreementPdf(data: RenderData, logo?: Uint8Array | null) {
+/**
+ * Render the unsigned agreement. Returns the PDF bytes and the signature field coordinates.
+ * `photo` is the borrower's profile photo (PNG or JPEG), printed in the upper-left corner.
+ */
+export async function renderAgreementPdf(data: RenderData, logo?: Uint8Array | null, photo?: Uint8Array | null) {
   const w = await DocWriter.create()
   const org = data.organization
   const lenderName = org.legal_name || org.name
@@ -44,11 +47,20 @@ export async function renderAgreementPdf(data: RenderData, logo?: Uint8Array | n
   const form = isPersonalForm(settings)
   if (form) {
     // page 1 is the form itself; the template text follows on the next pages
-    Object.assign(fields, drawPersonalForm(w, data))
+    Object.assign(fields, await drawPersonalForm(w, data, photo))
     if (blocks.some((b) => b.type !== 'signatures') || unplaced().length) w.newPage()
   } else {
   // ---- letterhead ----
   w.y = w.size.height - 46
+  // the borrower's photo in the upper-left corner
+  if (photo?.length && settings.show_borrower_photo !== false) {
+    const box = { x: w.margin.left, y: w.y - 76, width: 62, height: 76 }
+    try {
+      if (await drawPhoto(w.pdf, w.page, photo, box)) {
+        w.page.drawRectangle({ ...box, borderColor: COLORS.text, borderWidth: 0.6 })
+      }
+    } catch (_) { /* an unreadable picture is left out */ }
+  }
   if (logo && settings.show_logo !== false) {
     try {
       const img = await embedImage(w.pdf, logo)

@@ -1,5 +1,6 @@
 package com.lendflow.app.feature.payments
 
+import com.lendflow.app.util.labelWithNumber
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -101,6 +102,7 @@ private fun bucketTone(days: Int) = if (days > 60) Tone.red else Tone.amber
 private val EXPORT_COLUMNS = listOf(
     ExportCol("borrower_name", "Borrower"),
     ExportCol("borrower_mobile", "Mobile"),
+    ExportCol("loan_label", "Loan account"),
     ExportCol("loan_number", "Loan #"),
     ExportCol("status", "Status", "status"),
     ExportCol("oldest_overdue_date", "Oldest due", "date"),
@@ -150,7 +152,7 @@ fun OverdueLoansScreen() {
             Column {
                 Text(l.str("borrower_name"), Modifier.clip(RoundedCornerShape(4.dp)).clickable { router.go("/borrowers/${l.str("borrower_id")}") },
                     fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1)
-                Text(l.str("loan_number") + if (l.str("status") == "defaulted") " · defaulted" else "", fontSize = 12.sp, color = LF.MutedForeground)
+                Text(labelWithNumber(l) + if (l.str("status") == "defaulted") " · defaulted" else "", fontSize = 12.sp, color = LF.MutedForeground)
             }
         },
         Col("Contact", 1.4f, mobile = CellRole.Meta, minWidth = 170.dp) { l ->
@@ -258,7 +260,7 @@ private fun AssignCollectorDialog(loan: Row, onClose: () -> Unit) {
     AppDialog(
         title = "Assign collector",
         onDismiss = { if (!runner.busy) onClose() },
-        description = "Loan ${loan.str("loan_number")} · ${loan.str("borrower_name")}",
+        description = "${labelWithNumber(loan)} · ${loan.str("borrower_name")}",
         maxWidth = 448.dp,
         footer = {
             Btn("Cancel", onClose, variant = BtnVariant.Outline, enabled = !runner.busy)

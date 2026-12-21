@@ -64,6 +64,7 @@ internal fun cashAdvanceFor(status: DataRow): Pair<String?, String?> {
     val name = b.str("full_name")
     val cap = status.obj("capacity")
     if (b.str("status") != "active") return null to "$name is not an active borrower."
+    if (b.bool("suspended")) return null to "$name is suspended${b.strOrNull("suspension_reason")?.let { " ($it)" } ?: ""}. No cash advance can be given until the account is reactivated."
     if (cap != null && !cap.bool("can_add")) {
         return null to if (cap.bool("allow_multiple")) "$name already has ${cap.str("count")} open loans, the most your settings allow (${cap.str("max_active")}). One must be paid first."
         else "$name still has an open loan, and your settings allow one loan per borrower."

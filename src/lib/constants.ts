@@ -52,7 +52,8 @@ export const DOCUMENT_TYPES = [
   { value: 'business_permit', label: 'Business permit / DTI' },
   { value: 'collateral', label: 'Collateral document' },
   { value: 'cedula', label: 'Community tax certificate (cedula)' },
-  { value: 'atm_card', label: 'ATM card' },
+  { value: 'atm_card', label: 'ATM card (front)' },
+  { value: 'atm_card_back', label: 'ATM card (back)' },
   { value: 'government_id', label: 'Government ID' },
   { value: 'other', label: 'Other' },
 ]

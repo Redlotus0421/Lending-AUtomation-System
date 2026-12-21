@@ -88,6 +88,10 @@ export interface Borrower {
   assessment_notes: string | null
   internal_notes: string | null
   status: 'active' | 'archived' | 'blacklisted'
+  /** set while the borrower is suspended (no new loans or renewals; left out of active collection figures) */
+  suspended_at?: string | null
+  suspended_by?: string | null
+  suspension_reason?: string | null
   assigned_officer_id: string | null
   created_by: string | null
   archived_at: string | null
@@ -243,6 +247,8 @@ export interface Loan {
   lending_mode: LendingMode
   /** 'cash_advance': one payment on the collection date */
   loan_type?: LoanType
+  /** account number among the borrower's loans of the same type (Regular Loan #n); set at release */
+  type_seq?: number | null
   /** made without the borrower's co-maker (no co-maker signer in the agreement) */
   without_co_maker?: boolean
   /** written on the agreement form (null = none / the lender's city) */
@@ -275,6 +281,10 @@ export interface LoanView extends Loan {
   paid_installments: number
   total_installments: number
   agreement_status: string | null
+  /** "Regular Loan #2", "Cash Advance #1 (CA)" */
+  loan_label?: string
+  /** the borrower is suspended: left out of active collection figures */
+  borrower_suspended?: boolean
 }
 
 export interface LoanSummary {
@@ -386,6 +396,10 @@ export interface InstallmentView extends Installment {
   borrower_code: string
   mobile_number: string
   collector_name: string | null
+  loan_type?: LoanType
+  type_seq?: number | null
+  loan_label?: string
+  borrower_suspended?: boolean
 }
 
 export interface Payment {
@@ -792,6 +806,9 @@ export interface LoanRenewal {
 }
 
 export interface RenewalOpenLoan {
+  /** "Regular Loan #1", "Cash Advance #1 (CA)" */
+  loan_label?: string
+  type_seq?: number | null
   /** 'contract': flat interest, settled in full; 'earned': diminishing, only what is due or earned so far */
   interest_basis?: 'contract' | 'earned'
   interest_method?: InterestMethod
@@ -832,6 +849,8 @@ export interface SimplifiedBorrowerStatus {
   borrower: {
     id: string; borrower_code: string; full_name: string; mobile_number: string; email: string | null; status: string
     address: string; employer_name: string | null; profile_photo_path: string | null
+    /** suspended: no new loan or renewal until reactivated */
+    suspended?: boolean; suspended_at?: string | null; suspension_reason?: string | null
   }
   co_maker: { full_name: string; relationship: string | null; mobile_number: string | null } | null
   open_loans: RenewalOpenLoan[]
@@ -845,10 +864,11 @@ export interface SimplifiedBorrowerStatus {
     allow_multiple: boolean; max_active: number; count: number; can_add: boolean
     loans: { id: string; loan_number: string; status: LoanStatus; principal: Money }[]
   }
-  pipeline_loans: { id: string; loan_number: string; status: LoanStatus; principal: Money; created_at: string }[]
+  pipeline_loans: { id: string; loan_number: string; status: LoanStatus; principal: Money; created_at: string; loan_type?: LoanType; loan_label?: string }[]
   history: {
     id: string; loan_number: string; status: LoanStatus; principal: Money; total_repayment: Money; total_paid: Money
     release_date: string; completed_at: string | null; lending_mode: LendingMode; renewal_deduction: Money
+    loan_type?: LoanType; type_seq?: number | null; loan_label?: string
   }[]
 }
 

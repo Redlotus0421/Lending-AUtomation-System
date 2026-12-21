@@ -114,17 +114,17 @@ describe('Collecting several loans at once', () => {
     const l1 = await activeLoan(b, { principal: 5000, term_count: 2 }, release)
     const l2 = await activeLoan(b, { principal: 3000, term_count: 3 }, release)
     const quote = await rpc<any>(owner, 'get_collection_quote', { p_borrower_id: b })
-    expect(quote.loans.map((l: any) => l.label)).toEqual(['Loan 1', 'Loan 2'])
+    expect(quote.loans.map((l: any) => l.label)).toEqual(['Regular Loan #1', 'Regular Loan #2'])
     expect(quote.loans.map((l: any) => l.loan_id)).toEqual([l1, l2])
     // the first installment of each is overdue (released 40 days ago, monthly)
     expect(quote.loans[0].due_kind).toBe('overdue')
     expect(Number(quote.loans[0].due_amount)).toBeCloseTo(2600, 2) // 2,500 principal + 100 interest
     expect(Number(quote.loans[1].due_amount)).toBeCloseTo(1060, 2) // 1,000 principal + 60 interest
     expect(Number(quote.loans[0].balance)).toBeCloseTo(5200, 2)
-    // a single loan is named without a number
+    // a single loan still has its account number
     const solo = await borrower()
     await activeLoan(solo, {}, release)
-    expect((await rpc<any>(owner, 'get_collection_quote', { p_borrower_id: solo })).loans[0].label).toBe('Loan')
+    expect((await rpc<any>(owner, 'get_collection_quote', { p_borrower_id: solo })).loans[0].label).toBe('Regular Loan #1')
   })
 
   it('posts one payment per loan, deducts the total from the ATM withdrawal and issues one receipt', async () => {
@@ -145,7 +145,7 @@ describe('Collecting several loans at once', () => {
     expect(Number(res.total_amount)).toBe(4680)
     expect(Number(res.atm_withdrawal)).toBe(10000)
     expect(Number(res.cash_returned)).toBe(5320)
-    expect(res.payments.map((p: any) => p.label)).toEqual(['Loan 1', 'Loan 2', 'Loan 3'])
+    expect(res.payments.map((p: any) => p.label)).toEqual(['Regular Loan #1', 'Regular Loan #2', 'Regular Loan #3'])
     expect(res.payments.map((p: any) => Number(p.amount))).toEqual([2600, 1060, 1020])
 
     // each loan went down by its own amount; the third one is fully paid
@@ -165,7 +165,7 @@ describe('Collecting several loans at once', () => {
     expect(Number(col.data.atm_withdrawal)).toBe(10000)
     expect(Number(col.data.cash_returned)).toBe(5320)
     expect(col.data.lines.map((l: any) => [l.label, Number(l.amount), Number(l.remaining_balance)])).toEqual([
-      ['Loan 1', 2600, 2600], ['Loan 2', 1060, 2120], ['Loan 3', 1020, 0],
+      ['Regular Loan #1', 2600, 2600], ['Regular Loan #2', 1060, 2120], ['Regular Loan #3', 1020, 0],
     ])
     expect(col.data.lines.every((l: any) => l.receipt_number && l.loan_number)).toBe(true)
     expect(col.data.borrower_name).toContain('Collect')
@@ -200,7 +200,7 @@ describe('Collecting several loans at once', () => {
 
     // the second loan is overpaid: the first one is not posted either, and the message names the loan
     await expect(collect({ ...base, idempotency_key: randomUUID(), items: [{ loan_id: l1, amount: 1000 }, { loan_id: l2, amount: 99999 }] }))
-      .rejects.toThrow(/Loan 2 \(LN-.*\): Amount exceeds/)
+      .rejects.toThrow(/Regular Loan #2 \(LN-.*\): Amount exceeds/)
     expect(await count()).toBe(0)
     expect((await q(owner, `select count(*)::int n from public.payment_collections where borrower_id = $1`, [b]))[0].n).toBe(0)
 

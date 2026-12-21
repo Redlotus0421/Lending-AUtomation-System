@@ -12,6 +12,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { Checkbox } from '@/components/ui/checkbox'
 import { ErrorState, Field, NativeSelect, PageHeader, PageLoader, Panel, Spinner, useDebounced } from '@/components/common'
 import { FileDrop } from '@/components/common/FileDrop'
+import { PhotoSlot } from '@/components/common/PhotoSlot'
 import { useAuth } from '@/features/auth/AuthProvider'
 import { borrowersService, type BorrowerInput } from '@/services/borrowers'
 import { EMPLOYMENT_TYPES, PH_ID_TYPES, PH_REGIONS, RELATIONSHIPS } from '@/lib/constants'
@@ -82,6 +83,9 @@ const n = (v?: string | null) => (v && v.trim() ? v.trim() : null)
 
 type PickedFile = { file: File; preview: string }
 
+/** "front-ab12.pdf" of a storage path, so a saved PDF shows its name */
+const pathName = (path?: string | null) => (path ? path.split('/').pop() ?? null : null)
+
 function useLocalPreview() {
   const [picked, setPicked] = useState<PickedFile | null>(null)
   useEffect(() => () => { if (picked) URL.revokeObjectURL(picked.preview) }, [picked])
@@ -89,7 +93,7 @@ function useLocalPreview() {
     if (file.size > 10 * 1024 * 1024) return toast.error('Files must be 10 MB or smaller')
     setPicked({ file, preview: file.type.startsWith('image/') ? URL.createObjectURL(file) : '' })
   }
-  return [picked, pick] as const
+  return [picked, pick, () => setPicked(null)] as const
 }
 
 export default function BorrowerFormPage() {
@@ -108,10 +112,14 @@ export default function BorrowerFormPage() {
     queryKey: ['borrower', id, 'edit'],
     enabled: isEdit,
     queryFn: async () => {
-      const [b, identity, guarantors] = await Promise.all([
+      const [b, identity, guarantors, documents] = await Promise.all([
         borrowersService.get(id!), canSensitive ? borrowersService.identity(id!) : Promise.resolve(null), borrowersService.guarantors(id!),
+        canSensitive ? borrowersService.documents(id!).catch(() => []) : Promise.resolve([]),
       ])
-      return { b, identity, guarantor: guarantors[0] ?? null }
+      // the latest photo of each side of the ATM card (documents are newest first)
+      const atm = documents.find((d) => d.document_type === 'atm_card') ?? null
+      const atmBack = documents.find((d) => d.document_type === 'atm_card_back') ?? null
+      return { b, identity, guarantor: guarantors[0] ?? null, atm, atmBack }
     },
   })
 
@@ -140,10 +148,14 @@ export default function BorrowerFormPage() {
 
   const [photo, pickPhoto] = useLocalPreview()
   const [idFront, pickIdFront] = useLocalPreview()
-  const [idBack, pickIdBack] = useLocalPreview()
+  const [idBack, pickIdBack, clearIdBack] = useLocalPreview()
+  const [atmFront, pickAtmFront] = useLocalPreview()
+  const [atmBack, pickAtmBack, clearAtmBack] = useLocalPreview()
   const photoUrl = useBorrowerFileUrl(existing.data?.b.profile_photo_path)
   const idFrontUrl = useBorrowerFileUrl(existing.data?.identity?.id_front_path)
   const idBackUrl = useBorrowerFileUrl(existing.data?.identity?.id_back_path)
+  const atmFrontUrl = useBorrowerFileUrl(existing.data?.atm?.file_path)
+  const atmBackUrl = useBorrowerFileUrl(existing.data?.atmBack?.file_path)
 
   // ---- duplicate detection (debounced) ----
   const [fn, ln, dob, mobile, idType, idNumber] = watch(['first_name', 'last_name', 'date_of_birth', 'mobile_number', 'id_type', 'id_number'])
@@ -225,6 +237,9 @@ export default function BorrowerFormPage() {
             const hasIdentity = identity || existing.data?.identity
             if (hasIdentity) await borrowersService.saveIdentity(borrowerId, patch)
           }
+          // the ATM card: front and (optional) back, kept with the identity documents
+          if (canSensitive && atmFront) await borrowersService.addDocument(orgId, borrowerId, atmFront.file, 'atm_card', 'ATM card (front)', 'identity')
+          if (canSensitive && atmBack) await borrowersService.addDocument(orgId, borrowerId, atmBack.file, 'atm_card_back', 'ATM card (back)', 'identity')
         } catch (e) {
           uploadFailed = true
           toast.error(`Borrower saved, but a file upload failed: ${errorMessage(e)}`)
@@ -367,14 +382,16 @@ export default function BorrowerFormPage() {
               </Field>
               <Field label="ID number" error={errors.id_number?.message}><Input className="h-10" autoComplete="off" {...register('id_number')} /></Field>
               <Field label="Expiry date" hint="If applicable"><Input type="date" className="h-10" {...register('id_expiry')} /></Field>
-              <Field label="Front of ID" className="sm:col-span-1 lg:col-span-1">
-                <FileDrop accept="image/*,application/pdf" label={idFront ? idFront.file.name : idFrontUrl ? 'Replace front image' : 'Capture front of ID'}
-                  hint="Ensure all text is readable" preview={idFront?.preview || idFrontUrl} onFile={pickIdFront} />
-              </Field>
-              <Field label="Back of ID">
-                <FileDrop accept="image/*,application/pdf" label={idBack ? idBack.file.name : idBackUrl ? 'Replace back image' : 'Capture back of ID'}
-                  hint="Optional for single-sided IDs" preview={idBack?.preview || idBackUrl} onFile={pickIdBack} />
-              </Field>
+              <div className="grid gap-4 sm:col-span-2 sm:grid-cols-2 lg:col-span-3 lg:grid-cols-4">
+                <PhotoSlot label="ID — front" file={idFront?.file} savedUrl={idFrontUrl} savedName={pathName(existing.data?.identity?.id_front_path)}
+                  onFile={pickIdFront} hint="Ensure all text is readable" />
+                <PhotoSlot label="ID — back" optional file={idBack?.file} savedUrl={idBackUrl} savedName={pathName(existing.data?.identity?.id_back_path)}
+                  onFile={pickIdBack} onRemove={clearIdBack} hint="Leave empty for a one-sided ID" />
+                <PhotoSlot label="ATM card — front" file={atmFront?.file} savedUrl={atmFrontUrl} savedName={pathName(existing.data?.atm?.file_path)}
+                  onFile={pickAtmFront} hint="Card name and number visible" />
+                <PhotoSlot label="ATM card — back" optional file={atmBack?.file} savedUrl={atmBackUrl} savedName={pathName(existing.data?.atmBack?.file_path)}
+                  onFile={pickAtmBack} onRemove={clearAtmBack} />
+              </div>
               <div className="flex items-start gap-2 rounded-lg bg-slate-50 p-3 text-xs text-muted-foreground">
                 <Lock className="mt-0.5 size-3.5 shrink-0" />
                 ID images are stored privately and visible only to staff with permission to view sensitive data.

@@ -147,6 +147,22 @@ Business logic is **not** in React components:
   asserted line by line in the tests of both apps. Releasing a loan (new, renewal, cash advance) has its own receipt:
   `get_release_receipt` issues a frozen snapshot (`loan_release_receipts`, numbered RL-…) the first time it is asked for,
   with the loan amount, the deductions, the cash released and the new loan's terms.
+- **Loan account names:** every loan of a borrower is named "Regular Loan #n" or "Cash Advance #n (CA)" (`lf_loan_label`,
+  `loans.type_seq`). The number is given when the loan is released (or migrated in running), counted per borrower and loan
+  type, and never changes; drafts and cancelled applications take no number. Views, collection quotes and receipts carry
+  `loan_label`; the apps use the same rule (`src/lib/loanLabel.ts`, `LoanLabel.kt`).
+- **Borrower suspension:** `set_borrower_suspension` (permission `borrowers.archive`, reason required) sets
+  `borrowers.suspended_at / suspension_reason`. A suspended borrower gets no new loan, renewal or cash advance, and a loan
+  that was ready is not released (trigger `lf_loan_account_guard`); loans, balances and payments are untouched and repayments
+  are recorded normally. `dashboard_summary`, `collections_summary` and the due/overdue lists leave their balances out;
+  `suspended_borrowers_summary` and the dashboard's `suspended` block show them. Reactivating restores them everywhere.
+- **Agreement form:** the borrower's profile photo is printed in the upper-left corner (EXIF orientation respected), the
+  entered values are bold and larger, and each signature line has room for a 48 pt signature. Agreements generated before
+  keep their own layout and signature positions.
+- **ID and ATM photos:** front and back of both (backs optional), with preview, retake and replace. The ID sides are on
+  `borrower_identities`; the ATM sides are documents `atm_card` and `atm_card_back`.
+- **Signing:** every signature pad has an Expand button that opens a full-screen signing area (Clear, Save, Back); Save
+  carries the signature back to the pad, Back leaves the pad as it was.
 - **Amendments:** a signed agreement can never be overwritten; rescheduling creates an amendment snapshot and a new
   agreement version with its own signing process.
 

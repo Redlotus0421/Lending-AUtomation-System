@@ -43,6 +43,7 @@ export async function renderReceiptPdf(r: Record<string, any>, opts: { isVoid: b
   }
   row('Received from', r.borrower_name, true)
   row('Borrower code', r.borrower_code ?? '')
+  if (r.loan_label) row('Loan account', r.loan_label, true)
   row('Loan reference', r.loan_number)
   row('Payment date', longDate(r.payment_date))
   row('Payment method', String(r.method ?? '').replace('_', ' ').replace(/\b\w/g, (m: string) => m.toUpperCase()))

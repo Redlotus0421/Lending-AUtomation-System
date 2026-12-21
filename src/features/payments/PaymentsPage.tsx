@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { AlertTriangle, CalendarClock, CalendarDays, CalendarRange, Landmark, Plus, Wallet } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -16,6 +16,7 @@ import { fmtDate, peso, titleCase, toNumber } from '@/lib/format'
 import { exportCsv, exportXlsx, type ExportColumn } from '@/lib/export'
 import { DateRangeFilter, ExportMenu, makeRange, type DateRange } from '@/features/reports/shared'
 import { RecordPaymentDialog } from './RecordPaymentDialog'
+import { labelOf } from '@/lib/loanLabel'
 
 const PAGE_SIZE = 25
 
@@ -28,6 +29,7 @@ const EXPORT_COLUMNS: ExportColumn[] = [
   { key: 'payment_date', label: 'Date', type: 'date' },
   { key: 'payment_number', label: 'Payment #' },
   { key: 'receipt_number', label: 'Receipt #' },
+  { key: 'loan_label', label: 'Loan account' },
   { key: 'loan_number', label: 'Loan #' },
   { key: 'borrower_name', label: 'Borrower' },
   { key: 'method', label: 'Method' },
@@ -46,6 +48,7 @@ function exportRows(rows: PaymentListItem[]) {
     payment_date: p.payment_date,
     payment_number: p.payment_number,
     receipt_number: receiptOf(p)?.receipt_number ?? '',
+    loan_label: labelOf(p.loans),
     loan_number: p.loans?.loan_number ?? '',
     borrower_name: p.borrowers?.full_name ?? '',
     method: titleCase(p.method),
@@ -103,7 +106,7 @@ export default function PaymentsPage() {
       cell: (p) => (
         <div className="min-w-0">
           <p className="truncate font-medium">{p.borrowers?.full_name}</p>
-          <p className="truncate text-xs text-muted-foreground md:block">{p.loans?.loan_number}</p>
+          <p className="truncate text-xs text-muted-foreground md:block">{p.loans ? `${labelOf(p.loans)} · ${p.loans.loan_number}` : ''}</p>
         </div>
       ),
     },
@@ -140,6 +143,11 @@ export default function PaymentsPage() {
             <StatCard label="Next 7 days" value={peso(s.upcoming_7d)} hint="Coming up" icon={<CalendarDays />} tone="blue" onClick={() => navigate('/due')} />
             <StatCard label="All still owed" value={peso(s.receivables)} hint="On every open loan" icon={<Landmark />} tone="navy" />
           </CardGroup>
+          {toNumber(s.suspended_outstanding) > 0 && (
+            <Link to="/borrowers?status=suspended" className="-mt-2 block rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900 hover:bg-amber-100">
+              Not included above: <b>{peso(s.suspended_outstanding)}</b> still owed by {s.suspended_borrowers} suspended borrower{s.suspended_borrowers === 1 ? '' : 's'}. Their payments are still recorded. View →
+            </Link>
+          )}
           <CardGroup title="Collected" className="grid-cols-2 sm:grid-cols-3">
             <StatCard label="Today" value={peso(s.collected_today)} hint={`${s.count_today} payment${s.count_today === 1 ? '' : 's'}`} icon={<Wallet />} tone="green" className="col-span-2 sm:col-span-1" />
             <StatCard label="This week" value={peso(s.collected_week)} icon={<CalendarDays />} tone="green" />

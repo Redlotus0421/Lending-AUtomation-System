@@ -3,6 +3,9 @@ package com.lendflow.app.feature.loans.simplified
 // Borrower steps of SimplifiedLoanPage.tsx: register a new borrower (with photo, ID, ATM card and
 // co-maker), search an existing borrower, and the balance check of a renewal.
 
+import com.lendflow.app.ui.components.PhotoSlot
+import com.lendflow.app.util.labelWithNumber
+import com.lendflow.app.util.labelOf
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -189,7 +192,7 @@ internal fun NewBorrowerStep(
         if (k == "photo" && !f.isImage()) { Toasts.error("The borrower photo must be an image"); return }
         com.lendflow.app.ui.components.PhotoShrinker.prepare(f) // ready by the time it is uploaded
         val cur = s.files
-        setFiles(when (k) { "photo" -> cur.copy(photo = f); "id" -> cur.copy(id = f); else -> cur.copy(atm = f) })
+        setFiles(when (k) { "photo" -> cur.copy(photo = f); "id" -> cur.copy(id = f); "id_back" -> cur.copy(idBack = f); "atm_back" -> cur.copy(atmBack = f); else -> cur.copy(atm = f) })
         s.fileErrors = s.fileErrors - k
     }
     val picker = rememberFilePicker(maxBytes = 60 * 1024 * 1024) { pick(target, it) }
@@ -202,8 +205,8 @@ internal fun NewBorrowerStep(
         val fe = linkedMapOf<String, String>()
         if (!s.uploadsDone && !migrating) {
             if (s.files.photo == null) fe["photo"] = "Add the borrower's photo"
-            if (s.files.id == null) fe["id"] = "Upload the ID"
-            if (s.files.atm == null) fe["atm"] = "Upload the ATM card"
+            if (s.files.id == null) fe["id"] = "Add the front of the ID"
+            if (s.files.atm == null) fe["atm"] = "Add the front of the ATM card"
         }
         s.fileErrors = fe
         if (errors.isNotEmpty() || fe.isNotEmpty()) { Toasts.error("Please complete the highlighted fields"); return }
@@ -299,8 +302,16 @@ internal fun NewBorrowerStep(
                 )
                 Cols(
                     listOf(
-                        { FileDrop(s.files.id, s.files.id?.name ?: "Upload ID", "Photo or PDF of the ID · max 10 MB", s.fileErrors["id"], { shoot("id") }, { choose("id") }) },
-                        { FileDrop(s.files.atm, s.files.atm?.name ?: "Upload ATM card", "Front of the card · max 10 MB", s.fileErrors["atm"], { shoot("atm") }, { choose("atm") }) },
+                        { PhotoSlot("ID — front", s.files.id, { shoot("id") }, { choose("id") }, required = true, error = s.fileErrors["id"], hint = "All text readable · photo or PDF · max 10 MB") },
+                        { PhotoSlot("ID — back", s.files.idBack, { shoot("id_back") }, { choose("id_back") }, optional = true, hint = "Leave empty for a one-sided ID",
+                            onRemove = { setFiles(s.files.copy(idBack = null)) }) },
+                    ),
+                )
+                Cols(
+                    listOf(
+                        { PhotoSlot("ATM card — front", s.files.atm, { shoot("atm") }, { choose("atm") }, required = true, error = s.fileErrors["atm"], hint = "Card name and number visible") },
+                        { PhotoSlot("ATM card — back", s.files.atmBack, { shoot("atm_back") }, { choose("atm_back") }, optional = true,
+                            onRemove = { setFiles(s.files.copy(atmBack = null)) }) },
                     ),
                 )
             }
@@ -505,7 +516,8 @@ internal fun BalanceStep(
     val selected = openLoans.filter { it.str("loan_id") in renewIds }
     val selectedPayoff = selected.sumOf { it.num("payoff") }
     val active = b.str("status") == "active"
-    val ready = active && when (mode) {
+    val suspended = b.bool("suspended")
+    val ready = active && !suspended && when (mode) {
         "renewal" -> selected.isNotEmpty() && selected.none { busyElsewhere(it) }
         "additional" -> canAdd
         "new" -> openLoans.isEmpty() && canAdd
@@ -554,9 +566,9 @@ internal fun BalanceStep(
                             val disabled = busyElsewhere(l)
                             val shape = RoundedCornerShape(12.dp)
                             Column(Modifier.fillMaxWidth().clip(shape).border(if (on) 2.dp else 1.dp, if (on) LF.Blue else LF.Border, shape).padding(16.dp)) {
-                                CheckboxRow(on, { if (!disabled) toggle(id, it) }, "Renew ${l.str("loan_number")}", enabled = !disabled)
+                                CheckboxRow(on, { if (!disabled) toggle(id, it) }, "Renew ${labelOf(l)}", enabled = !disabled)
                                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    LinkText(l.str("loan_number"), { router.go("/loans/$id") }, fontSize = 14.sp)
+                                    LinkText(labelWithNumber(l), { router.go("/loans/$id") }, fontSize = 14.sp)
                                     LoanStatusBadge(l.str("status"), Modifier.align(Alignment.CenterVertically))
                                     l.strOrNull("pending_renewal_loan")?.takeIf { it.isNotBlank() }?.let {
                                         Pill(if (disabled) "Already being renewed by $it" else "Renewed by this application", Tone.amber, modifier = Modifier.align(Alignment.CenterVertically))
@@ -601,7 +613,7 @@ internal fun BalanceStep(
                     Row(Modifier.padding(top = 12.dp).fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(LF.Blue50).padding(12.dp)) {
                         Icon(Icons.Default.Info, null, Modifier.padding(top = 2.dp).size(16.dp), tint = Color(0xFF1E3A8A))
                         Text(
-                            "Not yet released: ${pipeline.joinToString(", ") { "${it.str("loan_number")} (${it.str("status").replace("_", " ")})" }}. Make sure you are not creating a duplicate loan.",
+                            "Not yet released: ${pipeline.joinToString(", ") { "${labelWithNumber(it)} (${it.str("status").replace("_", " ")})" }}. Make sure you are not creating a duplicate loan.",
                             Modifier.padding(start = 8.dp), fontSize = 12.sp, color = Color(0xFF1E3A8A),
                         )
                     }
@@ -619,11 +631,11 @@ internal fun BalanceStep(
                             Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f).padding(end = 12.dp)) {
                                     Text(
-                                        l.str("loan_number"), Modifier.clickable { router.go("/loans/${l.str("id")}") },
+                                        labelOf(l), Modifier.clickable { router.go("/loans/${l.str("id")}") },
                                         fontSize = 14.sp, fontWeight = FontWeight.Medium,
                                     )
                                     Text(
-                                        "${peso(l.num("principal"), 0)} · released ${fmtDate(l.strOrNull("release_date"))} · paid ${peso(l.num("total_paid"), 0)}" +
+                                        "${l.str("loan_number")} · ${peso(l.num("principal"), 0)} · released ${fmtDate(l.strOrNull("release_date"))} · paid ${peso(l.num("total_paid"), 0)}" +
                                             (if (l.num("renewal_deduction") > 0) " · offset ${peso(l.num("renewal_deduction"), 0)}" else ""),
                                         fontSize = 12.sp, color = LF.MutedForeground,
                                     )
@@ -655,7 +667,7 @@ internal fun BalanceStep(
                             Text("BALANCE TO DEDUCT (${selected.size} LOAN${if (selected.size == 1) "" else "S"})", fontSize = 12.sp, color = Color.White.copy(alpha = 0.8f), letterSpacing = 0.5.sp)
                             Text(peso(selectedPayoff), fontSize = 24.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
                             Text(
-                                if (selected.isNotEmpty()) "Settles ${selected.joinToString(", ") { it.str("loan_number") }}" else "Tick at least one loan to renew",
+                                if (selected.isNotEmpty()) "Settles ${selected.joinToString(", ") { labelOf(it) }}" else "Tick at least one loan to renew",
                                 fontSize = 12.sp, color = Color.White.copy(alpha = 0.8f),
                             )
                         }
@@ -676,6 +688,7 @@ internal fun BalanceStep(
                         }
                     }
                     if (!active) RedNote("This borrower is ${b.str("status")}; loans can only be created for active borrowers.")
+                    if (suspended) RedNote("This borrower is suspended${b.strOrNull("suspension_reason")?.let { ": $it" } ?: ""}. New loans, renewals and cash advances are not allowed until the owner reactivates the borrower. Payments can still be recorded.")
                     Btn(
                         when (mode) { "renewal" -> "Continue with renewal"; "additional" -> "Continue with additional loan"; else -> "Continue" },
                         onNext, Modifier.fillMaxWidth().height(48.dp), enabled = ready, icon = Icons.AutoMirrored.Filled.ArrowForward,

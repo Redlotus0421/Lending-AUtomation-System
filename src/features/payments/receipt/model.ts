@@ -6,6 +6,7 @@
 // dashed rules, and who received / released the money. The payment receipt follows the lender's
 // reference layout: TRANSACTION SUMMARY, LOAN PAYMENT BREAKDOWN, the totals, then Received by.
 import { fmtDate, peso, toNumber } from '@/lib/format'
+import { loanLabel } from '@/lib/loanLabel'
 
 export type PaperWidth = 58 | 80
 
@@ -67,7 +68,7 @@ export function buildReceiptModel(d: Record<string, any>, opts: { isVoid?: boole
     amount,
     // cash returned is always withdrawal - payment, never typed in
     atm: atmW == null ? null : { withdrawal: atmW, payment: amount, cashReturned: round2(atmW - amount) },
-    loans: [{ label: d.loan_type === 'cash_advance' ? 'Cash advance' : 'Loan', loanNo: d.loan_number ?? '', amount, remaining: toNumber(d.remaining_balance), isVoid }],
+    loans: [{ label: d.loan_label || loanLabel(d.loan_type, d.type_seq), loanNo: d.loan_number ?? '', amount, remaining: toNumber(d.remaining_balance), isVoid }],
     remaining: toNumber(d.remaining_balance),
     receivedBy: d.collector_name || d.recorded_by || null,
     isVoid,
@@ -83,7 +84,7 @@ export function buildCollectionReceiptModel(d: Record<string, any>, opts: { void
   const voided = new Set(opts.voided ?? [])
   const lines = (d.lines ?? []) as Record<string, any>[]
   const loans: ReceiptLoan[] = lines.map((l) => ({
-    label: l.label || (l.loan_type === 'cash_advance' ? 'Cash advance' : 'Loan'),
+    label: l.label || loanLabel(l.loan_type, l.type_seq),
     loanNo: l.loan_number ?? '',
     amount: toNumber(l.amount),
     remaining: toNumber(l.remaining_balance),
@@ -195,7 +196,7 @@ export function releaseSlip(d: Record<string, any>): Slip {
   const kind = RELEASE_TITLE[d.transaction] ? String(d.transaction) : 'new'
   const ca = d.loan_type === 'cash_advance'
   const fees = toNumber(d.charges_deducted)
-  const previous = ((d.previous_loans ?? []) as { loan_number: string; amount: unknown }[]).filter((p) => toNumber(p.amount) > 0)
+  const previous = ((d.previous_loans ?? []) as { loan_number: string; loan_label?: string; amount: unknown }[]).filter((p) => toNumber(p.amount) > 0)
   const deduction = toNumber(d.renewal_deduction)
   const count = toNumber(d.installment_count)
   const each = toNumber(d.installment_amount)
@@ -208,7 +209,7 @@ export function releaseSlip(d: Record<string, any>): Slip {
   if (deduction > 0) summary.push(pair('Previous Loan Balance', minus(deduction)))
   summary.push(pair('Cash Released to Borrower', peso(d.cash_released), { bold: true, large: true }))
 
-  const terms: SlipRow[] = [text(ca ? 'Cash advance' : 'Loan', true), text(d.loan_number ?? '')]
+  const terms: SlipRow[] = [text(d.loan_label || loanLabel(d.loan_type, d.type_seq), true), text(d.loan_number ?? '')]
   if (ca) {
     terms.push(pair(`Interest (${trimRate(d.interest_rate)}%, one time)`, peso(d.total_interest)))
     terms.push(pair('Total Repayment', peso(d.total_repayment)))
@@ -229,7 +230,9 @@ export function releaseSlip(d: Record<string, any>): Slip {
     const rows: SlipRow[] = []
     previous.forEach((p, i) => {
       if (i > 0) rows.push({ t: 'gap' })
-      rows.push(text(p.loan_number, true), pair('Balance Settled', peso(p.amount)), pair('Outstanding Balance', peso(0)))
+      if (p.loan_label) rows.push(text(p.loan_label, true), text(p.loan_number))
+      else rows.push(text(p.loan_number, true))
+      rows.push(pair('Balance Settled', peso(p.amount)), pair('Outstanding Balance', peso(0)))
     })
     sections.push({ heading: 'PREVIOUS LOAN SETTLED', rows })
   }

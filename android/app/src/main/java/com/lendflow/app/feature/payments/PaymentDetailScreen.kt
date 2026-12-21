@@ -1,5 +1,6 @@
 package com.lendflow.app.feature.payments
 
+import com.lendflow.app.util.labelWithNumber
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -122,7 +123,7 @@ private fun PaymentDetail(p: Row) {
     )
     val reversed = p.str("status") == "reversed"
     val r = receipt?.obj("data") ?: com.lendflow.app.data.EmptyRow
-    val loanNo = p.obj("loans").str("loan_number")
+    val loanNo = labelWithNumber(p.obj("loans"))
     val pn = p.str("payment_number")
 
     // the same receipt as on Record payment and in Records, for printing and for the PDF

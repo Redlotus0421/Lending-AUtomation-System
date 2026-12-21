@@ -2,41 +2,41 @@ import { useState, type ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import {
-  AlertTriangle, ArrowRight, Banknote, CalendarClock, ClipboardList, Coins, FileSignature, HandCoins,
-  Landmark, PackageCheck, PiggyBank, RefreshCw, TrendingUp, Users, Wallet,
+  AlertTriangle, ArrowRight, Banknote, CalendarClock, CalendarDays, ClipboardList, Coins, HandCoins,
+  Landmark, PauseCircle, PiggyBank, RefreshCw, TrendingUp, Wallet,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { CardGroup, EmptyState, ErrorState, LoanStatusBadge, PageHeader, Panel, StatCard } from '@/components/common'
+import { CardGroup, EmptyState, ErrorState, PageHeader, Panel, StatCard } from '@/components/common'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useAuth } from '@/features/auth/AuthProvider'
 import { reportsService } from '@/services/payments'
-import { fmtDate, fmtDateTime, num, peso, titleCase } from '@/lib/format'
+import { fmtDate, num, peso, titleCase, toNumber } from '@/lib/format'
 import { exportCsv, exportPdfReport, exportXlsxSheets, type ExportColumn } from '@/lib/export'
 import { cn } from '@/lib/utils'
 import { DateRangeFilter, ExportMenu, makeRange, type DateRange } from '@/features/reports/shared'
-import { AgingChart, CollectionsChart, ComponentsChart, PerformanceChart, ReleasesChart, type AgingPoint, type MonthPoint } from './charts'
+import { AgingChart, ComponentsChart, PerformanceChart, ReleasesChart, type AgingPoint, type MonthPoint } from './charts'
 
 type Dashboard = {
   range: { from: string; to: string; today: string }
   financial: {
-    capital_released: number; capital_released_all_time: number; migrated_loans?: number; outstanding_principal: number
+    capital_released: number; capital_released_all_time: number; loans_released?: number; migrated_loans?: number; outstanding_principal: number
     remaining_receivables: number; interest_expected_remaining: number; interest_expected_contract: number
   }
-  collections: { total: number; principal: number; interest: number; charges: number; penalties: number; count: number }
+  collections: { total: number; principal: number; interest: number; charges: number; penalties: number; income?: number; count: number }
+  collected_today?: { amount: number; count: number }
   renewals_settled?: { total: number; count: number }
-  interest_accrued: number
-  overdue: { amount: number; loans: number; installments: number }
+  expected?: { today: number; today_loans: number; next_7_days: number; next_7_days_loans: number; rest_of_month: number; month_end: string }
+  overdue: { amount: number; loans: number; borrowers?: number; installments: number }
+  suspended?: { borrowers: number; loans: number; outstanding: number; outstanding_principal: number; overdue: number }
   operational: {
-    borrowers: number; active_loans: number; pending_applications: number; awaiting_signature: number
-    ready_for_release: number; due_today: number; due_today_amount: number
+    borrowers: number; borrowers_with_loans?: number; suspended_borrowers?: number; active_loans: number; defaulted_loans?: number
+    pending_applications: number; awaiting_signature: number; ready_for_release: number; due_today: number; due_today_amount: number
   }
   monthly: MonthPoint[]
   portfolio_aging: AgingPoint[]
-  recent_applications: { id: string; loan_number: string; borrower_name: string; principal: number; status: string; created_at: string }[]
-  upcoming_payments: { installment_id: string; loan_id: string; loan_number: string; borrower_name: string; installment_no: number; due_date: string; amount: number }[]
-  recent_collections: { payment_id: string; payment_number: string; loan_id: string; loan_number: string; borrower_name: string; amount: number; payment_date: string; method: string; created_at: string }[]
-  overdue_borrowers: { loan_id: string; loan_number: string; borrower_id: string; borrower_name: string; mobile_number: string; overdue_amount: number; days_overdue: number }[]
-  recently_signed: { agreement_id: string; agreement_number: string; loan_id: string; loan_number: string; borrower_name: string; fully_signed_at: string }[]
+  upcoming_payments: { installment_id: string; loan_id: string; loan_number: string; loan_label?: string; borrower_name: string; installment_no: number; due_date: string; amount: number }[]
+  recent_collections: { payment_id: string; payment_number: string; loan_id: string; loan_number: string; loan_label?: string; borrower_name: string; amount: number; payment_date: string; method: string; created_at: string }[]
+  overdue_borrowers: { loan_id: string; loan_number: string; loan_label?: string; borrower_id: string; borrower_name: string; mobile_number: string; overdue_amount: number; days_overdue: number }[]
 }
 
 const MONTH_COLUMNS: ExportColumn[] = [
@@ -58,37 +58,51 @@ const SUMMARY_COLUMNS: ExportColumn[] = [
   { key: 'basis', label: 'Basis' },
 ]
 
+/** Income = interest + charges + penalties actually received (what the business earned, not the capital coming back). */
+const incomeOf = (d: Dashboard) => toNumber(d.collections.income ?? toNumber(d.collections.interest) + toNumber(d.collections.charges) + toNumber(d.collections.penalties))
+
 function summaryRows(d: Dashboard) {
   const p = `${fmtDate(d.range.from)} – ${fmtDate(d.range.to)}`
-  return [
-    { group: 'Financial', metric: 'Capital released', value: peso(d.financial.capital_released), basis: p },
-    { group: 'Financial', metric: 'Capital released (all time)', value: peso(d.financial.capital_released_all_time), basis: 'All time' },
-    { group: 'Financial', metric: 'Outstanding principal', value: peso(d.financial.outstanding_principal), basis: 'As of today' },
-    { group: 'Financial', metric: 'Remaining receivables', value: peso(d.financial.remaining_receivables), basis: 'As of today' },
-    { group: 'Financial', metric: 'Interest expected (remaining, contractual)', value: peso(d.financial.interest_expected_remaining), basis: 'As of today' },
-    { group: 'Financial', metric: 'Interest accrued (fell due)', value: peso(d.interest_accrued), basis: p },
-    { group: 'Financial', metric: 'Interest collected', value: peso(d.collections.interest), basis: p },
-    { group: 'Financial', metric: 'Payments collected', value: `${peso(d.collections.total)} (${d.collections.count} payments)`, basis: p },
-    { group: 'Financial', metric: 'Overdue amount', value: peso(d.overdue.amount), basis: 'As of today' },
-    { group: 'Operational', metric: 'Active borrowers', value: num(d.operational.borrowers), basis: 'As of today' },
-    { group: 'Operational', metric: 'Active loans', value: num(d.operational.active_loans), basis: 'As of today' },
-    { group: 'Operational', metric: 'Pending applications', value: num(d.operational.pending_applications), basis: 'As of today' },
-    { group: 'Operational', metric: 'Agreements awaiting signature', value: num(d.operational.awaiting_signature), basis: 'As of today' },
-    { group: 'Operational', metric: 'Ready for release', value: num(d.operational.ready_for_release), basis: 'As of today' },
-    { group: 'Operational', metric: 'Loans due today', value: `${num(d.operational.due_today)} (${peso(d.operational.due_today_amount)})`, basis: 'Today' },
-    { group: 'Operational', metric: 'Overdue loans', value: num(d.overdue.loans), basis: 'As of today' },
+  const e = d.expected
+  const rows = [
+    { group: 'To collect', metric: 'Due today', value: peso(e?.today ?? d.operational.due_today_amount), basis: 'Today' },
+    { group: 'To collect', metric: 'Overdue', value: `${peso(d.overdue.amount)} (${d.overdue.loans} loans)`, basis: 'As of today' },
+    { group: 'To collect', metric: 'Due in the next 7 days', value: peso(e?.next_7_days ?? 0), basis: 'Next 7 days' },
+    { group: 'To collect', metric: 'Due for the rest of the month', value: peso(e?.rest_of_month ?? 0), basis: e ? `Until ${fmtDate(e.month_end)}` : '' },
+    { group: 'To collect', metric: 'Collected today', value: `${peso(d.collected_today?.amount ?? 0)} (${d.collected_today?.count ?? 0} payments)`, basis: 'Today' },
+    { group: 'Money in and out', metric: 'Collected', value: `${peso(d.collections.total)} (${d.collections.count} payments)`, basis: p },
+    { group: 'Money in and out', metric: 'Principal returned', value: peso(d.collections.principal), basis: p },
+    { group: 'Money in and out', metric: 'Income received (interest, charges, penalties)', value: peso(incomeOf(d)), basis: p },
+    { group: 'Money in and out', metric: 'Released to borrowers', value: peso(d.financial.capital_released), basis: p },
+    { group: 'Portfolio', metric: 'Still owed to you', value: peso(d.financial.remaining_receivables), basis: 'As of today' },
+    { group: 'Portfolio', metric: 'Unpaid principal', value: peso(d.financial.outstanding_principal), basis: 'As of today' },
+    { group: 'Portfolio', metric: 'Interest still to come', value: peso(d.financial.interest_expected_remaining), basis: 'As of today' },
+    { group: 'Portfolio', metric: 'Active loans', value: num(d.operational.active_loans), basis: 'As of today' },
   ]
+  if (d.suspended?.borrowers) {
+    rows.push({ group: 'Suspended borrowers (not in the figures above)', metric: `${d.suspended.borrowers} borrowers, ${d.suspended.loans} loans`, value: peso(d.suspended.outstanding), basis: 'As of today' })
+  }
+  return rows
 }
 
 export default function DashboardPage() {
   const navigate = useNavigate()
   const { access, organization, can } = useAuth()
-  const [range, setRange] = useState<DateRange>(() => makeRange('last_12'))
+  const [range, setRange] = useState<DateRange>(() => makeRange('this_month'))
   const q = useQuery({
     queryKey: ['dashboard', range.from, range.to],
     queryFn: () => reportsService.dashboard(range.from, range.to) as Promise<Dashboard>,
   })
   const d = q.data
+  // the trend charts always cover the last 12 months, whatever period the cards show
+  const trendRange = makeRange('last_12')
+  const sameRange = trendRange.from === range.from && trendRange.to === range.to
+  const trendQ = useQuery({
+    queryKey: ['dashboard', trendRange.from, trendRange.to],
+    queryFn: () => reportsService.dashboard(trendRange.from, trendRange.to) as Promise<Dashboard>,
+    enabled: !sameRange,
+  })
+  const trend = (sameRange ? d : trendQ.data) ?? d
   const firstName = (access?.full_name ?? '').split(' ')[0]
   const periodLabel = `${fmtDate(range.from)} – ${fmtDate(range.to)}`
   const fileBase = `dashboard-${range.from}-to-${range.to}`
@@ -97,7 +111,7 @@ export default function DashboardPage() {
     <div className="space-y-5">
       <PageHeader
         title={firstName ? `Good day, ${firstName}` : 'Dashboard'}
-        description={`Lending performance for ${organization?.name ?? 'your organization'} · amounts in PHP`}
+        description={`Collections and lending for ${organization?.name ?? 'your organization'} · amounts in PHP`}
         actions={
           <>
             <DateRangeFilter value={range} onChange={setRange} presets={['this_month', 'last_3', 'last_6', 'last_12', 'ytd', 'custom']} />
@@ -111,7 +125,7 @@ export default function DashboardPage() {
                 subtitle: periodLabel,
                 organization: organization?.legal_name || organization?.name,
                 sections: [
-                  { title: 'Key figures', columns: SUMMARY_COLUMNS, rows: summaryRows(d), note: 'Interest expected = contractual interest not yet paid on open loans. Interest accrued = scheduled interest that fell due in the period. Interest collected = interest actually received in the period.' },
+                  { title: 'Key figures', columns: SUMMARY_COLUMNS, rows: summaryRows(d), note: 'Suspended borrowers are left out of the collection and portfolio figures; what they owe is shown on its own line and is not written off.' },
                   { title: 'Monthly series', columns: MONTH_COLUMNS, rows: d.monthly },
                 ],
                 orientation: 'landscape',
@@ -132,50 +146,74 @@ export default function DashboardPage() {
         <DashboardSkeleton />
       ) : (
         <>
-          {/* what to do now */}
-          <CardGroup title="To do today" className="grid-cols-6 md:grid-cols-5">
-            <TaskCard label="Due today" value={peso(d.operational.due_today_amount)} sub={`${num(d.operational.due_today)} to collect`} icon={<CalendarClock />} to="/due" tone="amber" className="col-span-3 md:col-span-1" />
-            <TaskCard label="Overdue" value={peso(d.overdue.amount)} sub={`${num(d.overdue.loans)} loan${d.overdue.loans === 1 ? '' : 's'} late`} icon={<AlertTriangle />} to="/overdue" tone="red" className="col-span-3 md:col-span-1" />
-            <TaskCard label="To finish" value={num(d.operational.pending_applications)} icon={<ClipboardList />} to="/applications" className="col-span-2 md:col-span-1" />
-            <TaskCard label="To sign" value={num(d.operational.awaiting_signature)} icon={<FileSignature />} to="/applications" className="col-span-2 md:col-span-1" />
-            <TaskCard label="To release" value={num(d.operational.ready_for_release)} icon={<PackageCheck />} to="/applications" className="col-span-2 md:col-span-1" />
+          {/* what to collect, from today on */}
+          <CardGroup title="To collect" note={`as of ${fmtDate(d.range.today)}`} className="grid-cols-2 md:grid-cols-4">
+            <TaskCard label="Due today" value={peso(d.expected?.today ?? d.operational.due_today_amount)}
+              sub={`${num(d.expected?.today_loans ?? d.operational.due_today)} loan${(d.expected?.today_loans ?? d.operational.due_today) === 1 ? '' : 's'}`} icon={<CalendarClock />} to="/due" tone="amber" />
+            <TaskCard label="Overdue" value={peso(d.overdue.amount)}
+              sub={`${num(d.overdue.loans)} loan${d.overdue.loans === 1 ? '' : 's'}${d.overdue.borrowers ? ` · ${num(d.overdue.borrowers)} borrower${d.overdue.borrowers === 1 ? '' : 's'}` : ''}`} icon={<AlertTriangle />} to="/overdue" tone="red" />
+            <TaskCard label="Next 7 days" value={peso(d.expected?.next_7_days ?? 0)}
+              sub={d.expected ? `${peso(d.expected.rest_of_month, { compact: d.expected.rest_of_month >= 1_000_000 })} due by ${fmtDate(d.expected.month_end)}` : undefined} icon={<CalendarDays />} to="/due" />
+            <TaskCard label="Collected today" value={peso(d.collected_today?.amount ?? 0)}
+              sub={`${num(d.collected_today?.count ?? 0)} payment${d.collected_today?.count === 1 ? '' : 's'}`} icon={<Wallet />} to="/payments" tone="green" />
           </CardGroup>
 
-          <CardGroup title="Money in and out" note={periodLabel} className="grid-cols-2 lg:grid-cols-[1fr_1fr_2fr]">
+          {/* cash in and out in the chosen period */}
+          <CardGroup title="Money in and out" note={periodLabel} className="grid-cols-2 lg:grid-cols-3">
             <StatCard label="Collected" value={peso(d.collections.total)} icon={<Wallet />} tone="green"
-              hint={`${d.collections.count} payment${d.collections.count === 1 ? '' : 's'}${d.renewals_settled?.count ? ` · plus ${peso(d.renewals_settled.total)} settled by renewal, no cash` : ''}`}
+              hint={`${d.collections.count} payment${d.collections.count === 1 ? '' : 's'} · ${peso(d.collections.principal, { compact: true })} principal back${d.renewals_settled?.count ? ` · plus ${peso(d.renewals_settled.total, { compact: true })} settled by renewal` : ''}`}
               onClick={can('payments.view') ? () => navigate('/payments') : undefined} />
-            <StatCard label="Released" value={peso(d.financial.capital_released)} icon={<HandCoins />} tone="blue"
-              hint={<>{peso(d.financial.capital_released_all_time, { compact: true })} all time{d.financial.migrated_loans ? ` · excludes ${d.financial.migrated_loans} migrated` : ''}</>} />
-            <div className="col-span-2 rounded-xl border bg-card p-4 shadow-card lg:col-span-1">
-              <div className="flex items-start justify-between gap-2">
-                <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Interest</p>
-                <span className="grid size-8 place-items-center rounded-lg bg-teal-50 text-teal-600 [&_svg]:size-4"><TrendingUp /></span>
-              </div>
-              <div className="mt-1 grid grid-cols-3 divide-x">
-                <InterestMeasure label="Collected" sub="Received" value={d.collections.interest} strong />
-                <InterestMeasure label="Accrued" sub="Fell due" value={d.interest_accrued} />
-                <InterestMeasure label="Expected" sub="Still to come" value={d.financial.interest_expected_remaining} />
-              </div>
-            </div>
+            <StatCard label="Income received" value={peso(incomeOf(d))} icon={<TrendingUp />} tone="teal"
+              hint={`Interest ${peso(d.collections.interest, { compact: true })} · charges & penalties ${peso(toNumber(d.collections.charges) + toNumber(d.collections.penalties), { compact: true })}`} />
+            <StatCard label="Released" value={peso(d.financial.capital_released)} icon={<HandCoins />} tone="blue" className="col-span-2 lg:col-span-1"
+              hint={<>{d.financial.loans_released != null ? `${num(d.financial.loans_released)} loan${d.financial.loans_released === 1 ? '' : 's'} · ` : ''}{peso(d.financial.capital_released_all_time, { compact: true })} all time</>} />
           </CardGroup>
 
-          <CardGroup title="Loans now" note={`as of ${fmtDate(d.range.today)}`} className="grid-cols-2 md:grid-cols-4">
-            <StatCard label="Still owed to you" value={peso(d.financial.remaining_receivables)} icon={<PiggyBank />} tone="teal" hint="Principal, interest, charges, penalties" />
-            <StatCard label="Unpaid principal" value={peso(d.financial.outstanding_principal)} icon={<Landmark />} tone="navy" hint="On open loans" />
-            <StatCard label="Active loans" value={num(d.operational.active_loans)} icon={<Banknote />} tone="blue" onClick={can('loans.view') ? () => navigate('/loans') : undefined} />
-            <StatCard label="Borrowers" value={num(d.operational.borrowers)} icon={<Users />} tone="navy" onClick={can('borrowers.view') ? () => navigate('/borrowers') : undefined} />
+          {/* the running loans of active (not suspended) borrowers */}
+          <CardGroup title="Portfolio" note={`as of ${fmtDate(d.range.today)}${d.suspended?.borrowers ? ' · suspended borrowers not included' : ''}`} className="grid-cols-2 md:grid-cols-4">
+            <StatCard label="Still owed to you" value={peso(d.financial.remaining_receivables)} icon={<PiggyBank />} tone="navy" hint="Principal, interest, charges, penalties" />
+            <StatCard label="Unpaid principal" value={peso(d.financial.outstanding_principal)} icon={<Landmark />} tone="navy" hint="Capital still out" />
+            <StatCard label="Interest still to come" value={peso(d.financial.interest_expected_remaining)} icon={<TrendingUp />} tone="teal" hint="Not yet paid on running loans" />
+            <StatCard label="Active loans" value={num(d.operational.active_loans)} icon={<Banknote />} tone="blue"
+              hint={d.operational.borrowers_with_loans != null ? `${num(d.operational.borrowers_with_loans)} borrower${d.operational.borrowers_with_loans === 1 ? '' : 's'} paying` : undefined}
+              onClick={can('loans.view') ? () => navigate('/loans') : undefined} />
           </CardGroup>
 
-          {/* who to follow up, then what happened last */}
-          <section className="grid items-start gap-4 md:grid-cols-2">
+          {!!d.suspended?.borrowers && (
+            <Link to="/borrowers?status=suspended" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 transition hover:bg-amber-100">
+              <span className="flex items-center gap-3">
+                <span className="grid size-9 place-items-center rounded-lg bg-amber-100 text-amber-700"><PauseCircle className="size-5" /></span>
+                <span>
+                  <span className="block text-sm font-semibold text-amber-950">Suspended borrowers: {num(d.suspended.borrowers)}</span>
+                  <span className="block text-xs text-amber-900">{num(d.suspended.loans)} loan{d.suspended.loans === 1 ? '' : 's'} · not in the figures above · still owed in full</span>
+                </span>
+              </span>
+              <span className="text-right">
+                <span className="tabular block text-lg font-semibold text-amber-950">{peso(d.suspended.outstanding)}</span>
+                {toNumber(d.suspended.overdue) > 0 && <span className="tabular block text-xs text-red-700">{peso(d.suspended.overdue)} overdue</span>}
+              </span>
+            </Link>
+          )}
+
+          {d.operational.pending_applications + d.operational.awaiting_signature + d.operational.ready_for_release > 0 && can('loans.view') && (
+            <Link to="/applications" className="flex flex-wrap items-center gap-x-5 gap-y-1 rounded-xl border bg-card px-4 py-3 text-sm shadow-card transition hover:border-blue-200">
+              <span className="flex items-center gap-2 font-medium"><ClipboardList className="size-4 text-[#142B4A]" /> Loans in progress</span>
+              <span>{num(d.operational.pending_applications)} to finish</span>
+              <span>{num(d.operational.awaiting_signature)} to sign</span>
+              <span>{num(d.operational.ready_for_release)} to release</span>
+              <ArrowRight className="ml-auto size-4 text-blue-600" />
+            </Link>
+          )}
+
+          {/* who to follow up, what is coming, what came in */}
+          <section className="grid items-start gap-4 md:grid-cols-2 xl:grid-cols-3">
             <Panel title="Overdue borrowers" description="Largest overdue balances"
               actions={can('payments.view') && <ViewAll to="/overdue" />} bodyClassName="p-0 sm:p-0">
               <MiniList empty="No overdue accounts — great job!" rows={d.overdue_borrowers.map((r) => ({
                 key: r.loan_id,
                 to: `/loans/${r.loan_id}`,
                 title: r.borrower_name,
-                sub: `${r.loan_number} · ${r.days_overdue} day${r.days_overdue === 1 ? '' : 's'} overdue`,
+                sub: `${r.loan_label ?? r.loan_number} · ${r.days_overdue} day${r.days_overdue === 1 ? '' : 's'} overdue`,
                 value: peso(r.overdue_amount),
                 valueClass: 'text-red-600',
               }))} />
@@ -183,38 +221,29 @@ export default function DashboardPage() {
             <Panel title="Upcoming payments" description="Next 7 days" actions={can('payments.view') && <ViewAll to="/due" />} bodyClassName="p-0 sm:p-0">
               <MiniList empty="Nothing due in the next 7 days." rows={d.upcoming_payments.map((r) => ({
                 key: r.installment_id, to: `/loans/${r.loan_id}`, title: r.borrower_name,
-                sub: `${r.loan_number} · #${r.installment_no} · due ${fmtDate(r.due_date)}`, value: peso(r.amount),
+                sub: `${r.loan_label ?? r.loan_number} · #${r.installment_no} · due ${fmtDate(r.due_date)}`, value: peso(r.amount),
               }))} />
             </Panel>
             <Panel title="Recent collections" actions={can('payments.view') && <ViewAll to="/payments" />} bodyClassName="p-0 sm:p-0">
               <MiniList empty="No payments recorded yet." rows={d.recent_collections.map((r) => ({
                 key: r.payment_id, to: `/payments/${r.payment_id}`, title: r.borrower_name,
-                sub: `${r.payment_number} · ${titleCase(r.method)} · ${fmtDate(r.payment_date)}`, value: peso(r.amount), valueClass: 'text-green-700',
-              }))} />
-            </Panel>
-            <Panel title="Recent loan applications" actions={can('loans.view') && <ViewAll to="/applications" />} bodyClassName="p-0 sm:p-0">
-              <MiniList empty="No applications in the pipeline." rows={d.recent_applications.map((r) => ({
-                key: r.id, to: `/loans/${r.id}`, title: r.borrower_name, sub: `${r.loan_number} · ${fmtDate(r.created_at)}`,
-                value: peso(r.principal), badge: <LoanStatusBadge status={r.status} />,
+                sub: `${r.loan_label ?? r.loan_number} · ${titleCase(r.method)} · ${fmtDate(r.payment_date)}`, value: peso(r.amount), valueClass: 'text-green-700',
               }))} />
             </Panel>
           </section>
 
-          {/* charts */}
+          {/* trends: the last 12 months */}
           <section className="grid items-start gap-4 lg:grid-cols-2">
-            <Panel title="Monthly loan releases" description="Principal released per month">
-              {d.monthly.some((m) => m.released > 0) ? <ReleasesChart data={d.monthly} /> : <ChartEmpty text="No loans were released in this period." />}
+            <Panel title="Collections per month" description="Principal returned and income received · last 12 months">
+              {trend!.monthly.some((m) => m.collected > 0) ? <ComponentsChart data={trend!.monthly} /> : <ChartEmpty text="No payments were collected in the last 12 months." />}
             </Panel>
-            <Panel title="Monthly collections" description="Total posted payments per month">
-              {d.monthly.some((m) => m.collected > 0) ? <CollectionsChart data={d.monthly} /> : <ChartEmpty text="No payments were collected in this period." />}
+            <Panel title="Loans released per month" description="Principal released · last 12 months">
+              {trend!.monthly.some((m) => m.released > 0) ? <ReleasesChart data={trend!.monthly} /> : <ChartEmpty text="No loans were released in the last 12 months." />}
             </Panel>
-            <Panel title="Principal vs interest collected" description="Where each month's collections were applied">
-              {d.monthly.some((m) => m.collected > 0) ? <ComponentsChart data={d.monthly} /> : <ChartEmpty text="No payments were collected in this period." />}
+            <Panel title="Payment performance" description={<PerformanceSummary data={trend!.monthly} />}>
+              {trend!.monthly.some((m) => m.scheduled_due > 0) ? <PerformanceChart data={trend!.monthly} /> : <ChartEmpty text="No installments were scheduled in the last 12 months." />}
             </Panel>
-            <Panel title="Payment performance" description={<PerformanceSummary data={d.monthly} />}>
-              {d.monthly.some((m) => m.scheduled_due > 0) ? <PerformanceChart data={d.monthly} /> : <ChartEmpty text="No installments were scheduled in this period." />}
-            </Panel>
-            <Panel title="Outstanding portfolio" description="Outstanding principal by days past due (portfolio at risk)">
+            <Panel title="Unpaid principal by lateness" description="Portfolio at risk (active borrowers)">
               {d.portfolio_aging.length ? (
                 <>
                   <AgingChart data={d.portfolio_aging} />
@@ -222,17 +251,10 @@ export default function DashboardPage() {
                 </>
               ) : <ChartEmpty text="No open loans yet." />}
             </Panel>
-            <Panel title="Recently signed agreements" actions={can('agreements.view') && <ViewAll to="/agreements" />} bodyClassName="p-0 sm:p-0">
-              <MiniList empty="No fully signed agreements yet." rows={d.recently_signed.map((r) => ({
-                key: r.agreement_id, to: `/loans/${r.loan_id}`, title: r.borrower_name,
-                sub: `${r.agreement_number} · ${r.loan_number}`, value: <span className="text-xs font-normal text-muted-foreground">{fmtDateTime(r.fully_signed_at)}</span>,
-                badge: <span className="inline-flex items-center gap-1 text-xs text-green-700"><FileSignature className="size-3.5" /> Signed</span>,
-              }))} />
-            </Panel>
           </section>
 
           <p className="text-center text-[11px] text-muted-foreground">
-            Period figures cover {periodLabel}; balances and overdue figures are as of {fmtDate(d.range.today, 'long')} (Asia/Manila).
+            Money in and out covers {periodLabel}; charts cover the last 12 months; balances and amounts to collect are as of {fmtDate(d.range.today, 'long')} (Asia/Manila).
           </p>
         </>
       )}
@@ -240,20 +262,10 @@ export default function DashboardPage() {
   )
 }
 
-function InterestMeasure({ label, sub, value, strong }: { label: string; sub: string; value: number; strong?: boolean }) {
-  return (
-    <div className="px-3 first:pl-0 last:pr-0">
-      <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">{label}</p>
-      <p className={cn('tabular mt-1 text-base font-semibold sm:text-lg', strong ? 'text-teal-700' : 'text-[#0f1b2d]')}>{peso(value, { compact: value >= 1_000_000 })}</p>
-      <p className="mt-0.5 text-[11px] leading-snug text-muted-foreground">{sub}</p>
-    </div>
-  )
-}
-
 function TaskCard({ label, value, sub, icon, to, tone = 'slate', className }: {
-  label: string; value: string; sub?: string; icon: ReactNode; to: string; tone?: 'slate' | 'amber' | 'red'; className?: string
+  label: string; value: string; sub?: string; icon: ReactNode; to: string; tone?: 'slate' | 'amber' | 'red' | 'green'; className?: string
 }) {
-  const tones = { slate: 'text-[#142B4A] bg-[#142B4A]/8', amber: 'text-amber-700 bg-amber-50', red: 'text-red-600 bg-red-50' }
+  const tones = { slate: 'text-[#142B4A] bg-[#142B4A]/8', amber: 'text-amber-700 bg-amber-50', red: 'text-red-600 bg-red-50', green: 'text-green-700 bg-green-50' }
   return (
     <Link to={to} className={cn('@container flex min-w-0 flex-col rounded-xl border bg-card p-3 shadow-card transition hover:border-blue-200 hover:shadow-md sm:p-4', className)}>
       <span className={cn('grid size-8 place-items-center rounded-lg [&_svg]:size-4', tones[tone])}>{icon}</span>

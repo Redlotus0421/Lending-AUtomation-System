@@ -1,11 +1,11 @@
 import { supabase } from '@/lib/supabase'
 import type {
-  Agreement, AgreementEvent, AgreementSignature, AgreementTemplate, AgreementTemplateVersion, SigningSession,
+  Agreement, AgreementEvent, AgreementSignature, AgreementTemplate, AgreementTemplateVersion, LoanType, SigningSession,
 } from '@/types/db'
 import { invoke, must, rpc, signedUrl, wakeFunction } from './api'
 
 export type AgreementListItem = Agreement & {
-  loans: { loan_number: string; borrower_id: string; status: string; borrowers: { full_name: string } | null } | null
+  loans: { loan_number: string; loan_type?: LoanType; type_seq?: number | null; borrower_id: string; status: string; borrowers: { full_name: string } | null } | null
 }
 
 export const templatesService = {
@@ -33,7 +33,7 @@ export const agreementsService = {
   async list(f: { status?: string; search?: string; page?: number; pageSize?: number } = {}) {
     const pageSize = f.pageSize ?? 25
     let q = supabase.from('loan_agreements')
-      .select('*, loans!inner(loan_number, borrower_id, status, borrowers(full_name))', { count: 'exact' })
+      .select('*, loans!inner(loan_number, loan_type, type_seq, borrower_id, status, borrowers(full_name))', { count: 'exact' })
       .order('created_at', { ascending: false })
     if (f.status && f.status !== 'all') q = q.eq('status', f.status)
     if (f.search?.trim()) {

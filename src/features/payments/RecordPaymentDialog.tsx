@@ -24,6 +24,7 @@ import { PAYMENT_METHODS } from '@/lib/constants'
 import { errorMessage } from '@/lib/errors'
 import { fmtDate, initials, peso, todayManila, toNumber } from '@/lib/format'
 import { cn } from '@/lib/utils'
+import { labelOf } from '@/lib/loanLabel'
 import type { CollectionLoan, CollectionQuote, CollectionResult, InstallmentView, LoanView, PaymentResult } from '@/types/db'
 import { dueOf, groupPayers, type Due, type Payer } from './payable'
 import { penaltyNote, shareWithdrawal, unpaidAfter, type PenaltyTerms } from './shortfall'
@@ -182,7 +183,7 @@ function PersonPicker({ onPick }: { onPick: (p: Payer<LoanView>) => void }) {
                   className="flex w-full items-center gap-3 rounded-xl border bg-white p-3 text-left transition hover:border-blue-300 hover:bg-blue-50/40 active:bg-blue-50">
                   <span className="grid size-10 shrink-0 place-items-center rounded-full bg-slate-100 text-sm font-semibold text-slate-700">{initials(p.name)}</span>
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate text-base font-medium">{p.name}</span>
+                    <span className="block truncate text-base font-medium">{p.name}{p.mostUrgent.borrower_suspended && <span className="ml-1.5 align-middle text-xs font-medium text-amber-700">Suspended</span>}</span>
                     <span className={cn('block text-xs font-medium', DUE_COLOR[due.kind])}>{dueLabel(due)} · {peso(due.amount)}</span>
                   </span>
                   {p.loans.length > 1 && <Pill tone="blue" dot={false}>{p.loans.length} loans</Pill>}
@@ -232,7 +233,7 @@ function BorrowerPayment({ borrowerId, name, preferLoanId, installmentId, canCha
   if (!several || single) {
     const l = loans.find((x) => x.loan_id === single) ?? loans[0]
     return (
-      <PaymentForm loanId={l.loan_id} loanName={several ? l.label : l.loan_type === 'cash_advance' ? 'Cash advance' : ''}
+      <PaymentForm loanId={l.loan_id} loanName={l.label}
         installmentId={l.loan_id === preferLoanId ? installmentId : undefined} canChangeLoan={several || canChangePerson}
         onChangeLoan={() => (several ? setSingle(null) : onBack())} onDone={(r) => onDone({ kind: 'payment', result: r }, several)} />
     )
@@ -756,7 +757,7 @@ function PaymentForm({ loanId, loanName, installmentId, defaultType, canChangeLo
 
   return (
     <form onSubmit={onSubmit} className="space-y-5">
-      <LoanHeader loan={loan} name={loanName || (loan.loan_type === 'cash_advance' ? 'Cash advance' : '')} projectedPenalty={projectedTotal} canChange={canChangeLoan} onChange={onChangeLoan} />
+      <LoanHeader loan={loan} name={loanName || labelOf(loan)} projectedPenalty={projectedTotal} canChange={canChangeLoan} onChange={onChangeLoan} />
 
       {!payable ? (
         <div className="flex gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
@@ -939,6 +940,7 @@ function LoanHeader({ loan, name, projectedPenalty, canChange, onChange }: { loa
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <p className="truncate font-semibold">{loan.borrower_name}{name && <span className="text-[#2563EB]"> · {name}</span>}</p>
+          {loan.borrower_suspended && <p className="text-xs font-medium text-amber-700">Suspended borrower — repayments are still recorded.</p>}
           <p className="truncate text-xs text-muted-foreground">{loan.loan_number} · {loan.borrower_code} · {loan.borrower_mobile}</p>
         </div>
         <div className="flex shrink-0 items-center gap-2">

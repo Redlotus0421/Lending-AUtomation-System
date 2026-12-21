@@ -12,6 +12,7 @@ import { loansService } from '@/services/loans'
 import { fmtDate, peso, toNumber } from '@/lib/format'
 import type { LoanStatus, LoanView } from '@/types/db'
 import { useNewLoan } from './NewLoanChooser'
+import { labelOf } from '@/lib/loanLabel'
 
 const TABS: { value: string; label: string; statuses: LoanStatus[]; overdue?: boolean; order?: string }[] = [
   { value: 'active', label: 'Active', statuses: ['active'], order: 'next_due' },
@@ -60,7 +61,7 @@ export default function LoansPage() {
               onRowClick={(l) => navigate(`/loans/${l.id}`)}
               empty={<EmptyState icon={<HandCoins />} title="No loans in this view" description="Released loans appear here once funds are disbursed." />}
               columns={[
-                { key: 'no', header: 'Loan', cell: (l) => <div><p className="font-medium">{l.loan_number}</p><p className="text-xs text-muted-foreground">{l.loan_type === 'cash_advance' ? 'Cash advance' : l.product_name ?? (l.is_migrated ? 'Installment' : 'Custom')}{l.is_migrated ? ' · Migrated' : ''}</p></div>, mobile: 'title' },
+                { key: 'no', header: 'Loan', cell: (l) => <div><p className="font-medium">{labelOf(l)}</p><p className="text-xs text-muted-foreground">{l.loan_number}{l.product_name && l.loan_type !== 'cash_advance' ? ` · ${l.product_name}` : ''}{l.is_migrated ? ' · Migrated' : ''}{l.borrower_suspended ? ' · Suspended borrower' : ''}</p></div>, mobile: 'title' },
                 { key: 'b', header: 'Borrower', cell: (l) => <div><p>{l.borrower_name}</p><p className="text-xs text-muted-foreground">{l.borrower_code}</p></div>, mobile: 'subtitle' },
                 { key: 'p', header: 'Principal', align: 'right', cell: (l) => peso(l.principal) },
                 { key: 'o', header: 'Outstanding', align: 'right', cell: (l) => <span className="font-semibold">{peso(l.total_outstanding)}</span>, mobile: 'value' },

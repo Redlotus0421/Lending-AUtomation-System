@@ -1,5 +1,6 @@
 package com.lendflow.app.feature.agreements
 
+import com.lendflow.app.util.labelWithNumber
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -107,7 +108,7 @@ fun AgreementsScreen() {
                         Col("Borrower", weight = 1.3f, mobile = CellRole.Subtitle, minWidth = 140.dp) { a ->
                             CellText(a.objOrFirst("loans")?.objOrFirst("borrowers")?.strOrNull("full_name") ?: "—")
                         },
-                        Col("Loan", mobile = CellRole.Meta, minWidth = 120.dp) { a -> CellText(a.objOrFirst("loans")?.strOrNull("loan_number") ?: "—") },
+                        Col("Loan", mobile = CellRole.Meta, minWidth = 120.dp) { a -> CellText(a.objOrFirst("loans")?.let { labelWithNumber(it) } ?: "—") },
                         Col("Signatures", mobile = CellRole.Meta, minWidth = 100.dp) { a ->
                             val count = a.int("current_signature_count")
                             val req = a.strings("required_signers").size

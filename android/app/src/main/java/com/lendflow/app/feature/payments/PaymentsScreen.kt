@@ -1,5 +1,12 @@
 package com.lendflow.app.feature.payments
 
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
+import com.lendflow.app.util.labelWithNumber
+import com.lendflow.app.util.labelOf
 import com.lendflow.app.ui.components.GroupTitle
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -84,6 +91,7 @@ private val EXPORT_COLUMNS = listOf(
     ExportCol("payment_date", "Date", "date"),
     ExportCol("payment_number", "Payment #"),
     ExportCol("receipt_number", "Receipt #"),
+    ExportCol("loan_label", "Loan account"),
     ExportCol("loan_number", "Loan #"),
     ExportCol("borrower_name", "Borrower"),
     ExportCol("method", "Method"),
@@ -104,6 +112,7 @@ private fun exportRows(rows: List<Row>): List<Row> = rows.map { p ->
         "payment_date" to p.str("payment_date"),
         "payment_number" to p.str("payment_number"),
         "receipt_number" to (p.receiptOf().strOrNull("receipt_number") ?: ""),
+        "loan_label" to labelOf(p.obj("loans")),
         "loan_number" to (p.obj("loans").strOrNull("loan_number") ?: ""),
         "borrower_name" to (p.obj("borrowers").strOrNull("full_name") ?: ""),
         "method" to titleCase(p.str("method")),
@@ -154,7 +163,7 @@ fun PaymentsScreen() {
         Col("Borrower", 1.4f, mobile = CellRole.Title, minWidth = 150.dp) { p ->
             Column {
                 Text(p.obj("borrowers").str("full_name"), fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1)
-                Text(p.obj("loans").str("loan_number"), fontSize = 12.sp, color = LF.MutedForeground, maxLines = 1)
+                Text(labelWithNumber(p.obj("loans")), fontSize = 12.sp, color = LF.MutedForeground, maxLines = 1)
             }
         },
         Col("Method", 1f, mobile = CellRole.Meta) { p ->
@@ -198,6 +207,15 @@ fun PaymentsScreen() {
                         1 to { m -> StatCard("Next 7 days", peso(s.num("upcoming_7d")), m, hint = "Coming up", icon = Icons.Default.DateRange, tone = StatTone.blue, onClick = { router.go("/due") }) },
                         1 to { m -> StatCard("All still owed", peso(s.num("receivables")), m, hint = "On every open loan", icon = Icons.Default.AccountBalance, tone = StatTone.navy) },
                     ))
+                    if (s.num("suspended_outstanding") > 0) {
+                        val n = s.int("suspended_borrowers")
+                        Text(
+                            "Not included above: ${peso(s.num("suspended_outstanding"))} still owed by $n suspended borrower${if (n == 1) "" else "s"}. Their payments are still recorded. View →",
+                            Modifier.padding(top = 8.dp).fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(LF.Amber50)
+                                .clickable { router.go("/borrowers?status=suspended") }.padding(horizontal = 12.dp, vertical = 8.dp),
+                            fontSize = 13.sp, color = LF.Amber800,
+                        )
+                    }
                 }
                 Column {
                     GroupTitle("Collected")
